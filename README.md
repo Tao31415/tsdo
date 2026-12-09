@@ -99,6 +99,7 @@ Environment variables (CLI flags take precedence):
 | `TSDO_HOSTNAME` | `tsdo-<machine>` | Tailnet hostname |
 | `TSDO_UPDATE_REPO` | build-time `Repo` | GitHub repo for `update`/`install.sh` |
 | `TS_AUTHKEY` | — | Optional Tailscale auth key for the full build |
+| `TSDO_BANNER` | shown | TUI startup banner; set to `0` to disable |
 
 Advanced sync overrides (mainly for machines sharing a host, e.g. Windows +
 WSL mirrored networking): `TSDO_PEER_PREFIX` (comma-separated allowed peer

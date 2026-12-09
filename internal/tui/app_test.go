@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -27,6 +28,32 @@ func TestListSwitchKeys(t *testing.T) {
 	a = m.(app)
 	if a.listIdx != 0 {
 		t.Fatalf("after h: listIdx = %d, want 0", a.listIdx)
+	}
+}
+
+func TestBannerEnabled(t *testing.T) {
+	t.Setenv("TSDO_BANNER", "0")
+	if bannerEnabled() {
+		t.Fatal("TSDO_BANNER=0 should disable the banner")
+	}
+	t.Setenv("TSDO_BANNER", "1")
+	if !bannerEnabled() {
+		t.Fatal("TSDO_BANNER=1 should enable the banner")
+	}
+}
+
+func TestViewBanner(t *testing.T) {
+	a := app{width: 100, height: 32, showBanner: true}
+	if !strings.Contains(a.View().Content, "████████") {
+		t.Fatal("banner missing from TUI view")
+	}
+	a.showBanner = false
+	if strings.Contains(a.View().Content, "████████") {
+		t.Fatal("banner should be hidden after dismissal")
+	}
+	a = app{width: 20, height: 32, showBanner: true}
+	if strings.Contains(a.View().Content, "████████") {
+		t.Fatal("banner should be skipped on narrow terminals")
 	}
 }
 

@@ -45,6 +45,7 @@ type app struct {
 	syncSt        apiclient.SyncStatus
 	nodes         apiclient.Nodes
 	showNodes     bool
+	showBanner    bool
 
 	listIdx int
 	cursor  int
@@ -73,13 +74,15 @@ type eventMsg struct{ typ string }
 type eventErrMsg struct{ err error }
 type reconnectMsg struct{}
 type tickMsg struct{}
+type bannerTimeoutMsg struct{}
 type mutDoneMsg struct{}
 
 func Run(client *apiclient.Client) error {
 	a := app{
-		client: client,
-		stream: newEventStream(client.EventURL()),
-		status: "loading …",
+		client:     client,
+		stream:     newEventStream(client.EventURL()),
+		status:     "loading …",
+		showBanner: bannerEnabled(),
 	}
 	p := tea.NewProgram(a)
 	_, err := p.Run()
@@ -87,11 +90,15 @@ func Run(client *apiclient.Client) error {
 }
 
 func (a app) Init() tea.Cmd {
-	return tea.Batch(a.fetchCmd(), waitEvent(a.stream), tickCmd())
+	return tea.Batch(a.fetchCmd(), waitEvent(a.stream), tickCmd(), bannerTimeoutCmd())
 }
 
 func tickCmd() tea.Cmd {
 	return tea.Tick(4*time.Second, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+func bannerTimeoutCmd() tea.Cmd {
+	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return bannerTimeoutMsg{} })
 }
 
 func waitEvent(s *eventStream) tea.Cmd {
@@ -161,7 +168,11 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, waitEvent(a.stream)
 	case tickMsg:
 		return a, tea.Batch(a.fetchCmd(), tickCmd())
+	case bannerTimeoutMsg:
+		a.showBanner = false
+		return a, nil
 	case tea.KeyPressMsg:
+		a.showBanner = false // any key dismisses the startup banner
 		return a.handleKey(msg)
 	}
 	return a, nil
@@ -413,6 +424,14 @@ func (a app) View() tea.View {
 	}
 
 	var b strings.Builder
+	bannerLines := 0
+	if a.showBanner && width >= bannerWidth {
+		for _, line := range strings.Split(banner, "\n") {
+			b.WriteString(accentStyle.Render(line) + "\n")
+		}
+		b.WriteString("\n")
+		bannerLines = 7
+	}
 
 	peersOnline := 0
 	for _, p := range a.syncSt.Peers {
@@ -442,7 +461,7 @@ func (a app) View() tea.View {
 	b.WriteString("\n")
 
 	if a.showNodes {
-		return a.nodesView(width, height-7)
+		return a.nodesView(width, height-7-bannerLines)
 	}
 
 	leftW := width / 4
@@ -456,7 +475,7 @@ func (a app) View() tea.View {
 	if rightW < 10 {
 		rightW = 10
 	}
-	bodyH := height - 7
+	bodyH := height - 7 - bannerLines
 	if bodyH < 3 {
 		bodyH = 3
 	}
