@@ -1,0 +1,91 @@
+# tsdo
+
+基于 Tailscale 的多设备同步待办清单。单一 Go 二进制，无需中心服务器：每台设备保存 append-only 操作日志，并直接同步给 tailnet 上的其他设备。
+
+[English](../README.md) · [架构说明](architecture.md) · [同步协议](protocol.md) · [更新日志](../CHANGELOG.md)
+
+## 特性
+
+- CLI、Bubble Tea TUI 和内置 Web UI。后台 **server** 持有状态，UI 进程通过本地 API 接入。
+- Local-first：离线可用，重新联网后自动合并；删除通过墓碑记录，可恢复。
+- 操作日志 append-only + 字段级 HLC 最后写入获胜（LWW）+ 向量时钟反熵同步，无需手动解决冲突。
+- **full** 变体内嵌 `tsnet` 节点（无需系统安装 Tailscale）；**lite** 依赖已登录的 `tailscaled`，二进制更小。
+- 每条操作记录机器信息：Tailscale IP、主机名、账号、平台与本地用户名。TUI 按 `n`、Web「节点」面板可查看机器列表、待办最后修改来源和对端延迟。
+
+## 安装
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tao31415/tsdo/main/install.sh | sh
+```
+
+默认安装到 `$HOME/.local/bin`。可用 `TSDO_INSTALL_DIR` 指定目录、`TSDO_VERSION=vX.Y.Z` 固定版本、`TSDO_UPDATE_REPO=owner/repo` 指向 fork；`install.sh --lite` 选择轻量变体。下载在有 `checksums.txt` 时自动校验。
+
+从源码构建（Go 1.27+）：
+
+```sh
+go build -o tsdo .                  # full
+go build -tags lite -o tsdo-lite .  # lite
+```
+
+## 快速开始
+
+```sh
+tsdo login                 # full 版本：打开打印出的 URL
+tsdo add "买牛奶" -p 1 --due 2026-12-20
+tsdo ls                    # 列出未完成待办
+tsdo done <id>             # 用 -u 取消完成
+tsdo                       # 打开 TUI（别名：tsdo tui）
+tsdo web                   # 打印/打开 Web UI
+```
+
+在另一台同 tailnet 的设备上运行 `tsdo`，待办会在一个 5 秒同步周期内出现。无需云端账号或额外配置。
+
+## 命令
+
+| 命令 | 说明 |
+| --- | --- |
+| `tsdo` / `tsdo tui` | 交互式 TUI（实时更新） |
+| `add`、`ls`、`done`、`edit`、`rm`、`restore` | 待办增删改查（`done -u` 取消完成） |
+| `list {ls,create,rename,rm}` | 管理列表 |
+| `login`、`status`、`sync` | tailnet 登录、对端状态、立即同步 |
+| `web` | 打开 Web UI（`--no-open` 只打印 URL） |
+| `server` | 前台运行持有状态的服务进程 |
+| `doctor` | 校验本地操作日志（只读） |
+| `version`、`info` | 构建信息；本地配置与路径 |
+| `stop`、`update`、`uninstall` | 服务与生命周期管理 |
+
+全局参数：`--state-dir`、`--hostname`、`--local-port`、`--sync-port`、`--sync-interval`、`-v/--verbose`。
+
+## 配置
+
+环境变量（命令行参数优先）：
+
+| 变量 | 默认值 | 含义 |
+| --- | --- | --- |
+| `TSDO_STATE_DIR` | `<用户配置目录>/tsdo` | 状态、操作日志、tsnet 密钥 |
+| `TSDO_LOCAL_PORT` | `8420` | 本地回环 API 端口 |
+| `TSDO_SYNC_PORT` | `8421` | tailnet 同步端口 |
+| `TSDO_SYNC_INTERVAL` | `5s` | 反熵同步间隔 |
+| `TSDO_HOSTNAME` | `tsdo-<机器名>` | tailnet 主机名 |
+| `TSDO_UPDATE_REPO` | 构建时的 `Repo` | `update` / `install.sh` 使用的仓库 |
+| `TS_AUTHKEY` | — | full 变体可选的 auth key |
+
+同机多系统（如 WSL 镜像网络）可用 `TSDO_PEER_PREFIX`、`TSDO_PEER_HOST`、`TSDO_PEER_PORT`、`TSDO_SYNC_BIND` 覆盖 peer 发现与监听地址。
+
+## 同步原理
+
+每次修改追加一条 op（节点号:序号、HLC、目标、字段）。各设备拉取对端的向量时钟差集并推送缺失的 op，本地变更也会立即推送；字段按 HLC 合并，并发修改最终收敛。详见 [同步协议](protocol.md)。
+
+## 开发
+
+```sh
+make check          # 格式检查 + vet + 测试 + 两种构建
+make test
+make release-local  # 交叉编译 6 个产物 + dist/checksums.txt
+```
+
+push/PR 触发 CI；tag push 构建并发布 release（可通过 workflow dispatch 调整）。
+
+## 许可
+
+MIT — 见 [LICENSE](../LICENSE)。
