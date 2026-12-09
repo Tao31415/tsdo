@@ -46,6 +46,7 @@ type peerState struct {
 	hostname string
 	lastOK   time.Time
 	lastErr  string
+	rtt      time.Duration // round-trip time of the last successful pull
 }
 
 func New(c *core.Core, n netx.Net, port int, interval time.Duration, logf func(string, ...any)) *Engine {
@@ -182,9 +183,11 @@ func (e *Engine) syncPeer(p netx.Peer, vc model.VectorClock) {
 
 func (e *Engine) syncPeerAddr(p netx.Peer, addr string, vc model.VectorClock) error {
 	var pull PullResponse
+	start := time.Now()
 	if err := e.post(addr+"/sync/pull", PullRequest{Node: e.core.NodeID(), Vector: vc}, &pull); err != nil {
 		return err
 	}
+	e.setPeerRTT(p.Hostname, time.Since(start))
 	e.core.ReceiveOps(pull.Ops)
 
 	remoteVC := pull.Vector
@@ -272,6 +275,17 @@ func (e *Engine) setPeer(hostname string, err error) {
 	st.lastErr = ""
 }
 
+func (e *Engine) setPeerRTT(hostname string, rtt time.Duration) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st := e.peers[hostname]
+	if st == nil {
+		st = &peerState{hostname: hostname}
+		e.peers[hostname] = st
+	}
+	st.rtt = rtt
+}
+
 func (e *Engine) Status() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -287,6 +301,8 @@ func (e *Engine) Status() Status {
 			Online:   online,
 			LastOK:   last,
 			LastErr:  ps.lastErr,
+			RTTMS:    ps.rtt.Milliseconds(),
+			RTTUS:    ps.rtt.Microseconds(),
 		})
 	}
 	sort.Slice(st.Peers, func(i, j int) bool { return st.Peers[i].Hostname < st.Peers[j].Hostname })

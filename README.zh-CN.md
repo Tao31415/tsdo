@@ -13,7 +13,7 @@
   - **full**（默认）：内嵌 `tsnet` 节点，无需系统安装 Tailscale；首次运行打印登录 URL（也可设置 `TS_AUTHKEY`）。
   - **lite**（`-tags lite`）：依赖已安装并登录的 `tailscaled`，通过 LocalAPI 访问，二进制更小。
 - Web UI 便于测试，支持 SSE 实时更新；所有操作也有一次性 CLI 命令，方便脚本调用。
-- 每条操作记录产生它的机器信息：Tailscale IP、主机名、账号、平台与本地用户名。TUI 按 `n`、Web UI 的「节点」面板可查看所有已知机器及每条待办的最后修改来源。
+- 每条操作记录产生它的机器信息：Tailscale IP、主机名、账号、平台与本地用户名。TUI 按 `n`、Web UI 的「节点」面板可查看所有已知机器及每条待办的最后修改来源及对端同步延迟（`rtt_us` / `rtt_ms`）。
 
 ## 安装
 

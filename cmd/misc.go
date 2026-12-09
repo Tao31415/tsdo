@@ -69,6 +69,17 @@ func newStatusCmd() *cobra.Command {
 					status = "online"
 				}
 				line := fmt.Sprintf("  %-24s %-8s last_ok=%s", p.Hostname, status, p.LastOK)
+				if p.RTTUS > 0 || p.RTTMS > 0 {
+					rtt := fmt.Sprintf("%dµs", p.RTTUS)
+					if p.RTTMS > 0 || p.RTTUS >= 1000 {
+						ms := p.RTTMS
+						if ms == 0 {
+							ms = p.RTTUS / 1000
+						}
+						rtt = fmt.Sprintf("%dms", ms)
+					}
+					line += "  rtt=" + rtt
+				}
 				if p.LastErr != "" {
 					line += "  err=" + p.LastErr
 				}

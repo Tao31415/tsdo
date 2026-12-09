@@ -42,6 +42,8 @@ type PeerStatus struct {
 	Online   bool   `json:"online"`
 	LastOK   string `json:"last_ok"`
 	LastErr  string `json:"last_error"`
+	RTTMS    int64  `json:"rtt_ms"`
+	RTTUS    int64  `json:"rtt_us"`
 }
 
 type SyncStatus struct {

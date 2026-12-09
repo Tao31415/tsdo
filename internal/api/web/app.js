@@ -25,6 +25,15 @@ const json = (method, body) => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 
+const rttLabel = (p) => {
+  if (!p) return '';
+  if (p.rtt_us >= 1000 || p.rtt_ms > 0) {
+    return (p.rtt_ms || Math.round(p.rtt_us / 1000)) + 'ms';
+  }
+  if (p.rtt_us > 0) return p.rtt_us + 'µs';
+  return '';
+};
+
 async function load() {
   if (loading) { pendingReload = true; return; }
   loading = true;
@@ -106,6 +115,10 @@ function render() {
       const meta = document.createElement('div');
       meta.className = 'meta';
       const parts = [n.ips && n.ips[0], n.account, n.platform, n.username && ('user:' + n.username)];
+      const peers = state.sync && state.sync.peers ? state.sync.peers : [];
+      const peer = peers.find((p) => p.hostname === n.hostname);
+      const rtt = rttLabel(peer);
+      if (rtt) parts.push(rtt);
       meta.textContent = parts.filter(Boolean).join(' · ');
       row.append(host, meta);
       nodesBox.append(row);
@@ -206,10 +219,13 @@ function render() {
     const self = selfParts.filter(Boolean).join(' · ');
     const peers = state.sync && state.sync.peers ? state.sync.peers : [];
     const online = peers.filter((p) => p.online).length;
+    const peerDetail = peers
+      .map((p) => `${p.hostname}${rttLabel(p) ? ' ' + rttLabel(p) : ''}`)
+      .join(' · ');
     const span1 = document.createElement('span');
     span1.textContent = `本机: ${self}`;
     const span2 = document.createElement('span');
-    span2.textContent = `peers: ${online}/${peers.length}`;
+    span2.textContent = `peers: ${online}/${peers.length}` + (peerDetail ? ` (${peerDetail})` : '');
     footer.append(span1, span2);
     if (net.auth_url) {
       const a = document.createElement('a');

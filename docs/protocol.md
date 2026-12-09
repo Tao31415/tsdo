@@ -74,8 +74,8 @@ All endpoints use POST with a JSON body. The tailnet mux exposes:
 
 The local mux exposes CRUD (`/lists`, `/todos`), `GET /events` (SSE: initial
 snapshot then `op` events, 25s keepalive), `GET /health`,
-`GET /nodes` (origin metadata / cross-machine info), `GET /sync/status`,
-`POST /sync/now` and `POST /shutdown`.
+`GET /nodes` (origin metadata / cross-machine info), `GET /sync/status` (each peer includes `rtt_us` / `rtt_ms` measured on the
+last successful pull), `POST /sync/now` and `POST /shutdown`.
 
 ## Sync cycle
 

@@ -245,11 +245,12 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			a.delID = t.ID
 			a.delName = t.Str("title")
 		}
-	case "1", "2", "3", "4":
+	case "0", "1", "2", "3":
 		if t := a.currentTodo(); t != nil {
-			p := int(key[0] - '1')
+			p := int(key[0] - '0')
 			id := t.ID
 			cl := a.client
+			a.status = fmt.Sprintf("priority P%d …", p)
 			return a, func() tea.Msg {
 				if _, err := cl.PatchTodo(id, map[string]any{"priority": p}); err != nil {
 					return errMsg{err}
@@ -435,10 +436,13 @@ func (a app) View() tea.View {
 	if line := a.selfLine(); line != "" {
 		b.WriteString(dimStyle.Render(truncate(line, width)) + "\n")
 	}
+	if line := a.peerLine(); line != "" {
+		b.WriteString(dimStyle.Render(truncate("peers: "+line, width)) + "\n")
+	}
 	b.WriteString("\n")
 
 	if a.showNodes {
-		return a.nodesView(width, height-6)
+		return a.nodesView(width, height-7)
 	}
 
 	leftW := width / 4
@@ -452,7 +456,7 @@ func (a app) View() tea.View {
 	if rightW < 10 {
 		rightW = 10
 	}
-	bodyH := height - 6
+	bodyH := height - 7
 	if bodyH < 3 {
 		bodyH = 3
 	}
@@ -518,7 +522,7 @@ func (a app) View() tea.View {
 	case modeConfirmDelete:
 		b.WriteString("\n" + errStyle.Render(fmt.Sprintf("delete %q? y/n", a.delName)))
 	default:
-		b.WriteString("\n" + dimStyle.Render("j/k move · space done · a add · e edit · d del · 1-4 prio · h/l list · / filter · n nodes · ctrl+r sync · q quit"))
+		b.WriteString("\n" + dimStyle.Render("j/k move · space done · a add · e edit · d del · 0-3 prio · h/l list · / filter · n nodes · ctrl+r sync · q quit"))
 	}
 	b.WriteString("\n")
 	switch {
@@ -533,6 +537,35 @@ func (a app) View() tea.View {
 	v := tea.NewView(b.String())
 	v.AltScreen = true
 	return v
+}
+
+func rttLabel(ms, us int64) string {
+	if ms <= 0 && us <= 0 {
+		return ""
+	}
+	if ms > 0 || us >= 1000 {
+		v := ms
+		if v == 0 {
+			v = us / 1000
+		}
+		return fmt.Sprintf("%dms", v)
+	}
+	return fmt.Sprintf("%dµs", us)
+}
+
+func (a app) peerLine() string {
+	parts := []string{}
+	for _, p := range a.syncSt.Peers {
+		label := p.Hostname
+		if !p.Online {
+			label += "!"
+		}
+		if rtt := rttLabel(p.RTTMS, p.RTTUS); rtt != "" {
+			label += " " + rtt
+		}
+		parts = append(parts, label)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (a app) selfLine() string {
@@ -579,6 +612,11 @@ func (a app) nodesView(width, h int) tea.View {
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("known machines") + "\n")
 	b.WriteString(dimStyle.Render("origin metadata from synced op log") + "\n\n")
+	type rttPair struct{ ms, us int64 }
+	rttByHost := map[string]rttPair{}
+	for _, p := range a.syncSt.Peers {
+		rttByHost[p.Hostname] = rttPair{p.RTTMS, p.RTTUS}
+	}
 	rows := []string{}
 	for _, n := range a.nodes.Nodes {
 		ip := ""
@@ -589,8 +627,12 @@ func (a app) nodesView(width, h int) tea.View {
 		if len(node) > 8 {
 			node = node[:8]
 		}
-		rows = append(rows, fmt.Sprintf("%-9s %-16s %-22s %-8s %-12s %s",
-			node, n.Hostname, n.Account, n.Platform, n.Username, ip))
+		rtt := ""
+		if v := rttByHost[n.Hostname]; v.ms > 0 || v.us > 0 {
+			rtt = rttLabel(v.ms, v.us)
+		}
+		rows = append(rows, fmt.Sprintf("%-9s %-16s %-22s %-8s %-12s %-8s %s",
+			node, n.Hostname, n.Account, n.Platform, n.Username, rtt, ip))
 	}
 	if len(rows) == 0 {
 		rows = append(rows, "(no ops yet)")

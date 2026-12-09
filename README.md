@@ -23,7 +23,8 @@ replicates it directly to peers on your tailnet.
   scripting.
 - Every op records the producing machine's Tailscale IP, hostname, account,
   platform and local username. The TUI (`n`) and web UI list all known
-  machines and show which machine last edited each todo.
+  machines and show which machine last edited each todo, plus measured peer
+  sync latency (`rtt_us` / `rtt_ms`).
 
 ## Install
 
