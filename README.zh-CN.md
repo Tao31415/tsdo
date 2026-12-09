@@ -18,7 +18,7 @@
 ## 安装
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/REPO/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tao31415/tsdo/main/install.sh | sh
 ```
 
 脚本安装到 `$HOME/.local/bin`（可用 `TSDO_INSTALL_DIR` 覆盖），并在有 `checksums.txt` 时校验下载内容。使用 `TSDO_UPDATE_REPO=owner/repo` 指向自己的仓库，`TSDO_VERSION=v1.2.3` 固定版本。`install.sh --lite` 选择依赖系统 Tailscale 的轻量版本。

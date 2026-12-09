@@ -29,7 +29,7 @@ replicates it directly to peers on your tailnet.
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/REPO/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Tao31415/tsdo/main/install.sh | sh
 ```
 
 The script installs to `$HOME/.local/bin` (override with `TSDO_INSTALL_DIR`)

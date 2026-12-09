@@ -1,7 +1,7 @@
 GO      ?= go
 DIST    ?= dist
 VERSION ?= 0.1.0
-REPO    ?= zhout/tsdo
+REPO    ?= Tao31415/tsdo
 COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 DATE    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -s -w \

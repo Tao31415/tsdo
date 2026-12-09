@@ -5,7 +5,7 @@
 #              TSDO_INSTALL_DIR=/path/to/bin
 set -eu
 
-REPO="${TSDO_UPDATE_REPO:-zhout/tsdo}"
+REPO="${TSDO_UPDATE_REPO:-Tao31415/tsdo}"
 VERSION="${TSDO_VERSION:-latest}"
 VARIANT="full"
 DEST="${TSDO_INSTALL_DIR:-$HOME/.local/bin}"

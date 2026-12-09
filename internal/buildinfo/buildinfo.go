@@ -11,7 +11,7 @@ var (
 	Version = "0.1.0"
 	Commit  = "none"
 	Date    = "unknown"
-	Repo    = "zhout/tsdo"
+	Repo    = "Tao31415/tsdo"
 )
 
 // Short is a one-line description of the current build.
