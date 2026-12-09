@@ -5,6 +5,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- TUI now uses a responsive two-panel layout (lists / todos) with rounded
+  borders, a fixed header/footer and a bounded body height that never exceeds
+  the terminal. The nodes view uses the same panel style.
+
 ### Added
 
 - Origin metadata (Tailscale IP, hostname, account, platform and local

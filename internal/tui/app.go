@@ -45,7 +45,6 @@ type app struct {
 	syncSt        apiclient.SyncStatus
 	nodes         apiclient.Nodes
 	showNodes     bool
-	showBanner    bool
 
 	listIdx int
 	cursor  int
@@ -74,15 +73,13 @@ type eventMsg struct{ typ string }
 type eventErrMsg struct{ err error }
 type reconnectMsg struct{}
 type tickMsg struct{}
-type bannerTimeoutMsg struct{}
 type mutDoneMsg struct{}
 
 func Run(client *apiclient.Client) error {
 	a := app{
-		client:     client,
-		stream:     newEventStream(client.EventURL()),
-		status:     "loading …",
-		showBanner: bannerEnabled(),
+		client: client,
+		stream: newEventStream(client.EventURL()),
+		status: "loading …",
 	}
 	p := tea.NewProgram(a)
 	_, err := p.Run()
@@ -90,15 +87,11 @@ func Run(client *apiclient.Client) error {
 }
 
 func (a app) Init() tea.Cmd {
-	return tea.Batch(a.fetchCmd(), waitEvent(a.stream), tickCmd(), bannerTimeoutCmd())
+	return tea.Batch(a.fetchCmd(), waitEvent(a.stream), tickCmd())
 }
 
 func tickCmd() tea.Cmd {
 	return tea.Tick(4*time.Second, func(time.Time) tea.Msg { return tickMsg{} })
-}
-
-func bannerTimeoutCmd() tea.Cmd {
-	return tea.Tick(2*time.Second, func(time.Time) tea.Msg { return bannerTimeoutMsg{} })
 }
 
 func waitEvent(s *eventStream) tea.Cmd {
@@ -168,11 +161,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, waitEvent(a.stream)
 	case tickMsg:
 		return a, tea.Batch(a.fetchCmd(), tickCmd())
-	case bannerTimeoutMsg:
-		a.showBanner = false
-		return a, nil
 	case tea.KeyPressMsg:
-		a.showBanner = false // any key dismisses the startup banner
 		return a.handleKey(msg)
 	}
 	return a, nil
@@ -423,16 +412,9 @@ func (a app) View() tea.View {
 		height = 32
 	}
 
-	var b strings.Builder
-	bannerLines := 0
-	if a.showBanner && width >= bannerWidth {
-		for _, line := range strings.Split(banner, "\n") {
-			b.WriteString(accentStyle.Render(line) + "\n")
-		}
-		b.WriteString("\n")
-		bannerLines = 7
-	}
-
+	// Header and footer are fixed bands; the middle panel area takes the
+	// remaining height. This keeps the whole view inside the terminal.
+	var header strings.Builder
 	peersOnline := 0
 	for _, p := range a.syncSt.Peers {
 		if p.Online {
@@ -450,112 +432,131 @@ func (a app) View() tea.View {
 	if host == "" {
 		host = "local"
 	}
-	b.WriteString(fmt.Sprintf("%s  host:%s  peers:%d/%d  %s\n",
+	header.WriteString(fmt.Sprintf("%s  host:%s  peers:%d/%d  %s\n",
 		titleStyle.Render("tsdo"), host, peersOnline, len(a.syncSt.Peers), conn))
 	if line := a.selfLine(); line != "" {
-		b.WriteString(dimStyle.Render(truncate(line, width)) + "\n")
+		header.WriteString(dimStyle.Render(truncate(line, width)) + "\n")
 	}
 	if line := a.peerLine(); line != "" {
-		b.WriteString(dimStyle.Render(truncate("peers: "+line, width)) + "\n")
+		header.WriteString(dimStyle.Render(truncate("peers: "+line, width)) + "\n")
 	}
-	b.WriteString("\n")
+	header.WriteString("\n")
 
-	if a.showNodes {
-		return a.nodesView(width, height-7-bannerLines)
+	help := "j/k move · space done · a add · e edit · d del · 0-3 prio · h/l list · / filter · n nodes · ctrl+r sync · q quit"
+	switch a.mode {
+	case modeAdd:
+		help = "new todo> " + string(a.input) + "▌"
+	case modeEdit:
+		help = "edit> " + string(a.input) + "▌"
+	case modeFilter:
+		help = "filter> " + string(a.input) + "▌"
+	case modeConfirmDelete:
+		help = fmt.Sprintf("delete %q? y/n", a.delName)
 	}
+	statusText := fmt.Sprintf("state:%s host:%s", a.health.Net.State, a.health.Net.Hostname)
+	switch {
+	case a.err != nil:
+		statusText = a.err.Error()
+	case a.status != "":
+		statusText = a.status
+	}
+	var footer strings.Builder
+	footer.WriteString(truncate(help, width) + "\n")
+	footer.WriteString(truncate(statusText, width) + "\n")
 
-	leftW := width / 4
-	if leftW < 16 {
-		leftW = 16
-	}
-	if leftW > 28 {
-		leftW = 28
-	}
-	rightW := width - leftW - 2
-	if rightW < 10 {
-		rightW = 10
-	}
-	bodyH := height - 7 - bannerLines
+	headerLines := strings.Count(header.String(), "\n")
+	footerLines := strings.Count(footer.String(), "\n")
+	bodyH := height - headerLines - footerLines
 	if bodyH < 3 {
 		bodyH = 3
 	}
 
-	visible := a.visibleTodos()
-	a.clamp()
-	for i := 0; i < bodyH; i++ {
-		var left string
-		if i < len(a.lists) {
-			l := a.lists[i]
-			mark := "  "
-			if i == a.listIdx {
-				mark = "> "
-			}
-			open := 0
-			for _, t := range a.todos {
-				if t.Str("list_id") == l.ID && !t.Bool("done") {
-					open++
+	var body string
+	if a.showNodes {
+		body = a.nodesPanel(width, bodyH)
+	} else {
+		leftW := (width - 2) / 4
+		leftW = max(10, min(28, leftW))
+		rightW := width - 2 - leftW
+		if rightW < 10 {
+			rightW = 10
+			leftW = max(6, width-2-rightW)
+		}
+		leftStyle := panelStyle(leftW, bodyH, false)
+		rightStyle := panelStyle(rightW, bodyH, true)
+		leftContentW := leftW - leftStyle.GetHorizontalFrameSize()
+		rightContentW := rightW - rightStyle.GetHorizontalFrameSize()
+		contentH := bodyH - leftStyle.GetVerticalFrameSize()
+		if contentH < 1 {
+			contentH = 1
+		}
+
+		visible := a.visibleTodos()
+		a.clamp()
+		leftLines := make([]string, 0, contentH)
+		rightLines := make([]string, 0, contentH)
+		for i := 0; i < contentH; i++ {
+			var left, right string
+			if i < len(a.lists) {
+				l := a.lists[i]
+				mark := "  "
+				if i == a.listIdx {
+					mark = "> "
+				}
+				open := 0
+				for _, t := range a.todos {
+					if t.Str("list_id") == l.ID && !t.Bool("done") {
+						open++
+					}
+				}
+				txt := truncate(fmt.Sprintf("%s%s (%d)", mark, l.Str("name"), open), leftContentW)
+				if i == a.listIdx {
+					left = listSelStyle.Render(padRight(txt, leftContentW))
+				} else {
+					left = txt
 				}
 			}
-			txt := fmt.Sprintf("%s%s (%d)", mark, l.Str("name"), open)
-			padded := padRight(truncate(txt, leftW), leftW)
-			if i == a.listIdx {
-				left = listSelStyle.Render(padded)
-			} else {
-				left = padded
+			if i < len(visible) {
+				t := visible[i]
+				line := todoLine(t)
+				if origin := a.originHost(t.ID); origin != "" {
+					line += " ~" + origin
+				}
+				line = truncate(line, rightContentW)
+				switch {
+				case i == a.cursor:
+					right = selStyle.Render(padRight(line, rightContentW))
+				case t.Bool("done"):
+					right = doneStyle.Render(line)
+				default:
+					right = line
+				}
+			} else if i == 0 && len(visible) == 0 {
+				right = dimStyle.Render(truncate("按 a 添加待办", rightContentW))
 			}
-		} else {
-			left = padRight("", leftW)
+			leftLines = append(leftLines, left)
+			rightLines = append(rightLines, right)
 		}
-
-		var right string
-		if i < len(visible) {
-			t := visible[i]
-			line := todoLine(t)
-			if host := a.originHost(t.ID); host != "" {
-				line += " ~" + host
-			}
-			padded := padRight(truncate(line, rightW), rightW)
-			switch {
-			case i == a.cursor:
-				right = selStyle.Render(padded)
-			case t.Bool("done"):
-				right = doneStyle.Render(padded)
-			default:
-				right = padded
-			}
-		} else if i == 0 && len(visible) == 0 {
-			right = dimStyle.Render(padRight("按 a 添加待办", rightW))
-		} else {
-			right = padRight("", rightW)
-		}
-		b.WriteString(left + "  " + right + "\n")
+		body = lipgloss.JoinHorizontal(lipgloss.Top,
+			leftStyle.Render(strings.Join(leftLines, "\n")),
+			rightStyle.Render(strings.Join(rightLines, "\n")),
+		)
 	}
 
-	switch a.mode {
-	case modeAdd:
-		b.WriteString("\n" + accentStyle.Render("new todo> ") + string(a.input) + "▌")
-	case modeEdit:
-		b.WriteString("\n" + accentStyle.Render("edit> ") + string(a.input) + "▌")
-	case modeFilter:
-		b.WriteString("\n" + accentStyle.Render("filter> ") + string(a.input) + "▌")
-	case modeConfirmDelete:
-		b.WriteString("\n" + errStyle.Render(fmt.Sprintf("delete %q? y/n", a.delName)))
-	default:
-		b.WriteString("\n" + dimStyle.Render("j/k move · space done · a add · e edit · d del · 0-3 prio · h/l list · / filter · n nodes · ctrl+r sync · q quit"))
-	}
-	b.WriteString("\n")
-	switch {
-	case a.err != nil:
-		b.WriteString(errStyle.Render(a.err.Error()))
-	case a.status != "":
-		b.WriteString(dimStyle.Render(a.status))
-	default:
-		b.WriteString(dimStyle.Render(fmt.Sprintf("state:%s host:%s", a.health.Net.State, a.health.Net.Hostname)))
-	}
-
-	v := tea.NewView(b.String())
+	v := tea.NewView(header.String() + body + "\n" + strings.TrimSuffix(footer.String(), "\n"))
 	v.AltScreen = true
 	return v
+}
+
+func panelStyle(w, h int, highlight bool) lipgloss.Style {
+	s := lipgloss.NewStyle().
+		Width(w).Height(h).
+		Padding(0, 1).
+		Border(lipgloss.RoundedBorder())
+	if highlight {
+		return s.BorderForeground(lipgloss.Color("12"))
+	}
+	return s.BorderForeground(lipgloss.Color("240"))
 }
 
 func rttLabel(ms, us int64) string {
@@ -627,16 +628,24 @@ func (a app) originHost(id string) string {
 	return node
 }
 
-func (a app) nodesView(width, h int) tea.View {
-	var b strings.Builder
-	b.WriteString(titleStyle.Render("known machines") + "\n")
-	b.WriteString(dimStyle.Render("origin metadata from synced op log") + "\n\n")
+func (a app) nodesPanel(width, h int) string {
+	style := panelStyle(width, h, false)
+	contentW := width - style.GetHorizontalFrameSize()
+	contentH := h - style.GetVerticalFrameSize()
+	if contentH < 1 {
+		contentH = 1
+	}
+
+	lines := []string{
+		titleStyle.Render(truncate("known machines", contentW)),
+		dimStyle.Render(truncate("origin metadata from synced op log", contentW)),
+		"",
+	}
 	type rttPair struct{ ms, us int64 }
 	rttByHost := map[string]rttPair{}
 	for _, p := range a.syncSt.Peers {
 		rttByHost[p.Hostname] = rttPair{p.RTTMS, p.RTTUS}
 	}
-	rows := []string{}
 	for _, n := range a.nodes.Nodes {
 		ip := ""
 		if len(n.IPs) > 0 {
@@ -650,19 +659,20 @@ func (a app) nodesView(width, h int) tea.View {
 		if v := rttByHost[n.Hostname]; v.ms > 0 || v.us > 0 {
 			rtt = rttLabel(v.ms, v.us)
 		}
-		rows = append(rows, fmt.Sprintf("%-9s %-16s %-22s %-8s %-12s %-8s %s",
-			node, n.Hostname, n.Account, n.Platform, n.Username, rtt, ip))
+		row := fmt.Sprintf("%-9s %-16s %-22s %-8s %-12s %-8s %s",
+			node, n.Hostname, n.Account, n.Platform, n.Username, rtt, ip)
+		lines = append(lines, truncate(row, contentW))
 	}
-	if len(rows) == 0 {
-		rows = append(rows, "(no ops yet)")
+	if len(a.nodes.Nodes) == 0 {
+		lines = append(lines, "(no ops yet)")
 	}
-	for i := 0; i < h && i < len(rows); i++ {
-		b.WriteString(truncate(rows[i], width) + "\n")
+	if len(lines) > contentH {
+		lines = lines[:contentH]
 	}
-	b.WriteString("\n" + dimStyle.Render("n close · q quit"))
-	v := tea.NewView(b.String())
-	v.AltScreen = true
-	return v
+	for len(lines) < contentH {
+		lines = append(lines, "")
+	}
+	return style.Render(strings.Join(lines, "\n"))
 }
 
 func todoLine(t *appmodel.Entity) string {

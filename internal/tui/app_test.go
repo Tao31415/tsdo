@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	appmodel "tsdo/internal/model"
 )
@@ -31,29 +32,18 @@ func TestListSwitchKeys(t *testing.T) {
 	}
 }
 
-func TestBannerEnabled(t *testing.T) {
-	t.Setenv("TSDO_BANNER", "0")
-	if bannerEnabled() {
-		t.Fatal("TSDO_BANNER=0 should disable the banner")
-	}
-	t.Setenv("TSDO_BANNER", "1")
-	if !bannerEnabled() {
-		t.Fatal("TSDO_BANNER=1 should enable the banner")
-	}
-}
-
-func TestViewBanner(t *testing.T) {
-	a := app{width: 100, height: 32, showBanner: true}
-	if !strings.Contains(a.View().Content, "████████") {
-		t.Fatal("banner missing from TUI view")
-	}
-	a.showBanner = false
-	if strings.Contains(a.View().Content, "████████") {
-		t.Fatal("banner should be hidden after dismissal")
-	}
-	a = app{width: 20, height: 32, showBanner: true}
-	if strings.Contains(a.View().Content, "████████") {
-		t.Fatal("banner should be skipped on narrow terminals")
+func TestViewFitsTerminal(t *testing.T) {
+	for _, tc := range []struct{ w, h int }{{100, 24}, {60, 18}, {120, 40}} {
+		for _, nodes := range []bool{false, true} {
+			a := app{width: tc.w, height: tc.h, showNodes: nodes}
+			content := a.View().Content
+			if got := lipgloss.Height(content); got > tc.h {
+				t.Errorf("w=%d h=%d nodes=%v: view height %d exceeds terminal", tc.w, tc.h, nodes, got)
+			}
+			if !strings.Contains(content, "╭") {
+				t.Errorf("w=%d h=%d nodes=%v: panel border missing", tc.w, tc.h, nodes)
+			}
+		}
 	}
 }
 

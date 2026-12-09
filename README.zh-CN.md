@@ -82,7 +82,6 @@ tsdo status                # 查看节点、同步与登录状态
 | `TSDO_HOSTNAME` | `tsdo-<机器名>` | tailnet 主机名 |
 | `TSDO_UPDATE_REPO` | 构建时的 `Repo` | `update` / `install.sh` 使用的 GitHub 仓库 |
 | `TS_AUTHKEY` | — | full 版本可选的 Tailscale auth key |
-| `TSDO_BANNER` | 显示 | TUI 启动 banner；设为 `0` 关闭 |
 
 高级同步覆盖项（主要用于同机多系统，如 Windows + WSL 镜像网络）：`TSDO_PEER_PREFIX`（允许的 peer 主机名前缀，逗号分隔，替代 `tsdo-*`）、`TSDO_PEER_HOST`（固定 peer 主机）、`TSDO_PEER_PORT`（固定 peer 端口）、`TSDO_SYNC_BIND`（同步监听地址，替代 Tailscale IP）。
 
