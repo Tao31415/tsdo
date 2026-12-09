@@ -5,11 +5,16 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-09
+
 ### Changed
 
 - TUI now uses a responsive two-panel layout (lists / todos) with rounded
   borders, a fixed header/footer and a bounded body height that never exceeds
   the terminal. The nodes view uses the same panel style.
+- TUI priority keys are `0`–`3` (P0–P3), matching the web dropdown; the web
+  UI now has a priority selector.
+- Startup banner was removed after feedback.
 
 ### Added
 
@@ -17,6 +22,15 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   username) on every op, replicated with the op log and exposed via
   `GET /nodes`; TUI (`n`) and web UI show known machines and each todo's last
   writer.
+- Peer sync latency (`rtt_us` / `rtt_ms`) in `/sync/status`, `tsdo status`,
+  the TUI header/nodes view and the web footer/nodes panel.
+- Advanced sync overrides (`TSDO_PEER_PREFIX`, `TSDO_PEER_HOST`,
+  `TSDO_PEER_PORT`, `TSDO_SYNC_BIND`) for hosts sharing a network namespace.
+
+### Fixed
+
+- CLI auto-spawned server failed with `--daemon and --foreground are mutually
+  exclusive`; IPv6 peer URLs lacked brackets.
 
 ## [0.1.0] - 2026-12-09
 
