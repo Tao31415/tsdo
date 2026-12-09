@@ -1,0 +1,116 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag, e.g. v1.2.3"
+        required: true
+        type: string
+      draft:
+        description: "Create a draft release"
+        required: false
+        default: true
+        type: boolean
+      prerelease:
+        description: "Mark as a pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go vet -tags lite ./...
+          go test ./...
+          go test -tags lite ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [full, lite]
+        target:
+          - { goos: linux, goarch: amd64, asset: tsdo-linux-x86_64 }
+          - { goos: darwin, goarch: arm64, asset: tsdo-macos-arm64 }
+          - { goos: windows, goarch: amd64, asset: tsdo-windows-x86_64.exe }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Resolve tag
+        id: meta
+        shell: bash
+        run: echo "tag=${{ inputs.version || github.ref_name }}" >> "$GITHUB_OUTPUT"
+      - name: Build
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          asset="${{ matrix.target.asset }}"
+          tags=""
+          if [ "${{ matrix.variant }}" = "lite" ]; then
+            tags="-tags lite"
+            case "$asset" in
+              *.exe) asset="${asset%.exe}-lite.exe" ;;
+              *) asset="${asset}-lite" ;;
+            esac
+          fi
+          mkdir -p dist
+          GOOS="${{ matrix.target.goos }}" GOARCH="${{ matrix.target.goarch }}" \
+            go build $tags -trimpath \
+              -ldflags "-s -w \
+                -X tsdo/internal/buildinfo.Version=${{ steps.meta.outputs.tag }} \
+                -X tsdo/internal/buildinfo.Commit=${{ github.sha }} \
+                -X tsdo/internal/buildinfo.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+                -X tsdo/internal/buildinfo.Repo=${{ github.repository }}" \
+              -o "dist/$asset" .
+          ls -l "dist/$asset"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tsdo-${{ matrix.target.goos }}-${{ matrix.target.goarch }}-${{ matrix.variant }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums
+        run: cd dist && sha256sum tsdo-* > checksums.txt
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.version || github.ref_name }}
+          draft: ${{ (github.event_name == 'workflow_dispatch' && inputs.draft) || github.event_name == 'push' }}
+          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            dist/*
+            install.sh

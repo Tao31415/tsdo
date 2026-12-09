@@ -1,0 +1,29 @@
+# Build artifacts
+/dist/
+/tsdo
+/tsdo.exe
+/tsdo-lite
+/tsdo-lite.exe
+*.exe
+*.test
+
+# Local runtime state and logs
+/.web-win/
+/.smoke-*/
+/.sync-*/
+/.meta-*/
+/state/
+/ops/
+/logs/
+/tsnet/
+*.log
+start.lock
+
+# Editor / tool local settings
+/.qoder/
+/.idea/
+/.vscode/
+.DS_Store
+
+# Session transcript (local only)
+/session.txt

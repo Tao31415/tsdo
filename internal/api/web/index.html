@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tsdo</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --border: #2a2f3a; --fg: #e6e9ef;
+    --dim: #8b93a3; --accent: #5aa7ff; --danger: #ff6b6b; --ok: #58d68d;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f5f6f8; --panel:#ffffff; --border:#e2e5ea; --fg:#1c2027; --dim:#69707e; --accent:#1976d2; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+         background:var(--bg); color:var(--fg); height:100dvh; display:flex; }
+  aside { width: 220px; min-width: 160px; background:var(--panel); border-right:1px solid var(--border);
+          display:flex; flex-direction:column; }
+  aside h1 { font-size:16px; margin:14px 16px 8px; letter-spacing:.5px; }
+  aside h1 small { color:var(--dim); font-weight:400; margin-left:6px; }
+  #lists { list-style:none; margin:0; padding:0 8px; overflow-y:auto; flex:1; }
+  #lists li { padding:8px 10px; border-radius:8px; cursor:pointer; display:flex; justify-content:space-between;
+              align-items:center; color:var(--fg); margin-bottom:2px; }
+  #lists li:hover { background:var(--border); }
+  #lists li.active { background:var(--accent); color:#fff; }
+  #lists li .count { font-size:12px; opacity:.7; }
+  #lists li .del { visibility:hidden; border:none; background:none; color:inherit; cursor:pointer; font-size:12px; }
+  #lists li:hover .del { visibility:visible; }
+  #nodes-panel { border-top:1px solid var(--border); padding:8px 12px; max-height:32dvh; overflow-y:auto; }
+  #nodes-panel summary { cursor:pointer; color:var(--dim); font-size:12px; }
+  .node-row { padding:6px 0; border-bottom:1px solid var(--border); font-size:12px; }
+  .node-row .host { color:var(--accent); font-weight:600; }
+  .node-row .meta { color:var(--dim); word-break:break-all; }
+  aside form { padding:10px; border-top:1px solid var(--border); }
+  aside input { width:100%; padding:8px 10px; border-radius:8px; border:1px solid var(--border);
+                background:var(--bg); color:var(--fg); }
+  main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  header { padding:14px 20px 8px; display:flex; align-items:baseline; gap:12px; }
+  header h2 { margin:0; font-size:18px; }
+  #status { color:var(--dim); font-size:12px; }
+  #todos { flex:1; overflow-y:auto; padding:6px 12px 12px; }
+  .todo { display:flex; align-items:center; gap:10px; padding:10px 12px; background:var(--panel);
+          border:1px solid var(--border); border-radius:10px; margin-bottom:6px; }
+  .todo input[type=checkbox] { width:18px; height:18px; accent-color:var(--ok); }
+  .todo .title { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .todo.done .title { text-decoration:line-through; color:var(--dim); }
+  .todo .due { font-size:12px; color:var(--dim); white-space:nowrap; }
+  .todo .origin { font-size:11px; color:var(--dim); white-space:nowrap; }
+  .todo .prio { font-size:11px; padding:1px 6px; border-radius:6px; background:var(--border); color:var(--dim); white-space:nowrap; }
+  .todo select.prio { border:0; cursor:pointer; appearance:none; -webkit-appearance:none; font-family:inherit; }
+  .todo select.prio option { background:var(--panel); color:var(--fg); }
+  .todo .prio.p0 { background:#e74c3c; color:#fff; } .todo .prio.p1 { background:#e67e22; color:#fff; }
+  .todo .rm { border:none; background:none; color:var(--dim); cursor:pointer; font-size:15px; padding:2px 6px; }
+  .todo .rm:hover { color:var(--danger); }
+  main form { display:flex; gap:8px; padding:10px 12px 16px; border-top:1px solid var(--border); }
+  main form input { flex:1; padding:10px 12px; border-radius:10px; border:1px solid var(--border);
+                    background:var(--panel); color:var(--fg); font-size:14px; }
+  footer { padding:6px 20px 10px; color:var(--dim); font-size:11px; display:flex; gap:16px; flex-wrap:wrap; }
+  @media (max-width: 640px) {
+    body { flex-direction:column; }
+    aside { width:auto; border-right:none; border-bottom:1px solid var(--border); max-height:38dvh; }
+    aside #lists { display:flex; overflow-x:auto; gap:4px; padding:6px 8px; }
+    aside #lists li { flex:0 0 auto; margin:0; }
+    aside form { display:none; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <h1>tsdo <small>tailscale todo</small></h1>
+  <ul id="lists"></ul>
+  <details id="nodes-panel">
+    <summary>节点 / Nodes</summary>
+    <div id="nodes"></div>
+  </details>
+  <form id="add-list"><input id="new-list" placeholder="+ 新列表 (Enter)" autocomplete="off"></form>
+</aside>
+<main>
+  <header>
+    <h2 id="current-name">Todo</h2>
+    <span id="status"></span>
+  </header>
+  <div id="todos"></div>
+  <form id="add-todo"><input id="new-title" placeholder="+ 添加待办，回车保存" autocomplete="off"></form>
+  <footer id="footer"></footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

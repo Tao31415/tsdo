@@ -1,0 +1,128 @@
+package store
+
+import (
+	"fmt"
+	"math/rand"
+	"reflect"
+	"testing"
+
+	"tsdo/internal/model"
+)
+
+func randOps(r *rand.Rand, n int) []model.Op {
+	nodes := []string{"a", "b"}
+	ids := []string{"t1", "t2", "t3"}
+	seqs := map[string]uint64{}
+	var ops []model.Op
+	for i := 0; i < n; i++ {
+		node := nodes[r.Intn(len(nodes))]
+		seqs[node]++
+		// HLC per node is strictly increasing: wall grows with node seq.
+		op := model.Op{
+			Node:   node,
+			Seq:    seqs[node],
+			Target: ids[r.Intn(len(ids))],
+			Kind:   model.KindTodoUpdate,
+			HLC:    model.HLC{Wall: int64(seqs[node]), Counter: uint32(r.Intn(3)), Node: node},
+		}
+		switch r.Intn(6) {
+		case 0:
+			op.Kind = model.KindTodoCreate
+			op.Fields = map[string]any{"title": fmt.Sprintf("t%d", i), "priority": r.Intn(4), "done": false, "list_id": "l1", "created_at": "2026-01-01T00:00:00Z"}
+		case 1:
+			op.Kind = model.KindTodoUpdate
+			op.Fields = map[string]any{"title": fmt.Sprintf("u%d", i)}
+		case 2:
+			op.Kind = model.KindTodoUpdate
+			op.Fields = map[string]any{"done": r.Intn(2) == 0}
+		case 3:
+			op.Kind = model.KindTodoUpdate
+			op.Fields = map[string]any{"priority": r.Intn(4)}
+		case 4:
+			op.Kind = model.KindTodoDelete
+		case 5:
+			op.Kind = model.KindTodoRestore
+		}
+		ops = append(ops, op)
+	}
+	return ops
+}
+
+func snapshotState(s *Store) map[string]map[string]any {
+	_, todos := s.Snapshot()
+	out := map[string]map[string]any{}
+	for _, e := range todos {
+		out[e.ID] = e.Fields
+	}
+	return out
+}
+
+// TestConvergence: the same op set applied in any order yields identical
+// state (field-level LWW is order independent).
+func TestConvergence(t *testing.T) {
+	r := rand.New(rand.NewSource(42))
+	for iter := 0; iter < 50; iter++ {
+		ops := randOps(r, 200)
+		s1 := New()
+		for _, op := range ops {
+			s1.Apply(op)
+		}
+		shuffled := append([]model.Op{}, ops...)
+		r.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+		s2 := New()
+		for _, op := range shuffled {
+			s2.Apply(op)
+		}
+		if !reflect.DeepEqual(snapshotState(s1), snapshotState(s2)) {
+			t.Fatalf("stores diverged on iteration %d", iter)
+		}
+	}
+}
+
+func TestIdempotentApply(t *testing.T) {
+	op := model.Op{
+		Node: "a", Seq: 1, Target: "t1", Kind: model.KindTodoCreate,
+		HLC:    model.HLC{Wall: 10, Node: "a"},
+		Fields: map[string]any{"title": "hello", "done": false, "priority": 2, "list_id": "l1"},
+	}
+	s := New()
+	s.Apply(op)
+	s.Apply(op)
+	s.Apply(op)
+	todos := s.Todos("", true)
+	if len(todos) != 1 || todos[0].Str("title") != "hello" {
+		t.Fatalf("unexpected state: %+v", todos)
+	}
+}
+
+func TestFieldLevelLWW(t *testing.T) {
+	base := model.Op{
+		Node: "a", Seq: 1, Target: "t1", Kind: model.KindTodoCreate,
+		HLC:    model.HLC{Wall: 10, Node: "a"},
+		Fields: map[string]any{"title": "v1", "priority": 2, "done": false, "list_id": "l1"},
+	}
+	titleLater := model.Op{
+		Node: "b", Seq: 1, Target: "t1", Kind: model.KindTodoUpdate,
+		HLC:    model.HLC{Wall: 11, Node: "b"},
+		Fields: map[string]any{"title": "v2"},
+	}
+	prioEarlier := model.Op{
+		Node: "b", Seq: 2, Target: "t1", Kind: model.KindTodoUpdate,
+		HLC:    model.HLC{Wall: 9, Node: "b"},
+		Fields: map[string]any{"priority": 0},
+	}
+	s := New()
+	for _, op := range []model.Op{titleLater, prioEarlier, base} {
+		s.Apply(op)
+	}
+	e := s.GetTodo("t1")
+	if e == nil {
+		t.Fatal("todo not found")
+	}
+	if got := e.Str("title"); got != "v2" {
+		t.Fatalf("title = %q, want v2", got)
+	}
+	if got := e.Int("priority"); got != 2 {
+		t.Fatalf("priority = %d, want 2 (earlier write must lose)", got)
+	}
+}
