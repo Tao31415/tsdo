@@ -5,6 +5,15 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-10
+
+### Added
+
+- Documented the prerequisites for first sync on a new device: the `tsdo-`
+  hostname prefix (or `TSDO_PEER_PREFIX` on all nodes), at least one reachable
+  online peer sharing the sync port, and clocks within 5 minutes. Updated the
+  README, Chinese README and protocol doc.
+
 ## [0.1.2] - 2026-12-09
 
 ### Changed
