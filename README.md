@@ -93,6 +93,24 @@ Each mutation appends an op (`node:seq`, HLC, target, fields). Peers pull
 vector-clock diffs and push missing ops; local changes also push immediately.
 Fields merge by HLC, so concurrent edits converge. Details: [Protocol](docs/protocol.md).
 
+### First sync on a new device
+
+A fresh device has an empty op log and pulls all history from peers. Before
+adding one, check:
+
+- **Hostname prefix** — discovery only accepts tailnet hostnames starting with
+  `tsdo-` (the default `tsdo-<machine>` qualifies). If you set `TSDO_HOSTNAME`
+  to something else (`tao`, `mac`, ...), set the same `TSDO_PEER_PREFIX` on
+  **every** node; otherwise they will not see each other.
+- **At least one reachable peer** — history is replicated in every node's op
+  log, so one online node is enough. All nodes must share the sync port
+  (default `8421`); for two instances in one network namespace use
+  `TSDO_PEER_HOST` / `TSDO_PEER_PORT` / `TSDO_SYNC_BIND`. Pulls are capped at
+  500 ops per 5s round, so a large history converges over several rounds.
+- **Reasonably accurate clocks** — ops whose HLC is more than 5 minutes ahead
+  of the receiving machine are rejected with a warning. Keep device clocks
+  in sync (NTP).
+
 ## Development
 
 ```sh

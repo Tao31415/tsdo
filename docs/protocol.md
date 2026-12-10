@@ -24,7 +24,8 @@ An op is the unit of replication:
 - `seq` is per-node and contiguous starting at 1; `id` is always `node:seq`.
 - `hlc` orders writes: wall clock milliseconds, a counter for the same
   millisecond, then node ID as a tie-breaker. The HLC node must equal the op's
-  origin node; ops with a wildly future wall clock are rejected with a warning.
+  origin node; ops whose wall clock is more than 5 minutes ahead of the
+  receiving machine are rejected with a warning, so keep device clocks in sync.
 - Logs are append-only. Deletes are ops too (`todo.delete` sets `deleted=true`),
   so history is never lost and `todo.restore` can reverse them.
 
@@ -95,4 +96,13 @@ intervals.
 The full build reads peers from the embedded node's LocalAPI; the lite build
 reads it from system `tailscaled`. Both filter for hostnames starting with
 `tsdo-` (`netx.HostnamePrefix`), so unrelated tailnet devices are ignored.
-Every tsdo node uses the same configured sync port (default 8421).
+Set `TSDO_PEER_PREFIX` (a comma-separated list of allowed prefixes) on all
+nodes when hostnames use a different convention, or they will not find each
+other.
+
+Every tsdo node uses the same configured sync port (default 8421). A new node
+starts with an empty log and pulls history from peers, so at least one peer
+must be online and reachable. When two instances share a network namespace,
+override the dial target with `TSDO_PEER_HOST` / `TSDO_PEER_PORT` and the
+listener with `TSDO_SYNC_BIND`. Pulls are capped at 500 ops per round; with the
+default 5s interval, a large history converges over several rounds.
