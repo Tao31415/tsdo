@@ -1,16 +1,42 @@
 'use strict';
 
+// ---- Small helpers --------------------------------------------------------
 const $ = (sel) => document.querySelector(sel);
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function icon(id, cls) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'icon' + (cls ? ' ' + cls : ''));
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', '#' + id);
+  svg.append(use);
+  return svg;
+}
+
+function safeGet(key) {
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+function safeSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (_) { /* storage unavailable */ }
+}
+
+const THEME_KEY = 'tsdo.theme';
+const CURRENT_KEY = 'tsdo.current';
 const state = {
-  lists: [],
-  todos: [],
-  current: localStorage.getItem('tsdo.current') || '',
-  info: null,
-  sync: null,
-  nodes: null,
+  lists: [], todos: [],
+  current: safeGet(CURRENT_KEY) || '',
+  info: null, sync: null, nodes: null,
+  theme: document.documentElement.dataset.theme || 'dark',
+  query: '', filter: 'all',           // all | open | done
+  focusId: null, editingId: null,
+  visibleIds: [],
+  lastDeleted: new Map(),             // todo id -> { item, timer }
 };
 let loading = false;
 let pendingReload = false;
+const mediaLight = window.matchMedia('(prefers-color-scheme: light)');
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 async function api(path, opts) {
   const res = await fetch(path, opts);
@@ -34,6 +60,256 @@ const rttLabel = (p) => {
   return '';
 };
 
+// ---- i18n -----------------------------------------------------------------
+// Locale/timezone are browser-local presentation only: never sent to the
+// server or stored in replicated todo data.
+const LANG_KEY = 'tsdo.lang';
+const I18N = {
+  en: {
+    'web.title': 'tsdo · tailscale todo',
+    'web.sidebar.lists': 'Lists',
+    'web.sidebar.nodes': 'Nodes',
+    'web.list.todo': 'Todo',
+    'web.action.sync': 'Sync now (S)', 'web.theme.toggle': 'Toggle theme (G)',
+    'web.action.help': 'Keyboard shortcuts (?)', 'web.action.close': 'Close',
+    'web.action.add': 'Add', 'web.lang.switch': 'Switch language',
+    'web.placeholder.newList': 'New list (L)', 'web.aria.newList': 'New list name',
+    'web.placeholder.search': 'Search (/)?', 'web.aria.search': 'Search todos',
+    'web.aria.filter': 'Filter todos',
+    'web.filter.all': 'All', 'web.filter.open': 'Open', 'web.filter.done': 'Done',
+    'web.placeholder.newTodo': 'Add a todo, Enter to save (N)', 'web.aria.newTodo': 'New todo title',
+    'web.help.title': 'Keyboard shortcuts',
+    'web.help.newTodo': 'New todo', 'web.help.newList': 'New list', 'web.help.search': 'Search',
+    'web.help.theme': 'Toggle theme', 'web.help.sync': 'Sync now', 'web.help.move': 'Move up / down',
+    'web.help.done': 'Toggle done', 'web.help.edit': 'Edit title', 'web.help.priority': 'Set priority',
+    'web.help.delete': 'Delete (undoable)', 'web.help.help': 'This help', 'web.help.cancel': 'Cancel / close',
+    'web.theme.light': 'Switch to light theme (G)', 'web.theme.dark': 'Switch to dark theme (G)',
+    'web.undo.msg': 'Deleted "{0}"', 'web.undo.button': 'Undo', 'web.undo.aria': 'Undo delete',
+    'web.msg.restored': 'Restored', 'web.err.restore': 'Restore failed: {0}',
+    'web.conn.offline': 'Disconnected: {0}', 'web.conn.degraded': 'Reconnecting…',
+    'web.empty.unnamed': '(unnamed)', 'web.action.deleteList': 'Delete list',
+    'web.confirm.deleteList': 'Delete list "{0}"?', 'web.err.deleteList': 'Delete list failed: {0}',
+    'web.nodes.empty': '(no sync records yet)', 'web.nodes.self': ' · this device',
+    'web.list.untitled': 'Todo', 'web.empty.filtered': 'No matching todos',
+    'web.empty.none': 'No todos here yet', 'web.empty.clearHint': 'Try clearing search or changing the filter',
+    'web.empty.addHint': 'Press N to add one',
+    'web.aria.complete': 'Complete {0}', 'web.aria.uncomplete': 'Mark incomplete {0}',
+    'web.err.update': 'Update failed: {0}', 'web.empty.title': '(empty)',
+    'web.prio.title': 'Set priority P0 (highest) – P3', 'web.aria.priority': 'Priority',
+    'web.err.priority': 'Set priority failed: {0}', 'web.origin.title': 'Last edited by {0}',
+    'web.action.delete': 'Delete', 'web.aria.delete': 'Delete {0}',
+    'web.err.delete': 'Delete failed: {0}',
+    'web.footer.self': 'This device: ', 'web.footer.peers': 'peers: ',
+    'web.footer.login': 'Log in to Tailscale →', 'web.footer.warnings': 'warnings: ',
+    'web.footer.tz': 'Timezone', 'web.nodes.tz': 'Timezone',
+    'web.aria.editTitle': 'Edit title', 'web.err.editTitle': 'Edit title failed: {0}',
+    'web.msg.synced': 'Sync triggered', 'web.err.sync': 'Sync failed: {0}',
+    'web.msg.selectFirst': 'Select a todo first (J / K)',
+    'web.err.generic': '{0} failed: {1}',
+    'web.err.addTodo': 'Add todo failed: {0}', 'web.err.addList': 'Create list failed: {0}',
+    'web.label.update': 'Update',
+  },
+  zh: {
+    'web.title': 'tsdo · tailscale todo',
+    'web.sidebar.lists': '列表',
+    'web.sidebar.nodes': '节点',
+    'web.list.todo': 'Todo',
+    'web.action.sync': '立即同步 (S)', 'web.theme.toggle': '切换主题 (G)',
+    'web.action.help': '快捷键帮助 (?)', 'web.action.close': '关闭',
+    'web.action.add': '添加', 'web.lang.switch': '切换语言',
+    'web.placeholder.newList': '新建列表 (L)', 'web.aria.newList': '新列表名称',
+    'web.placeholder.search': '搜索 (/)…', 'web.aria.search': '搜索待办',
+    'web.aria.filter': '筛选待办',
+    'web.filter.all': '全部', 'web.filter.open': '未完成', 'web.filter.done': '已完成',
+    'web.placeholder.newTodo': '添加待办，回车保存 (N)', 'web.aria.newTodo': '新待办标题',
+    'web.help.title': '键盘快捷键',
+    'web.help.newTodo': '新建待办', 'web.help.newList': '新建列表', 'web.help.search': '搜索',
+    'web.help.theme': '切换主题', 'web.help.sync': '立即同步', 'web.help.move': '上 / 下一条',
+    'web.help.done': '完成 / 取消', 'web.help.edit': '编辑标题', 'web.help.priority': '设置优先级',
+    'web.help.delete': '删除（可撤销）', 'web.help.help': '本帮助', 'web.help.cancel': '取消 / 关闭',
+    'web.theme.light': '切换到浅色主题 (G)', 'web.theme.dark': '切换到深色主题 (G)',
+    'web.undo.msg': '已删除「{0}」', 'web.undo.button': '撤销', 'web.undo.aria': '撤销删除',
+    'web.msg.restored': '已恢复', 'web.err.restore': '恢复失败：{0}',
+    'web.conn.offline': '连接断开：{0}', 'web.conn.degraded': '实时连接重连中…',
+    'web.empty.unnamed': '（未命名）', 'web.action.deleteList': '删除列表',
+    'web.confirm.deleteList': '删除列表「{0}」？', 'web.err.deleteList': '删除列表失败：{0}',
+    'web.nodes.empty': '（暂无同步记录）', 'web.nodes.self': ' · 本机',
+    'web.list.untitled': 'Todo', 'web.empty.filtered': '没有匹配的待办',
+    'web.empty.none': '这里还没有待办', 'web.empty.clearHint': '试试清除搜索或切换筛选',
+    'web.empty.addHint': '按 N 新建一条',
+    'web.aria.complete': '完成 {0}', 'web.aria.uncomplete': '取消完成 {0}',
+    'web.err.update': '更新失败：{0}', 'web.empty.title': '（空）',
+    'web.prio.title': '设置优先级 P0（最高）– P3', 'web.aria.priority': '优先级',
+    'web.err.priority': '更新优先级失败：{0}', 'web.origin.title': '最后修改来自 {0}',
+    'web.action.delete': '删除', 'web.aria.delete': '删除 {0}',
+    'web.err.delete': '删除失败：{0}',
+    'web.footer.self': '本机: ', 'web.footer.peers': 'peers: ',
+    'web.footer.login': '需要登录 Tailscale →', 'web.footer.warnings': 'warnings: ',
+    'web.footer.tz': '时区', 'web.nodes.tz': '时区',
+    'web.aria.editTitle': '编辑标题', 'web.err.editTitle': '修改标题失败：{0}',
+    'web.msg.synced': '已触发同步', 'web.err.sync': '同步失败：{0}',
+    'web.msg.selectFirst': '请先选择一条待办（J / K）',
+    'web.err.generic': '{0}失败：{1}',
+    'web.err.addTodo': '添加待办失败：{0}', 'web.err.addList': '新建列表失败：{0}',
+    'web.label.update': '更新',
+  },
+};
+
+let jsLang = 'en';
+function tr(key, ...args) {
+  const table = I18N[jsLang] || I18N.en;
+  let s = table[key] !== undefined ? table[key] : (I18N.en[key] !== undefined ? I18N.en[key] : key);
+  args.forEach((a, i) => { s = s.replaceAll('{' + i + '}', String(a)); });
+  return s;
+}
+function detectLang() {
+  const saved = safeGet(LANG_KEY);
+  if (saved === 'en' || saved === 'zh') return saved;
+  return (navigator.language || 'en').toLowerCase().indexOf('zh') === 0 ? 'zh' : 'en';
+}
+function applyStaticI18n() {
+  document.querySelectorAll('[data-i18n]').forEach((el) => {
+    if (el.dataset.i18n) el.textContent = tr(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+    if (el.dataset.i18nPlaceholder) el.placeholder = tr(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    if (el.dataset.i18nTitle) el.title = tr(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+    if (el.dataset.i18nAria) el.setAttribute('aria-label', tr(el.dataset.i18nAria));
+  });
+}
+const TZ = (() => {
+  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (_) { return 'UTC'; }
+})();
+let dateFmt = null;
+function rebuildDateFmt() {
+  const loc = jsLang === 'zh' ? 'zh-CN' : 'en-US';
+  try {
+    dateFmt = new Intl.DateTimeFormat(loc, { dateStyle: 'medium', timeStyle: 'short', timeZone: TZ });
+  } catch (_) {
+    dateFmt = null;
+  }
+}
+function formatLocal(raw) {
+  if (!raw) return '';
+  if (!dateFmt) return raw;
+  const d = new Date(raw);
+  if (isNaN(d.getTime())) return raw;
+  return dateFmt.format(d);
+}
+function displayName(name) { return name === 'Inbox' ? tr('list.inbox') : name; }
+function applyLang(lang, persist) {
+  jsLang = lang === 'zh' ? 'zh' : 'en';
+  document.documentElement.lang = jsLang === 'zh' ? 'zh-CN' : 'en';
+  document.documentElement.dataset.lang = jsLang;
+  if (persist) safeSet(LANG_KEY, jsLang);
+  const btn = $('#lang-toggle');
+  if (btn) btn.textContent = jsLang === 'zh' ? '中' : 'EN';
+  rebuildDateFmt();
+  applyStaticI18n();
+  // Theme tooltip text depends on both theme and language.
+  const themeUse = $('#theme-toggle use');
+  if (themeUse) themeUse.setAttribute('href', currentTheme() === 'dark' ? '#i-sun' : '#i-moon');
+  $('#theme-toggle').setAttribute('aria-label', tr(currentTheme() === 'dark' ? 'web.theme.light' : 'web.theme.dark'));
+  render();
+}
+const WEB_LIST_INBOX = 'Inbox';
+I18N.en['list.inbox'] = 'Inbox';
+I18N.zh['list.inbox'] = '收件箱';
+
+// ---- Theme ----------------------------------------------------------------
+function applyTheme(theme, persist) {
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  if (persist) safeSet(THEME_KEY, theme);
+  const use = $('#theme-toggle use');
+  if (use) use.setAttribute('href', theme === 'dark' ? '#i-sun' : '#i-moon');
+  $('#theme-toggle').setAttribute('aria-label', tr(theme === 'dark' ? 'web.theme.light' : 'web.theme.dark'));
+}
+function currentTheme() { return document.documentElement.dataset.theme || 'dark'; }
+function toggleTheme() { applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true); }
+applyTheme(currentTheme(), false);
+if (safeGet(THEME_KEY) === null) {
+  const onChange = (e) => applyTheme(e.matches ? 'light' : 'dark', false);
+  if (mediaLight.addEventListener) mediaLight.addEventListener('change', onChange);
+  else if (mediaLight.addListener) mediaLight.addListener(onChange);
+}
+
+// ---- Feedback: connection + toasts ---------------------------------------
+function setConnection(kind, text) {
+  const el = $('#status');
+  el.dataset.state = kind;
+  el.textContent = text || '';
+  el.title = text || '';
+}
+
+function showToast(msg, kind, action, timeout) {
+  const stack = $('#toast-stack');
+  const toast = document.createElement('div');
+  toast.className = 'toast' + (kind === 'error' ? ' error' : '');
+  toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  const span = document.createElement('span');
+  span.className = 'msg';
+  span.textContent = msg;
+  toast.append(span);
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'action';
+    btn.textContent = action.label;
+    btn.setAttribute('aria-label', action.label);
+    btn.onclick = () => { clearTimeout(timer); toast.remove(); action.run(); };
+    toast.append(btn);
+  }
+  stack.append(toast);
+  while (stack.children.length > 4) stack.firstElementChild.remove();
+  const timer = setTimeout(() => toast.remove(), timeout || 3200);
+  return toast;
+}
+
+function showUndo(item) {
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.setAttribute('role', 'status');
+  const span = document.createElement('span');
+  span.className = 'msg';
+  span.textContent = tr('web.undo.msg', item.title || tr('web.list.todo'));
+  toast.append(span);
+  const undo = document.createElement('button');
+  undo.type = 'button';
+  undo.className = 'action';
+  undo.textContent = tr('web.undo.button');
+  undo.setAttribute('aria-label', tr('web.undo.aria'));
+  toast.append(undo);
+  const finish = () => {
+    clearTimeout(entry.timer);
+    state.lastDeleted.delete(item.id);
+    toast.remove();
+  };
+  const entry = {
+    item,
+    timer: setTimeout(finish, 6000),
+  };
+  undo.onclick = async () => {
+    finish();
+    try {
+      await api('/todos/' + item.id + '/restore', { method: 'POST' });
+      state.focusId = item.id;
+      showToast(tr('web.msg.restored'));
+      await load();
+    } catch (e) {
+      showToast(tr('web.err.restore', e.message), 'error');
+    }
+  };
+  state.lastDeleted.set(item.id, entry);
+  $('#toast-stack').append(toast);
+  while ($('#toast-stack').children.length > 4) $('#toast-stack').firstElementChild.remove();
+}
+
+// ---- Data loading ---------------------------------------------------------
 async function load() {
   if (loading) { pendingReload = true; return; }
   loading = true;
@@ -52,11 +328,10 @@ async function load() {
     state.nodes = n;
     if (state.current && !state.lists.some((x) => x.id === state.current)) state.current = '';
     if (!state.current && state.lists.length) state.current = state.lists[0].id;
-    localStorage.setItem('tsdo.current', state.current);
-    $('#status').textContent = '';
+    safeSet(CURRENT_KEY, state.current);
     render();
   } catch (e) {
-    $('#status').textContent = '连接断开: ' + e.message;
+    setConnection('offline', tr('web.conn.offline', e.message));
   } finally {
     loading = false;
     if (pendingReload) { pendingReload = false; load(); }
@@ -65,32 +340,59 @@ async function load() {
 
 function selectList(id) {
   state.current = id;
-  localStorage.setItem('tsdo.current', id);
+  safeSet(CURRENT_KEY, id);
+  state.focusId = null;
   render();
 }
 
-function render() {
+function visibleTodos() {
+  const todos = state.todos
+    .filter((t) => !state.current || t.fields.list_id === state.current)
+    .filter((t) => {
+      if (state.filter === 'open') return !t.fields.done;
+      if (state.filter === 'done') return !!t.fields.done;
+      return true;
+    });
+  const q = state.query;
+  if (q) {
+    return todos.filter((t) =>
+      (t.fields.title || '').toLowerCase().includes(q) ||
+      (t.fields.notes || '').toLowerCase().includes(q));
+  }
+  return todos;
+}
+
+// ---- Rendering ------------------------------------------------------------
+function renderLists() {
   const ul = $('#lists');
-  ul.innerHTML = '';
-  const openCount = (listId) =>
-    state.todos.filter((t) => t.fields.list_id === listId && !t.fields.done).length;
+  ul.replaceChildren();
+  $('#list-total').textContent = String(state.lists.length);
   for (const l of state.lists) {
     const li = document.createElement('li');
     li.className = l.id === state.current ? 'active' : '';
     const name = document.createElement('span');
-    name.textContent = l.fields.name || '(未命名)';
+    name.className = 'name';
+    name.textContent = displayName(l.fields.name) || tr('web.empty.unnamed');
     const right = document.createElement('span');
+    right.style.display = 'inline-flex';
+    right.style.alignItems = 'center';
+    right.style.gap = '8px';
     const count = document.createElement('span');
     count.className = 'count';
-    count.textContent = openCount(l.id);
+    count.textContent = state.todos.filter(
+      (t) => t.fields.list_id === l.id && !t.fields.done).length;
     const del = document.createElement('button');
     del.className = 'del';
-    del.textContent = '✕';
-    del.title = '删除列表';
+    del.type = 'button';
+    del.title = tr('web.action.deleteList');
+    del.setAttribute('aria-label', tr('web.action.deleteList') + ' ' + (l.fields.name || ''));
+    del.append(icon('i-trash'));
     del.onclick = (e) => {
       e.stopPropagation();
-      if (confirm(`删除列表「${l.fields.name}」？`)) {
-        api('/lists/' + l.id, { method: 'DELETE' }).then(load);
+      if (confirm(tr('web.confirm.deleteList', l.fields.name))) {
+        api('/lists/' + l.id, { method: 'DELETE' })
+          .then(() => { if (state.current === l.id) state.current = ''; return load(); })
+          .catch((err) => showToast(tr('web.err.deleteList', err.message), 'error'));
       }
     };
     right.append(count, del);
@@ -98,71 +400,117 @@ function render() {
     li.onclick = () => selectList(l.id);
     ul.append(li);
   }
+}
 
+function renderNodes() {
   const nodesBox = $('#nodes');
-  nodesBox.innerHTML = '';
-  const known = state.nodes && state.nodes.nodes ? state.nodes.nodes : [];
+  nodesBox.replaceChildren();
+  const known = (state.nodes && state.nodes.nodes) || [];
+  // Local-only timezone of this browser (never stored or synced).
+  const tzRow = document.createElement('div');
+  tzRow.className = 'node-row';
+  const tzHost = document.createElement('div');
+  tzHost.className = 'host self';
+  tzHost.textContent = tr('web.nodes.tz') + ': ' + TZ;
+  tzRow.append(tzHost);
+  nodesBox.append(tzRow);
   if (!known.length) {
-    nodesBox.textContent = '(暂无同步记录)';
-  } else {
-    for (const n of known) {
-      const row = document.createElement('div');
-      row.className = 'node-row';
-      const host = document.createElement('div');
-      host.className = 'host';
-      const selfNode = state.nodes.self && state.nodes.self.node;
-      host.textContent = (n.hostname || n.node.slice(0, 8)) + (n.node === selfNode ? ' · 本机' : '');
-      const meta = document.createElement('div');
-      meta.className = 'meta';
-      const parts = [n.ips && n.ips[0], n.account, n.platform, n.username && ('user:' + n.username)];
-      const peers = state.sync && state.sync.peers ? state.sync.peers : [];
-      const peer = peers.find((p) => p.hostname === n.hostname);
-      const rtt = rttLabel(peer);
-      if (rtt) parts.push(rtt);
-      meta.textContent = parts.filter(Boolean).join(' · ');
-      row.append(host, meta);
-      nodesBox.append(row);
-    }
+    const empty = document.createElement('div');
+    empty.className = 'meta';
+    empty.textContent = tr('web.nodes.empty');
+    nodesBox.append(empty);
+    return;
   }
+  for (const n of known) {
+    const row = document.createElement('div');
+    row.className = 'node-row';
+    const host = document.createElement('div');
+    const selfNode = state.nodes.self && state.nodes.self.node;
+    const isSelf = n.node === selfNode;
+    host.className = 'host' + (isSelf ? ' self' : '');
+    host.textContent = (n.hostname || n.node.slice(0, 8)) + (isSelf ? tr('web.nodes.self') : '');
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const parts = [n.ips && n.ips[0], n.account, n.platform, n.username && ('user:' + n.username)];
+    const peers = (state.sync && state.sync.peers) || [];
+    const peer = peers.find((p) => p.hostname === n.hostname);
+    const rtt = rttLabel(peer);
+    if (rtt) parts.push(rtt);
+    meta.textContent = parts.filter(Boolean).join(' · ');
+    row.append(host, meta);
+    nodesBox.append(row);
+  }
+}
+
+function focusRow(id) {
+  const row = $('#todos .todo[data-id="' + id + '"]');
+  if (row) {
+    state.focusId = id;
+    row.classList.add('focused');
+    row.focus({ preventScroll: true });
+  }
+}
+
+function renderTodos() {
+  // Never rebuild the list while an inline title editor is active.
+  if (state.editingId && $('#todos .title-edit')) return;
 
   const cur = state.lists.find((x) => x.id === state.current);
-  $('#current-name').textContent = cur ? cur.fields.name : 'Todo';
+  $('#current-name').textContent = cur ? displayName(cur.fields.name) : tr('web.list.untitled');
   const list = $('#todos');
-  list.innerHTML = '';
-  const todos = state.todos
-    .filter((t) => !state.current || t.fields.list_id === state.current)
-    .sort((a, b) => {
-      if (!!a.fields.done !== !!b.fields.done) return a.fields.done ? 1 : -1;
-      const pa = a.fields.priority ?? 2, pb = b.fields.priority ?? 2;
-      if (pa !== pb) return pa - pb;
-      return (a.fields.created_at || '').localeCompare(b.fields.created_at || '');
-    });
-  for (const t of todos) {
+  list.replaceChildren();
+  const known = (state.nodes && state.nodes.nodes) || [];
+  const todos = visibleTodos().sort((a, b) => {
+    if (!!a.fields.done !== !!b.fields.done) return a.fields.done ? 1 : -1;
+    const pa = a.fields.priority ?? 2, pb = b.fields.priority ?? 2;
+    if (pa !== pb) return pa - pb;
+    return (a.fields.created_at || '').localeCompare(b.fields.created_at || '');
+  });
+  $('#list-count').textContent = String(todos.length);
+  state.visibleIds = todos.map((t) => t.id);
+
+  if (!todos.length) {
+    const tpl = $('#empty-tpl');
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    const filtered = !!state.query || state.filter !== 'all';
+    node.querySelector('.empty-title').textContent = filtered ? tr('web.empty.filtered') : tr('web.empty.none');
+    node.querySelector('.empty-hint').textContent = filtered ? tr('web.empty.clearHint') : tr('web.empty.addHint');
+    list.append(node);
+  }
+
+  todos.forEach((t, idx) => {
     const row = document.createElement('div');
     row.className = 'todo' + (t.fields.done ? ' done' : '');
+    row.setAttribute('role', 'listitem');
+    row.tabIndex = -1;
+    row.dataset.id = t.id;
+    if (!reduceMotion.matches) row.style.setProperty('--i', String(Math.min(idx, 10)));
+    if (t.id === state.focusId) row.classList.add('focused');
+    row.onclick = () => { state.focusId = t.id; };
 
     const cb = document.createElement('input');
     cb.type = 'checkbox';
+    cb.className = 'check';
     cb.checked = !!t.fields.done;
+    cb.setAttribute('aria-label', (t.fields.done ? tr('web.aria.uncomplete') : tr('web.aria.complete')) + ' ' + (t.fields.title || ''));
+    cb.onclick = (e) => e.stopPropagation();
     cb.onchange = () => {
-      api('/todos/' + t.id, json('PATCH', { done: cb.checked })).then(load);
+      api('/todos/' + t.id, json('PATCH', { done: cb.checked }))
+        .then(load)
+        .catch((e) => showToast(tr('web.err.update', e.message), 'error'));
     };
 
     const title = document.createElement('span');
     title.className = 'title';
-    title.textContent = t.fields.title || '(空)';
+    title.textContent = t.fields.title || tr('web.empty.title');
     title.title = t.fields.notes || '';
-    title.ondblclick = () => {
-      const v = prompt('修改标题', t.fields.title || '');
-      if (v !== null && v.trim()) {
-        api('/todos/' + t.id, json('PATCH', { title: v.trim() })).then(load);
-      }
-    };
+    title.ondblclick = (e) => { e.stopPropagation(); startEdit(t, title); };
 
     const p = t.fields.priority ?? 2;
     const prio = document.createElement('select');
     prio.className = 'prio p' + p;
-    prio.title = '点击设置优先级 P0（最高）– P3';
+    prio.title = tr('web.prio.title');
+    prio.setAttribute('aria-label', tr('web.aria.priority'));
     for (let i = 0; i <= 3; i++) {
       const opt = document.createElement('option');
       opt.value = String(i);
@@ -170,25 +518,29 @@ function render() {
       if (i === p) opt.selected = true;
       prio.append(opt);
     }
+    prio.onclick = (e) => e.stopPropagation();
     prio.onchange = () => {
       api('/todos/' + t.id, json('PATCH', { priority: Number(prio.value) }))
         .then(load)
-        .catch((e) => { $('#status').textContent = '更新优先级失败: ' + e.message; load(); });
+        .catch((e) => showToast(tr('web.err.priority', e.message), 'error'));
     };
 
-    const due = document.createElement('span');
-    due.className = 'due';
-    due.textContent = t.fields.due || '';
-
-    const rm = document.createElement('button');
-    rm.className = 'rm';
-    rm.textContent = '✕';
-    rm.title = '删除';
-    rm.onclick = () => {
-      api('/todos/' + t.id, { method: 'DELETE' }).then(load);
-    };
-
-    const rowParts = [cb, title, prio, due];
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    if (t.fields.due) {
+      const due = document.createElement('span');
+      due.className = 'due';
+      due.textContent = formatLocal(t.fields.due);
+      due.title = t.fields.due + ' UTC';
+      meta.append(due);
+    }
+    if (t.fields.created_at) {
+      const created = document.createElement('span');
+      created.className = 'created';
+      created.textContent = formatLocal(t.fields.created_at);
+      created.title = t.fields.created_at + ' UTC';
+      meta.append(created);
+    }
     const targetNode = state.nodes && state.nodes.targets ? state.nodes.targets[t.id] : null;
     if (targetNode) {
       const info = known.find((n) => n.node === targetNode);
@@ -196,53 +548,248 @@ function render() {
       const origin = document.createElement('span');
       origin.className = 'origin';
       origin.textContent = '~' + label;
-      origin.title = '最后修改来自 ' + label;
-      rowParts.push(origin);
+      origin.title = tr('web.origin.title', label);
+      meta.append(origin);
     }
-    rowParts.push(rm);
-    row.append(...rowParts);
-    list.append(row);
-  }
 
+    const rm = document.createElement('button');
+    rm.className = 'rm';
+    rm.type = 'button';
+    rm.title = tr('web.action.delete');
+    rm.setAttribute('aria-label', tr('web.aria.delete', t.fields.title || tr('web.list.todo')));
+    rm.append(icon('i-trash'));
+    rm.onclick = (e) => {
+      e.stopPropagation();
+      const item = { id: t.id, title: t.fields.title || '' };
+      api('/todos/' + t.id, { method: 'DELETE' })
+        .then(() => { showUndo(item); if (state.focusId === t.id) state.focusId = null; return load(); })
+        .catch((err) => showToast(tr('web.err.delete', err.message), 'error'));
+    };
+
+    row.append(cb, title, prio, meta, rm);
+    list.append(row);
+  });
+
+  if (state.focusId && state.visibleIds.includes(state.focusId)) focusRow(state.focusId);
+}
+
+function renderFooter() {
   const footer = $('#footer');
-  footer.innerHTML = '';
-  if (state.info) {
-    const net = state.info.net || {};
-    const sn = state.nodes && state.nodes.self ? state.nodes.self : null;
-    const selfParts = [net.hostname, net.state];
-    if (sn) {
-      if (sn.ips && sn.ips.length) selfParts.push(sn.ips[0]);
-      if (sn.account) selfParts.push(sn.account);
-      if (sn.platform) selfParts.push(sn.platform);
-      if (sn.username) selfParts.push('user:' + sn.username);
-    }
-    const self = selfParts.filter(Boolean).join(' · ');
-    const peers = state.sync && state.sync.peers ? state.sync.peers : [];
-    const online = peers.filter((p) => p.online).length;
-    const peerDetail = peers
-      .map((p) => `${p.hostname}${rttLabel(p) ? ' ' + rttLabel(p) : ''}`)
-      .join(' · ');
-    const span1 = document.createElement('span');
-    span1.textContent = `本机: ${self}`;
-    const span2 = document.createElement('span');
-    span2.textContent = `peers: ${online}/${peers.length}` + (peerDetail ? ` (${peerDetail})` : '');
-    footer.append(span1, span2);
-    if (net.auth_url) {
-      const a = document.createElement('a');
-      a.href = net.auth_url;
-      a.target = '_blank';
-      a.rel = 'noreferrer';
-      a.textContent = '需要登录 Tailscale →';
-      footer.append(a);
-    }
-    if (state.info.warnings && state.info.warnings.length) {
-      const span3 = document.createElement('span');
-      span3.textContent = `warnings: ${state.info.warnings.length}`;
-      span3.title = state.info.warnings.join('\n');
-      footer.append(span3);
-    }
+  footer.replaceChildren();
+  if (!state.info) return;
+  const net = state.info.net || {};
+  const sn = state.nodes && state.nodes.self ? state.nodes.self : null;
+  const selfParts = [net.hostname, net.state];
+  if (sn) {
+    if (sn.ips && sn.ips.length) selfParts.push(sn.ips[0]);
+    if (sn.account) selfParts.push(sn.account);
+    if (sn.platform) selfParts.push(sn.platform);
+    if (sn.username) selfParts.push('user:' + sn.username);
+  }
+  const peers = (state.sync && state.sync.peers) || [];
+  const online = peers.filter((p) => p.online).length;
+  const peerDetail = peers
+    .map((p) => p.hostname + (rttLabel(p) ? ' ' + rttLabel(p) : ''))
+    .join(' · ');
+  const span1 = document.createElement('span');
+  span1.textContent = tr('web.footer.self') + selfParts.filter(Boolean).join(' · ');
+  const span2 = document.createElement('span');
+  span2.textContent = tr('web.footer.peers') + online + '/' + peers.length + (peerDetail ? ' (' + peerDetail + ')' : '');
+  const spanTz = document.createElement('span');
+  spanTz.textContent = tr('web.footer.tz') + ': ' + TZ;
+  footer.append(span1, span2, spanTz);
+  if (net.auth_url) {
+    const a = document.createElement('a');
+    a.href = net.auth_url;
+    a.target = '_blank';
+    a.rel = 'noreferrer';
+    a.textContent = tr('web.footer.login');
+    footer.append(a);
+  }
+  if (state.info.warnings && state.info.warnings.length) {
+    const span3 = document.createElement('span');
+    span3.textContent = tr('web.footer.warnings') + ' ' + state.info.warnings.length;
+    span3.title = state.info.warnings.join('\n');
+    footer.append(span3);
   }
 }
+
+function render() {
+  renderLists();
+  renderNodes();
+  renderTodos();
+  renderFooter();
+}
+
+// ---- Inline title edit ----------------------------------------------------
+function startEdit(todo, titleEl) {
+  if (state.editingId) return;
+  state.editingId = todo.id;
+  const input = document.createElement('input');
+  input.className = 'title-edit';
+  input.type = 'text';
+  input.setAttribute('aria-label', tr('web.aria.editTitle'));
+  input.value = todo.fields.title || '';
+  titleEl.replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const commit = (save) => {
+    if (done) return;
+    done = true;
+    state.editingId = null;
+    const value = input.value.trim();
+    if (!save || !value) { load(); return; }
+    api('/todos/' + todo.id, json('PATCH', { title: value }))
+      .then(() => { state.focusId = todo.id; return load(); })
+      .catch((e) => showToast(tr('web.err.editTitle', e.message), 'error'));
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); commit(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+  };
+  input.onblur = () => commit(true);
+}
+
+// ---- Actions --------------------------------------------------------------
+function currentTodo() {
+  return state.todos.find((t) => t.id === state.focusId) || null;
+}
+
+async function syncNow() {
+  const btn = $('#sync-now');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.classList.add('spin');
+  try {
+    await api('/sync/now', { method: 'POST' });
+    showToast(tr('web.msg.synced'));
+    await load();
+  } catch (e) {
+    showToast(tr('web.err.sync', e.message), 'error');
+  } finally {
+    btn.disabled = false;
+    btn.classList.remove('spin');
+  }
+}
+
+function moveFocus(delta) {
+  const ids = state.visibleIds;
+  if (!ids.length) return;
+  const idx = ids.indexOf(state.focusId);
+  const next = idx < 0 ? (delta > 0 ? 0 : ids.length - 1)
+                       : Math.max(0, Math.min(ids.length - 1, idx + delta));
+  focusRow(ids[next]);
+  const row = $('#todos .todo[data-id="' + ids[next] + '"]');
+  if (row) row.scrollIntoView({ block: 'nearest' });
+}
+
+async function patchFocused(fields, label) {
+  const t = currentTodo();
+  if (!t) { showToast(tr('web.msg.selectFirst')); return; }
+  try {
+    await api('/todos/' + t.id, json('PATCH', fields));
+    state.focusId = t.id;
+    await load();
+  } catch (e) {
+    showToast(tr('web.err.generic', label, e.message), 'error');
+  }
+}
+
+function deleteFocused() {
+  const t = currentTodo();
+  if (!t) { showToast(tr('web.msg.selectFirst')); return; }
+  const item = { id: t.id, title: t.fields.title || '' };
+  api('/todos/' + t.id, { method: 'DELETE' })
+    .then(() => { showUndo(item); state.focusId = null; return load(); })
+    .catch((e) => showToast(tr('web.err.delete', e.message), 'error'));
+}
+
+function openHelp() {
+  const dlg = $('#help-dialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+// ---- Keyboard shortcuts ---------------------------------------------------
+const SHORTCUTS = {
+  'n': () => { $('#new-title').focus(); },
+  'l': () => { $('#new-list').focus(); },
+  '/': () => { const s = $('#search'); s.focus(); s.select(); },
+  'g': toggleTheme,
+  's': syncNow,
+  '?': openHelp,
+  'j': () => moveFocus(1),
+  'k': () => moveFocus(-1),
+  'x': () => { const todo = currentTodo(); if (todo) patchFocused({ done: !todo.fields.done }, tr('web.label.update')); },
+  'e': () => {
+    const todo = currentTodo();
+    if (todo) {
+      const titleEl = document.querySelector('#todos .todo[data-id="' + todo.id + '"] .title');
+      if (titleEl) startEdit(todo, titleEl);
+    }
+  },
+  '0': () => patchFocused({ priority: 0 }, tr('web.help.priority')),
+  '1': () => patchFocused({ priority: 1 }, tr('web.help.priority')),
+  '2': () => patchFocused({ priority: 2 }, tr('web.help.priority')),
+  '3': () => patchFocused({ priority: 3 }, tr('web.help.priority')),
+};
+
+function onKeydown(e) {
+  if (e.defaultPrevented) return;
+  const key = e.key.toLowerCase();
+
+  // Ctrl/Cmd+K always focuses search.
+  if ((e.ctrlKey || e.metaKey) && key === 'k') {
+    e.preventDefault();
+    const s = $('#search'); s.focus(); s.select();
+    return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+  const target = e.target;
+  const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' ||
+                            target.tagName === 'SELECT' || target.isContentEditable);
+
+  // Help dialog: only Escape closes it.
+  const dlg = $('#help-dialog');
+  if (dlg.open) {
+    if (key === 'escape') { e.preventDefault(); dlg.close(); }
+    return;
+  }
+  // While typing, only Escape blurs.
+  if (typing) {
+    if (key === 'escape') { target.blur(); }
+    return;
+  }
+  if (key === 'escape') { state.focusId = null; document.querySelectorAll('.todo.focused')
+    .forEach((el) => el.classList.remove('focused')); return; }
+  if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteFocused(); return; }
+  if (e.shiftKey && key !== '?') return;
+  const action = SHORTCUTS[key];
+  if (action) { e.preventDefault(); action(); }
+}
+document.addEventListener('keydown', onKeydown);
+
+// ---- Forms & controls -----------------------------------------------------
+$('#theme-toggle').onclick = toggleTheme;
+$('#sync-now').onclick = syncNow;
+$('#help-btn').onclick = openHelp;
+$('#help-close').onclick = () => $('#help-dialog').close();
+$('#help-dialog').addEventListener('close', () => $('#help-btn').focus());
+
+$('#search').oninput = (e) => {
+  state.query = e.target.value.trim().toLowerCase();
+  renderTodos();
+};
+document.querySelectorAll('[data-filter]').forEach((btn) => {
+  btn.onclick = () => {
+    state.filter = btn.dataset.filter;
+    document.querySelectorAll('[data-filter]').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b === btn)));
+    renderTodos();
+  };
+});
 
 $('#add-todo').onsubmit = async (e) => {
   e.preventDefault();
@@ -252,6 +799,8 @@ $('#add-todo').onsubmit = async (e) => {
   input.value = '';
   try {
     await api('/todos', json('POST', { title, list_id: state.current || undefined }));
+  } catch (err) {
+    showToast(tr('web.err.addTodo', err.message), 'error');
   } finally {
     load();
   }
@@ -263,11 +812,16 @@ $('#add-list').onsubmit = async (e) => {
   const name = input.value.trim();
   if (!name) return;
   input.value = '';
-  const res = await api('/lists', json('POST', { name })).catch(() => null);
-  if (res && res.list) state.current = res.list.id;
+  try {
+    const res = await api('/lists', json('POST', { name }));
+    if (res && res.list) state.current = res.list.id;
+  } catch (err) {
+    showToast(tr('web.err.addList', err.message), 'error');
+  }
   load();
 };
 
+// ---- Live updates ---------------------------------------------------------
 let reloadTimer = null;
 function scheduleLoad() {
   if (reloadTimer) return;
@@ -278,9 +832,13 @@ function connect() {
   const es = new EventSource('/events');
   es.addEventListener('snapshot', scheduleLoad);
   es.addEventListener('op', scheduleLoad);
-  es.onopen = () => { $('#status').textContent = ''; };
-  es.onerror = () => { $('#status').textContent = '实时连接重连中…'; };
+  es.onopen = () => setConnection('ok', '');
+  es.onerror = () => setConnection('degraded', tr('web.conn.degraded'));
 }
+
+// Language + theme controls.
+$('#lang-toggle').onclick = () => applyLang(jsLang === 'zh' ? 'en' : 'zh', true);
+applyLang(detectLang(), false);
 
 connect();
 load();

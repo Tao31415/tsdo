@@ -10,6 +10,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"tsdo/internal/apiclient"
+	"tsdo/internal/i18n"
 	appmodel "tsdo/internal/model"
 )
 
@@ -21,6 +22,7 @@ const (
 	modeEdit
 	modeFilter
 	modeConfirmDelete
+	modeAddList
 )
 
 var (
@@ -46,14 +48,15 @@ type app struct {
 	nodes         apiclient.Nodes
 	showNodes     bool
 
-	listIdx int
-	cursor  int
-	mode    mode
-	input   []rune
-	filter  string
-	editID  string
-	delID   string
-	delName string
+	listIdx       int
+	pendingListID string
+	cursor        int
+	mode          mode
+	input         []rune
+	filter        string
+	editID        string
+	delID         string
+	delName       string
 
 	connected bool
 	status    string
@@ -74,12 +77,13 @@ type eventErrMsg struct{ err error }
 type reconnectMsg struct{}
 type tickMsg struct{}
 type mutDoneMsg struct{}
+type listCreatedMsg struct{ id string }
 
 func Run(client *apiclient.Client) error {
 	a := app{
 		client: client,
 		stream: newEventStream(client.EventURL()),
-		status: "loading …",
+		status: i18n.T("tui.status.loading"),
 	}
 	p := tea.NewProgram(a)
 	_, err := p.Run()
@@ -144,12 +148,24 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.nodes = msg.nodes
 		a.err = nil
 		a.status = ""
+		if a.pendingListID != "" {
+			for i, l := range a.lists {
+				if l.ID == a.pendingListID {
+					a.listIdx = i
+					break
+				}
+			}
+			a.pendingListID = ""
+		}
 		a.clamp()
 		return a, nil
 	case errMsg:
 		a.err = msg.err
 		return a, nil
 	case mutDoneMsg:
+		return a, a.fetchCmd()
+	case listCreatedMsg:
+		a.pendingListID = msg.id
 		return a, a.fetchCmd()
 	case eventMsg:
 		a.connected = true
@@ -173,7 +189,7 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return a, tea.Quit
 	}
 	switch a.mode {
-	case modeAdd, modeEdit, modeFilter:
+	case modeAdd, modeEdit, modeFilter, modeAddList:
 		return a.handleInputKey(k, key)
 	case modeConfirmDelete:
 		switch key {
@@ -196,7 +212,7 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			a.mode = modeBrowse
 			a.delID = ""
 			a.delName = ""
-			a.status = "delete cancelled"
+			a.status = i18n.T("tui.status.deleteCancelled")
 		}
 		return a, nil
 	}
@@ -233,6 +249,9 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "a":
 		a.mode = modeAdd
 		a.input = nil
+	case "A":
+		a.mode = modeAddList
+		a.input = nil
 	case "e":
 		if t := a.currentTodo(); t != nil {
 			a.mode = modeEdit
@@ -250,7 +269,7 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			p := int(key[0] - '0')
 			id := t.ID
 			cl := a.client
-			a.status = fmt.Sprintf("priority P%d …", p)
+			a.status = i18n.T("tui.status.priority", p)
 			return a, func() tea.Msg {
 				if _, err := cl.PatchTodo(id, map[string]any{"priority": p}); err != nil {
 					return errMsg{err}
@@ -269,7 +288,7 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	case "ctrl+r":
 		cl := a.client
-		a.status = "sync requested"
+		a.status = i18n.T("tui.status.sync")
 		return a, func() tea.Msg {
 			if err := cl.SyncNow(); err != nil {
 				return errMsg{err}
@@ -340,6 +359,19 @@ func (a app) handleInputKey(k tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) 
 			a.input = nil
 			a.cursor = 0
 			return a, nil
+		case modeAddList:
+			a.mode = modeBrowse
+			a.input = nil
+			if text == "" {
+				return a, nil
+			}
+			return a, func() tea.Msg {
+				l, err := cl.CreateList(text)
+				if err != nil {
+					return errMsg{err}
+				}
+				return listCreatedMsg{id: l.ID}
+			}
 		}
 		return a, nil
 	case "backspace":
@@ -421,39 +453,42 @@ func (a app) View() tea.View {
 			peersOnline++
 		}
 	}
-	conn := dimStyle.Render("○ offline")
+	conn := dimStyle.Render(i18n.T("tui.conn.offline"))
 	if a.connected {
-		conn = liveStyle.Render("● live")
+		conn = liveStyle.Render(i18n.T("tui.conn.live"))
 	}
 	host := a.nodes.Self.Hostname
 	if host == "" {
 		host = a.health.Net.Hostname
 	}
 	if host == "" {
-		host = "local"
+		host = i18n.T("tui.local")
 	}
-	header.WriteString(fmt.Sprintf("%s  host:%s  peers:%d/%d  %s\n",
-		titleStyle.Render("tsdo"), host, peersOnline, len(a.syncSt.Peers), conn))
+	header.WriteString(fmt.Sprintf("%s  %s%s  %s%d/%d  %s\n",
+		titleStyle.Render("tsdo"), i18n.T("tui.field.host"), host,
+		i18n.T("tui.field.peers"), peersOnline, len(a.syncSt.Peers), conn))
 	if line := a.selfLine(); line != "" {
 		header.WriteString(dimStyle.Render(truncate(line, width)) + "\n")
 	}
 	if line := a.peerLine(); line != "" {
-		header.WriteString(dimStyle.Render(truncate("peers: "+line, width)) + "\n")
+		header.WriteString(dimStyle.Render(truncate(i18n.T("tui.field.peers")+" "+line, width)) + "\n")
 	}
 	header.WriteString("\n")
 
-	help := "j/k move · space done · a add · e edit · d del · 0-3 prio · h/l list · / filter · n nodes · ctrl+r sync · q quit"
+	help := i18n.T("tui.help.browse")
 	switch a.mode {
 	case modeAdd:
-		help = "new todo> " + string(a.input) + "▌"
+		help = i18n.T("tui.prompt.add") + string(a.input) + "▌"
 	case modeEdit:
-		help = "edit> " + string(a.input) + "▌"
+		help = i18n.T("tui.prompt.edit") + string(a.input) + "▌"
 	case modeFilter:
-		help = "filter> " + string(a.input) + "▌"
+		help = i18n.T("tui.prompt.filter") + string(a.input) + "▌"
+	case modeAddList:
+		help = i18n.T("tui.prompt.addList") + string(a.input) + "▌"
 	case modeConfirmDelete:
-		help = fmt.Sprintf("delete %q? y/n", a.delName)
+		help = i18n.T("tui.prompt.delete", a.delName)
 	}
-	statusText := fmt.Sprintf("state:%s host:%s", a.health.Net.State, a.health.Net.Hostname)
+	statusText := i18n.T("tui.field.state", a.health.Net.State, a.health.Net.Hostname)
 	switch {
 	case a.err != nil:
 		statusText = a.err.Error()
@@ -509,7 +544,7 @@ func (a app) View() tea.View {
 						open++
 					}
 				}
-				txt := truncate(fmt.Sprintf("%s%s (%d)", mark, l.Str("name"), open), leftContentW)
+				txt := truncate(fmt.Sprintf("%s%s (%d)", mark, i18n.DisplayListName(l.Str("name")), open), leftContentW)
 				if i == a.listIdx {
 					left = listSelStyle.Render(padRight(txt, leftContentW))
 				} else {
@@ -532,7 +567,7 @@ func (a app) View() tea.View {
 					right = line
 				}
 			} else if i == 0 && len(visible) == 0 {
-				right = dimStyle.Render(truncate("按 a 添加待办", rightContentW))
+				right = dimStyle.Render(truncate(i18n.T("tui.empty.hint"), rightContentW))
 			}
 			leftLines = append(leftLines, left)
 			rightLines = append(rightLines, right)
@@ -637,8 +672,8 @@ func (a app) nodesPanel(width, h int) string {
 	}
 
 	lines := []string{
-		titleStyle.Render(truncate("known machines", contentW)),
-		dimStyle.Render(truncate("origin metadata from synced op log", contentW)),
+		titleStyle.Render(truncate(i18n.T("tui.nodes.title"), contentW)),
+		dimStyle.Render(truncate(i18n.T("tui.nodes.subtitle"), contentW)),
 		"",
 	}
 	type rttPair struct{ ms, us int64 }
@@ -664,7 +699,7 @@ func (a app) nodesPanel(width, h int) string {
 		lines = append(lines, truncate(row, contentW))
 	}
 	if len(a.nodes.Nodes) == 0 {
-		lines = append(lines, "(no ops yet)")
+		lines = append(lines, i18n.T("tui.nodes.empty"))
 	}
 	if len(lines) > contentH {
 		lines = lines[:contentH]
@@ -681,7 +716,7 @@ func todoLine(t *appmodel.Entity) string {
 		box = "[x]"
 	}
 	line := fmt.Sprintf("%s P%d %s", box, t.Int("priority"), t.Str("title"))
-	if due := t.Str("due"); due != "" {
+	if due := i18n.DisplayTime(t.Str("due")); due != "" {
 		line += "  (" + due + ")"
 	}
 	return line

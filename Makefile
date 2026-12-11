@@ -10,7 +10,7 @@ LDFLAGS := -s -w \
 	-X tsdo/internal/buildinfo.Date=$(DATE) \
 	-X tsdo/internal/buildinfo.Repo=$(REPO)
 
-.PHONY: all build build-lite build-all test vet fmt fmt-check check release-local clean
+.PHONY: all build build-lite build-all test vet js-check fmt fmt-check check release-local clean
 
 all: check build
 
@@ -37,7 +37,14 @@ fmt:
 fmt-check:
 	@out="$$(gofmt -l .)"; if [ -n "$$out" ]; then echo "unformatted files:"; echo "$$out"; exit 1; fi
 
-check: fmt-check vet test
+js-check:
+	@if command -v node >/dev/null 2>&1; then \
+		node --check internal/api/web/app.js; \
+	else \
+		echo "node not found; skipping js-check"; \
+	fi
+
+check: fmt-check vet js-check test
 	$(GO) build ./...
 	$(GO) build -tags lite ./...
 

@@ -269,7 +269,7 @@ func (a *API) handleCreateTodo(w http.ResponseWriter, r *http.Request) {
 	}
 	due, ok := normalizeDue(body.Due)
 	if !ok {
-		http.Error(w, "due must be YYYY-MM-DD or RFC3339", http.StatusBadRequest)
+		http.Error(w, "due must be YYYY-MM-DD (UTC midnight) or RFC3339; stored in UTC", http.StatusBadRequest)
 		return
 	}
 	id := core.NewEntityID()
@@ -326,7 +326,7 @@ func (a *API) handlePatchTodo(w http.ResponseWriter, r *http.Request) {
 	if v, ok := body["due"]; ok {
 		due, valid := normalizeDue(model.AsString(v))
 		if !valid {
-			http.Error(w, "due must be YYYY-MM-DD or RFC3339", http.StatusBadRequest)
+			http.Error(w, "due must be YYYY-MM-DD (UTC midnight) or RFC3339; stored in UTC", http.StatusBadRequest)
 			return
 		}
 		fields["due"] = due
@@ -408,8 +408,10 @@ func normalizeDue(s string) (string, bool) {
 		return "", true
 	}
 	if len(s) == 10 {
-		if _, err := time.Parse("2006-01-02", s); err == nil {
-			return s, true
+		// Date-only input is treated as midnight UTC, so every device stores
+		// the same absolute instant regardless of its local timezone.
+		if t, err := time.Parse("2006-01-02", s); err == nil {
+			return t.UTC().Format(time.RFC3339), true
 		}
 	}
 	if t, err := time.Parse(time.RFC3339, s); err == nil {

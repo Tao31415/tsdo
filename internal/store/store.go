@@ -154,7 +154,14 @@ func lessListFn(items []*model.Entity) func(i, j int) bool {
 		if ao != bo {
 			return ao < bo
 		}
-		return a.Str("name") < b.Str("name")
+		an, bn := a.Str("name"), b.Str("name")
+		if an != bn {
+			return an < bn
+		}
+		// Deterministic final tie-breaker: without it, lists with equal order
+		// and name (e.g. two "Inbox" lists) keep the random order of Go's map
+		// iteration, making the sidebar order flicker between fetches.
+		return a.ID < b.ID
 	}
 }
 

@@ -41,6 +41,7 @@ asks it to shut down via `POST /shutdown`.
 | `internal/sync` | Peer discovery, immediate push, periodic pull engine |
 | `internal/api` | HTTP handlers, embedded web assets, SSE |
 | `internal/apiclient` | Shared CLI/TUI HTTP client |
+| `internal/i18n` | Locale detection and en/zh string tables; local date/time formatting (presentation-only, never replicated) |
 | `internal/netx` | Transport abstraction: embedded tsnet vs system tailscaled |
 | `internal/proc` | Detached server spawning and health checks |
 | `internal/tui` | Bubble Tea terminal UI |

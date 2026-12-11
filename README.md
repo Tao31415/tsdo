@@ -19,6 +19,10 @@ replicates it to peers on your tailnet.
 - Every op records the producing machine's Tailscale IP, hostname, account,
   platform and local user. TUI (`n`) and web UI show known machines, each
   todo's last writer and peer RTT.
+- Bilingual (English / 中文) CLI, TUI and web UI. Language follows the system
+  locale (`LANG`/`LC_*`) or can be forced with `--lang` / `TSDO_LANG`; the web
+  UI detects `navigator.language` and offers an in-app switch. Timestamps are
+  stored in UTC and rendered in each device's local timezone.
 
 ## Install
 
@@ -67,7 +71,12 @@ On a second device in the same tailnet, run `tsdo`; todos appear within one
 | `stop`, `update`, `uninstall` | daemon and lifecycle management |
 
 Global flags: `--state-dir`, `--hostname`, `--local-port`, `--sync-port`,
-`--sync-interval`, `-v/--verbose`.
+`--sync-interval`, `--lang`, `-v/--verbose`.
+
+TUI keys: `j/k` move, `space` done, `a` add todo, `A` add list, `e` edit,
+`d` delete, `0`–`3` priority, `h/l` switch list, `/` filter, `n` machines,
+`ctrl+r` sync, `q` quit. The TUI language is chosen at startup via `--lang` /
+`TSDO_LANG`; the web UI has an in-app 中/EN switch.
 
 ## Configuration
 
@@ -80,6 +89,7 @@ Environment variables (CLI flags take precedence):
 | `TSDO_SYNC_PORT` | `8421` | tailnet sync port |
 | `TSDO_SYNC_INTERVAL` | `5s` | anti-entropy interval |
 | `TSDO_HOSTNAME` | `tsdo-<machine>` | tailnet hostname |
+| `TSDO_LANG` | — | output language `en`/`zh` (else detected from `LANG`/`LC_*`); `--lang` overrides |
 | `TSDO_UPDATE_REPO` | build-time `Repo` | repo used by `update` / `install.sh` |
 | `TS_AUTHKEY` | — | optional auth key for the full build |
 
@@ -110,6 +120,18 @@ adding one, check:
 - **Reasonably accurate clocks** — ops whose HLC is more than 5 minutes ahead
   of the receiving machine are rejected with a warning. Keep device clocks
   in sync (NTP).
+
+## Date & time
+
+- `--due` accepts `YYYY-MM-DD` (treated as **midnight UTC**) or any RFC3339
+  timestamp (e.g. `2026-12-20T09:30:00+08:00`). Values are normalized and
+  **stored as UTC** RFC3339, so every device holds the same absolute instant.
+- Timestamps (`due`, `created_at`) are rendered in the **viewer's local
+  timezone**: the web UI uses the browser timezone, CLI/TUI use the host
+  timezone. The `Inbox` list name stays canonical in storage and is only
+  translated for display (`收件箱` in Chinese).
+- Locale and timezone are presentation-only and never stored in the replicated
+  op log, so different device languages/timezones cannot cause sync conflicts.
 
 ## Development
 

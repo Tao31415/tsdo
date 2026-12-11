@@ -13,12 +13,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"tsdo/internal/i18n"
 	"tsdo/internal/opstore"
 	"tsdo/internal/tui"
 )
 
 func runTUI() error {
 	cfg := resolveConfig()
+	i18n.Init(cfg.Lang)
 	cl, err := ensureClient(cfg)
 	if err != nil {
 		return err
@@ -58,15 +60,16 @@ func newStatusCmd() *cobra.Command {
 					online++
 				}
 			}
-			fmt.Printf("node:     %s\n", h.Node)
-			fmt.Printf("version:  %s\n", h.Version)
-			fmt.Printf("net:      mode=%s state=%s hostname=%s ips=%v\n",
-				h.Net.Mode, h.Net.State, h.Net.Hostname, h.Net.IPs)
-			fmt.Printf("peers:    %d online / %d known (interval %s)\n", online, len(st.Peers), st.Interval)
+			fmt.Printf("%s:     %s\n", i18n.T("cli.field.node"), h.Node)
+			fmt.Printf("%s:  %s\n", i18n.T("cli.field.version"), h.Version)
+			fmt.Printf("%s:      mode=%s state=%s hostname=%s ips=%v\n",
+				i18n.T("cli.field.net"), h.Net.Mode, h.Net.State, h.Net.Hostname, h.Net.IPs)
+			fmt.Printf("%s: %s\n", i18n.T("cli.field.peers"), i18n.T("cli.peersOnline", online, len(st.Peers), st.Interval))
+			fmt.Printf("%s: %s\n", i18n.T("cli.field.tz"), time.Local.String())
 			for _, p := range st.Peers {
-				status := "offline"
+				status := i18n.T("cli.peer.offline")
 				if p.Online {
-					status = "online"
+					status = i18n.T("cli.peer.online")
 				}
 				line := fmt.Sprintf("  %-24s %-8s last_ok=%s", p.Hostname, status, p.LastOK)
 				if p.RTTUS > 0 || p.RTTMS > 0 {
@@ -86,10 +89,10 @@ func newStatusCmd() *cobra.Command {
 				fmt.Println(line)
 			}
 			if h.Net.AuthURL != "" {
-				fmt.Printf("login:    %s\n", h.Net.AuthURL)
+				fmt.Printf("%s:    %s\n", i18n.T("cli.field.login"), h.Net.AuthURL)
 			}
 			if len(h.Warnings) > 0 {
-				fmt.Printf("warnings: %d\n", len(h.Warnings))
+				fmt.Printf("%s: %d\n", i18n.T("cli.field.warnings"), len(h.Warnings))
 				for _, w := range h.Warnings {
 					fmt.Printf("  - %s\n", w)
 				}
@@ -112,7 +115,7 @@ func newSyncCmd() *cobra.Command {
 			if err := cl.SyncNow(); err != nil {
 				return err
 			}
-			fmt.Println("sync triggered")
+			fmt.Println(i18n.T("cli.syncTriggered"))
 			return nil
 		},
 	}
@@ -131,26 +134,26 @@ func newLoginCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			lastState, lastURL := "", ""
-			fmt.Println("waiting for tailscale login (ctrl+c to abort) …")
+			fmt.Println(i18n.T("cli.login.wait"))
 			for {
 				h, err := cl.GetHealth()
 				if err == nil {
 					if h.Net.State != lastState {
-						fmt.Printf("tailscale state: %s\n", h.Net.State)
+						fmt.Printf("%s\n", i18n.T("cli.login.state", h.Net.State))
 						lastState = h.Net.State
 					}
 					if h.Net.AuthURL != "" && h.Net.AuthURL != lastURL {
-						fmt.Printf("\nTo log in, open this URL in a browser:\n  %s\n\n", h.Net.AuthURL)
+						fmt.Print(i18n.T("cli.login.open", h.Net.AuthURL))
 						lastURL = h.Net.AuthURL
 					}
 					if h.Net.State == "Running" {
-						fmt.Printf("logged in. node=%s hostname=%s ips=%v\n", h.Node, h.Net.Hostname, h.Net.IPs)
+						fmt.Println(i18n.T("cli.login.ok", h.Node, h.Net.Hostname, h.Net.IPs))
 						return nil
 					}
 				}
 				select {
 				case <-ctx.Done():
-					return fmt.Errorf("login aborted")
+					return fmt.Errorf("%s", i18n.T("cli.login.aborted"))
 				case <-time.After(2 * time.Second):
 				}
 			}
@@ -172,7 +175,7 @@ func newWebCmd() *cobra.Command {
 			fmt.Println(url)
 			if !noOpen {
 				if err := openBrowser(url); err != nil {
-					fmt.Fprintf(os.Stderr, "could not open browser: %v\n", err)
+					fmt.Fprintf(os.Stderr, "%s\n", i18n.T("cli.browser.fail", err))
 				}
 			}
 			return nil
@@ -199,12 +202,12 @@ func newDoctorCmd() *cobra.Command {
 		Short: "validate the local operation log (read-only)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
-			fmt.Printf("state dir: %s\n", cfg.StateDir)
+			fmt.Printf("%s: %s\n", i18n.T("cli.stateDir"), cfg.StateDir)
 			statePath := filepath.Join(cfg.StateDir, "state.json")
 			if data, err := os.ReadFile(statePath); err == nil {
 				fmt.Printf("state.json:\n%s\n", data)
 			} else {
-				fmt.Println("state.json: missing (server has not started yet)")
+				fmt.Println(i18n.T("cli.stateMissing"))
 			}
 			lg, err := opstore.Open(filepath.Join(cfg.StateDir, "ops"), false)
 			if err != nil {
@@ -217,21 +220,21 @@ func newDoctorCmd() *cobra.Command {
 				total += cnt
 				fmt.Printf("node %-20s %6d ops\n", n, cnt)
 			}
-			fmt.Printf("total: %d ops across %d node(s)\n", total, len(all))
+			fmt.Println(i18n.T("cli.opsSummary", total, len(all)))
 			if gaps := lg.SeqGaps(); len(gaps) > 0 {
-				fmt.Println("SEQ GAPS:")
+				fmt.Println(i18n.T("cli.seqGaps"))
 				for n, gs := range gaps {
 					fmt.Printf("  %s: %v\n", n, gs)
 				}
 			}
 			warnings := lg.Warnings()
 			if len(warnings) > 0 {
-				fmt.Printf("WARNINGS (%d):\n", len(warnings))
+				fmt.Printf("%s\n", i18n.T("cli.warningsN", len(warnings)))
 				for _, w := range warnings {
 					fmt.Printf("  - %s\n", w)
 				}
 			} else {
-				fmt.Println("log ok")
+				fmt.Println(i18n.T("cli.logOk"))
 			}
 			return nil
 		},

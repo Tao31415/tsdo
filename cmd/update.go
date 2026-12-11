@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"tsdo/internal/buildinfo"
+	"tsdo/internal/i18n"
 	"tsdo/internal/netx"
 	"tsdo/internal/update"
 )
@@ -44,20 +45,20 @@ func newUpdateCmd() *cobra.Command {
 				return err
 			}
 			if check {
-				fmt.Printf("latest:   %s\n", res.Tag)
-				fmt.Printf("asset:    %s\n", res.Asset)
+				fmt.Printf("%s:   %s\n", i18n.T("cli.update.latest"), res.Tag)
+				fmt.Printf("%s:    %s\n", i18n.T("cli.update.asset"), res.Asset)
 				if res.Available {
-					fmt.Println("update available")
+					fmt.Println(i18n.T("cli.update.available"))
 				} else {
-					fmt.Printf("tsdo %s is up to date\n", buildinfo.Version)
+					fmt.Println(i18n.T("cli.update.upToDate", buildinfo.Version))
 				}
 				return nil
 			}
 			if !res.Installed {
-				fmt.Printf("tsdo %s is up to date (latest %s)\n", buildinfo.Version, res.Tag)
+				fmt.Println(i18n.T("cli.update.upToDateLatest", buildinfo.Version, res.Tag))
 				return nil
 			}
-			fmt.Printf("updated to %s; the new version starts on your next command\n", res.Tag)
+			fmt.Println(i18n.T("cli.update.updated", res.Tag))
 			return nil
 		},
 	}

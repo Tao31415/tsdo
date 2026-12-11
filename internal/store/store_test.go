@@ -126,3 +126,42 @@ func TestFieldLevelLWW(t *testing.T) {
 		t.Fatalf("priority = %d, want 2 (earlier write must lose)", got)
 	}
 }
+
+func TestListsDeterministicOrder(t *testing.T) {
+	// Two lists share the same order and name (e.g. two "Inbox" lists from
+	// different nodes). Their relative order must be stable regardless of the
+	// random map iteration order that List() starts from.
+	makeOps := func() []model.Op {
+		return []model.Op{
+			{Node: "a", Seq: 1, Target: "z-list", Kind: model.KindListCreate,
+				HLC: model.HLC{Wall: 1, Node: "a"}, Fields: map[string]any{"name": "Inbox", "order": 0}},
+			{Node: "b", Seq: 1, Target: "a-list", Kind: model.KindListCreate,
+				HLC: model.HLC{Wall: 1, Node: "b"}, Fields: map[string]any{"name": "Inbox", "order": 0}},
+			{Node: "a", Seq: 2, Target: "m-list", Kind: model.KindListCreate,
+				HLC: model.HLC{Wall: 2, Node: "a"}, Fields: map[string]any{"name": "Work", "order": 1}},
+		}
+	}
+	var want []string
+	for i := 0; i < 20; i++ {
+		s := New()
+		ops := makeOps()
+		r := rand.New(rand.NewSource(int64(i)))
+		r.Shuffle(len(ops), func(x, y int) { ops[x], ops[y] = ops[y], ops[x] })
+		for _, op := range ops {
+			s.Apply(op)
+		}
+		var ids []string
+		for _, l := range s.Lists() {
+			ids = append(ids, l.ID)
+		}
+		if i == 0 {
+			want = ids
+		} else if !reflect.DeepEqual(ids, want) {
+			t.Fatalf("iteration %d: list order %v, want %v", i, ids, want)
+		}
+	}
+	// Also assert the tie-break is by ID (lexicographic): a-list < z-list.
+	if want[0] != "a-list" || want[1] != "z-list" || want[2] != "m-list" {
+		t.Fatalf("unexpected deterministic order: %v", want)
+	}
+}

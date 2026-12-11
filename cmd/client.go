@@ -23,7 +23,7 @@ func ensureClient(cfg config.Config) (*apiclient.Client, error) {
 }
 
 func spawnArgs(cfg config.Config) []string {
-	return []string{
+	args := []string{
 		"server", "--daemon",
 		"--state-dir", cfg.StateDir,
 		"--hostname", cfg.Hostname,
@@ -31,6 +31,10 @@ func spawnArgs(cfg config.Config) []string {
 		"--sync-port", strconv.Itoa(cfg.SyncPort),
 		"--sync-interval", cfg.SyncInterval.String(),
 	}
+	if cfg.Lang != "" {
+		args = append(args, "--lang", cfg.Lang)
+	}
+	return args
 }
 
 func shortID(id string) string {

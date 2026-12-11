@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"tsdo/internal/config"
+	"tsdo/internal/i18n"
 )
 
 var (
@@ -15,6 +16,7 @@ var (
 	flagSyncPort  int
 	flagInterval  time.Duration
 	flagVerbose   bool
+	flagLang      string
 )
 
 func NewRootCmd() *cobra.Command {
@@ -25,6 +27,10 @@ func NewRootCmd() *cobra.Command {
 			"Run `tsdo` without arguments to open the TUI, or use subcommands for scripting.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
+		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
+			i18n.Init(resolveConfig().Lang)
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runTUI()
 		},
@@ -36,6 +42,7 @@ func NewRootCmd() *cobra.Command {
 	pf.IntVar(&flagSyncPort, "sync-port", 0, "tailnet sync port (default 8421)")
 	pf.DurationVar(&flagInterval, "sync-interval", 0, "anti-entropy sync interval (default 5s)")
 	pf.BoolVarP(&flagVerbose, "verbose", "v", false, "verbose logging")
+	pf.StringVar(&flagLang, "lang", "", "output language: en or zh (default: detected from locale)")
 
 	root.AddCommand(
 		newServerCmd(),
@@ -79,5 +86,8 @@ func resolveConfig() config.Config {
 		cfg.SyncInterval = flagInterval
 	}
 	cfg.Verbose = flagVerbose
+	if flagLang != "" {
+		cfg.Lang = flagLang
+	}
 	return cfg
 }

@@ -21,6 +21,7 @@ type Config struct {
 	SyncPort     int
 	SyncInterval time.Duration
 	Verbose      bool
+	Lang         string
 }
 
 func Default() Config {
@@ -54,6 +55,7 @@ func Default() Config {
 		host = "tsdo-" + sanitize(h)
 	}
 	cfg.Hostname = host
+	cfg.Lang = os.Getenv("TSDO_LANG")
 	return cfg
 }
 

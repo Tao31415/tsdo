@@ -5,6 +5,29 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Bilingual (English/中文) CLI, TUI and web UI. Language follows the system
+  locale (`LANG`/`LC_ALL`/`LC_MESSAGES`) or `TSDO_LANG`, with a `--lang` flag;
+  the web UI detects `navigator.language` and offers an in-app 中/EN switch.
+- Localized date display: timestamps are rendered in the viewer's local
+  timezone (browser for web, host for CLI/TUI); web shows `created_at` and a
+  timezone label; `Inbox` is only translated for display.
+- TUI: press `A` to create a new list (previously only todo creation had a
+  shortcut); the new list is selected automatically.
+- Added `js-check` (`node --check`) to the Makefile `check` target and CI.
+
+### Changed
+
+- Due dates are now unified to UTC RFC3339 storage: `YYYY-MM-DD` means UTC
+  midnight and RFC3339 offsets are converted to UTC. Locale/timezone remain
+  presentation-only and are never stored in the replicated op log.
+- List ordering is deterministic: lists with equal `order` and `name` are now
+  tie-broken by ID, so duplicate names (e.g. two "Inbox" lists) no longer
+  flicker between fetches.
+- Fixed a web UI startup error where a few untranslated `t()` calls threw
+  `ReferenceError` and prevented any data from loading.
+
 ## [0.1.3] - 2026-12-10
 
 ### Added

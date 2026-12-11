@@ -7,6 +7,8 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+
+	"tsdo/internal/i18n"
 )
 
 func newAddCmd() *cobra.Command {
@@ -22,7 +24,7 @@ func newAddCmd() *cobra.Command {
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if priority < 0 || priority > 3 {
-				return fmt.Errorf("priority must be 0..3")
+				return fmt.Errorf("%s", i18n.T("cli.err.priority"))
 			}
 			cfg := resolveConfig()
 			cl, err := ensureClient(cfg)
@@ -38,14 +40,14 @@ func newAddCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("added %s  %s\n", shortID(t.ID), t.Str("title"))
+			fmt.Println(i18n.T("cli.added", shortID(t.ID), t.Str("title")))
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&listRef, "list", "l", "", "list id or name (created if missing; default Inbox)")
 	cmd.Flags().StringVarP(&notes, "notes", "n", "", "notes")
 	cmd.Flags().IntVarP(&priority, "priority", "p", 2, "priority 0 (highest) .. 3")
-	cmd.Flags().StringVarP(&due, "due", "d", "", "due date YYYY-MM-DD")
+	cmd.Flags().StringVarP(&due, "due", "d", "", "due date YYYY-MM-DD (UTC midnight) or RFC3339; stored in UTC")
 	return cmd
 }
 
@@ -78,7 +80,7 @@ func newLsCmd() *cobra.Command {
 			}
 			names := map[string]string{}
 			for _, l := range lists {
-				names[l.ID] = l.Str("name")
+				names[l.ID] = i18n.DisplayListName(l.Str("name"))
 			}
 			todos, err := cl.GetTodos(listID, true)
 			if err != nil {
@@ -97,12 +99,12 @@ func newLsCmd() *cobra.Command {
 					done = "[x]"
 				}
 				fmt.Fprintf(w, "%s\t%s\tP%d\t%s\t%s\t%s\n",
-					shortID(t.ID), done, t.Int("priority"), t.Str("due"),
+					shortID(t.ID), done, t.Int("priority"), i18n.DisplayTime(t.Str("due")),
 					names[t.Str("list_id")], t.Str("title"))
 			}
 			w.Flush()
 			if count == 0 {
-				fmt.Println("(no todos)")
+				fmt.Println(i18n.T("cli.noTodos"))
 			}
 			return nil
 		},
@@ -131,11 +133,11 @@ func newDoneCmd() *cobra.Command {
 			if _, err := cl.PatchTodo(t.ID, map[string]any{"done": !undo}); err != nil {
 				return err
 			}
-			verb := "done"
+			verb := i18n.T("cli.done")
 			if undo {
-				verb = "undone"
+				verb = i18n.T("cli.undone")
 			}
-			fmt.Printf("%s %s  %s\n", verb, shortID(t.ID), t.Str("title"))
+			fmt.Println(i18n.T("cli.doneLine", verb, shortID(t.ID), t.Str("title")))
 			return nil
 		},
 	}
@@ -160,7 +162,7 @@ func newEditCmd() *cobra.Command {
 			fl := cmd.Flags()
 			if fl.Changed("title") {
 				if strings.TrimSpace(title) == "" {
-					return fmt.Errorf("title cannot be empty")
+					return fmt.Errorf("%s", i18n.T("cli.err.titleEmpty"))
 				}
 				fields["title"] = title
 			}
@@ -172,12 +174,12 @@ func newEditCmd() *cobra.Command {
 			}
 			if fl.Changed("priority") {
 				if priority < 0 || priority > 3 {
-					return fmt.Errorf("priority must be 0..3")
+					return fmt.Errorf("%s", i18n.T("cli.err.priority"))
 				}
 				fields["priority"] = priority
 			}
 			if len(fields) == 0 && !fl.Changed("list") {
-				return fmt.Errorf("nothing to update (use --title/--notes/--due/--priority/--list)")
+				return fmt.Errorf("%s", i18n.T("cli.err.nothing"))
 			}
 			cfg := resolveConfig()
 			cl, err := ensureClient(cfg)
@@ -199,13 +201,13 @@ func newEditCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("updated %s  %s\n", shortID(updated.ID), updated.Str("title"))
+			fmt.Println(i18n.T("cli.updated", shortID(updated.ID), updated.Str("title")))
 			return nil
 		},
 	}
 	cmd.Flags().StringVarP(&title, "title", "t", "", "new title")
 	cmd.Flags().StringVarP(&notes, "notes", "n", "", "new notes")
-	cmd.Flags().StringVarP(&due, "due", "d", "", "new due date YYYY-MM-DD (empty clears)")
+	cmd.Flags().StringVarP(&due, "due", "d", "", "new due date YYYY-MM-DD (UTC midnight) or RFC3339; empty clears")
 	cmd.Flags().IntVarP(&priority, "priority", "p", 2, "new priority 0..3")
 	cmd.Flags().StringVarP(&listRef, "list", "l", "", "move to list id or name")
 	return cmd
@@ -229,7 +231,7 @@ func newRmCmd() *cobra.Command {
 			if err := cl.DeleteTodo(t.ID); err != nil {
 				return err
 			}
-			fmt.Printf("deleted %s  %s\n", shortID(t.ID), t.Str("title"))
+			fmt.Println(i18n.T("cli.deleted", shortID(t.ID), t.Str("title")))
 			return nil
 		},
 	}
@@ -254,7 +256,7 @@ func newRestoreCmd() *cobra.Command {
 			if t != nil {
 				title = t.Str("title")
 			}
-			fmt.Printf("restored %s  %s\n", shortID(args[0]), title)
+			fmt.Println(i18n.T("cli.restored", shortID(args[0]), title))
 			return nil
 		},
 	}
@@ -290,11 +292,11 @@ func newListCmd() *cobra.Command {
 				w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
 				fmt.Fprintln(w, "ID\tOPEN\tNAME")
 				for _, l := range lists {
-					fmt.Fprintf(w, "%s\t%d\t%s\n", shortID(l.ID), open[l.ID], l.Str("name"))
+					fmt.Fprintf(w, "%s\t%d\t%s\n", shortID(l.ID), open[l.ID], i18n.DisplayListName(l.Str("name")))
 				}
 				w.Flush()
 				if len(lists) == 0 {
-					fmt.Println("(no lists)")
+					fmt.Println(i18n.T("cli.noLists"))
 				}
 				return nil
 			},
@@ -313,7 +315,7 @@ func newListCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				fmt.Printf("created list %s  %s\n", shortID(l.ID), l.Str("name"))
+				fmt.Println(i18n.T("cli.createdList", shortID(l.ID), l.Str("name")))
 				return nil
 			},
 		},
@@ -335,7 +337,7 @@ func newListCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				fmt.Printf("renamed %s -> %s\n", l.Str("name"), renamed.Str("name"))
+				fmt.Println(i18n.T("cli.renamed", l.Str("name"), renamed.Str("name")))
 				return nil
 			},
 		},
@@ -356,7 +358,7 @@ func newListCmd() *cobra.Command {
 				if err := cl.DeleteList(l.ID); err != nil {
 					return err
 				}
-				fmt.Printf("deleted list %s\n", l.Str("name"))
+				fmt.Println(i18n.T("cli.deletedList", l.Str("name")))
 				return nil
 			},
 		},

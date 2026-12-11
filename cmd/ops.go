@@ -15,6 +15,7 @@ import (
 	"tsdo/internal/apiclient"
 	"tsdo/internal/buildinfo"
 	"tsdo/internal/config"
+	"tsdo/internal/i18n"
 	"tsdo/internal/netx"
 	"tsdo/internal/proc"
 )
@@ -41,8 +42,8 @@ func newInfoCmd() *cobra.Command {
 			exe, _ := os.Executable()
 			fmt.Println(buildinfo.Short())
 			fmt.Printf("transport: %s  variant: %s\n", netx.Transport, netx.Variant)
-			fmt.Printf("binary:    %s\n", exe)
-			fmt.Printf("state dir: %s\n", cfg.StateDir)
+			fmt.Printf("%s:    %s\n", i18n.T("cli.field.binary"), exe)
+			fmt.Printf("%s: %s\n", i18n.T("cli.field.stateDir"), cfg.StateDir)
 			fmt.Printf("  state:   %s\n", filepath.Join(cfg.StateDir, "state.json"))
 			fmt.Printf("  ops:     %s\n", filepath.Join(cfg.StateDir, "ops"))
 			fmt.Printf("  logs:    %s\n", filepath.Join(cfg.StateDir, "logs"))
@@ -50,6 +51,7 @@ func newInfoCmd() *cobra.Command {
 			fmt.Printf("hostname:  %s\n", cfg.Hostname)
 			fmt.Printf("local:     %s\n", cfg.LocalURL())
 			fmt.Printf("sync:      port=%d interval=%s\n", cfg.SyncPort, cfg.SyncInterval)
+			fmt.Printf("%s: %s\n", i18n.T("cli.field.tz"), time.Local.String())
 			if data, err := os.ReadFile(filepath.Join(cfg.StateDir, "state.json")); err == nil {
 				var st struct {
 					NodeID string `json:"node_id"`
@@ -59,9 +61,9 @@ func newInfoCmd() *cobra.Command {
 				}
 			}
 			if proc.Healthy(cfg.LocalURL()) {
-				fmt.Println("server:    running")
+				fmt.Printf("server:    %s\n", i18n.T("cli.server.running"))
 			} else {
-				fmt.Println("server:    not running (starts automatically on first command)")
+				fmt.Printf("server:    %s\n", i18n.T("cli.server.notRunning"))
 			}
 			return nil
 		},
@@ -76,7 +78,7 @@ func newStopCmd() *cobra.Command {
 			if err := stopServer(resolveConfig(), true, 5*time.Second); err != nil {
 				return err
 			}
-			fmt.Println("server stopped")
+			fmt.Println(i18n.T("cli.server.stopped"))
 			return nil
 		},
 	}
@@ -88,7 +90,7 @@ func stopServer(cfg config.Config, strict bool, wait time.Duration) error {
 	url := cfg.LocalURL()
 	if !proc.Healthy(url) {
 		if strict {
-			return fmt.Errorf("tsdo server is not running at %s", url)
+			return fmt.Errorf("%s", i18n.T("cli.server.notRunningAt", url))
 		}
 		return nil
 	}
@@ -96,7 +98,7 @@ func stopServer(cfg config.Config, strict bool, wait time.Duration) error {
 		if strict {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "warning: could not stop server: %v\n", err)
+		fmt.Fprintf(os.Stderr, "%s\n", i18n.T("cli.warn.stopFailed", err))
 		return nil
 	}
 	deadline := time.Now().Add(wait)
@@ -107,9 +109,9 @@ func stopServer(cfg config.Config, strict bool, wait time.Duration) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	if strict {
-		return fmt.Errorf("server did not stop within %s", wait)
+		return fmt.Errorf("%s", i18n.T("cli.err.stopTimeout", wait))
 	}
-	fmt.Fprintf(os.Stderr, "warning: server did not stop within %s\n", wait)
+	fmt.Fprintf(os.Stderr, "%s\n", i18n.T("cli.warn.stopTimeout", wait))
 	return nil
 }
 
@@ -123,12 +125,12 @@ func newUninstallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
 			if !yes {
-				fmt.Printf("Remove tsdo state at %s? [y/N] ", cfg.StateDir)
+				fmt.Print(i18n.T("cli.uninstall.prompt", cfg.StateDir))
 				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 				switch strings.ToLower(strings.TrimSpace(answer)) {
 				case "y", "yes":
 				default:
-					fmt.Println("aborted")
+					fmt.Println(i18n.T("cli.uninstall.aborted"))
 					return nil
 				}
 			}
@@ -139,12 +141,12 @@ func newUninstallCmd() *cobra.Command {
 				if err := os.RemoveAll(cfg.StateDir); err != nil {
 					return fmt.Errorf("remove state dir: %w", err)
 				}
-				fmt.Printf("removed data: %s\n", cfg.StateDir)
+				fmt.Println(i18n.T("cli.uninstall.removed", cfg.StateDir))
 			} else {
-				fmt.Printf("kept data: %s\n", cfg.StateDir)
+				fmt.Println(i18n.T("cli.uninstall.kept", cfg.StateDir))
 			}
 			exe, _ := os.Executable()
-			fmt.Printf("delete the binary manually if you no longer need it: %s\n", exe)
+			fmt.Println(i18n.T("cli.uninstall.binHint", exe))
 			return nil
 		},
 	}

@@ -56,6 +56,22 @@ per-field last-writer-wins: two devices editing different fields of the same
 todo both win on their own field; simultaneous edits to the same field converge
 on the larger HLC. Applying the same op set in any order yields the same state.
 
+## Fields and dates
+
+Todo fields: `title`, `notes`, `priority` (0–3), `done`, `deleted`, `list_id`,
+`due`, `created_at`; list fields: `name`, `order`, `created_at`. All values are
+plain JSON scalars merged by field-level LWW.
+
+`due` and `created_at` are stored as canonical strings in **UTC**: a `YYYY-MM-DD`
+due input means UTC midnight, and RFC3339 inputs are converted to UTC (`Z`).
+This makes the stored value an absolute instant, identical on every device
+regardless of its timezone. Localization is a display concern only: the web UI
+formats timestamps with `Intl.DateTimeFormat` in the browser timezone, and
+CLI/TUI use the host timezone (`time.Local`). Locale and timezone are never
+written into `Op.Fields` or `Entity.Fields`, so they can never cause a merge
+conflict. Lexicographic ordering of the fixed-width UTC strings is also
+chronological order.
+
 ## Vector clocks
 
 `vector[node] = highest contiguous seq applied from node`. A vector diff tells
