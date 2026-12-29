@@ -327,6 +327,9 @@ func (s *Store) RedeemInvitation(token string, req JoinRequest) (JoinResult, err
 // one replacement. Authorization is specific to the calling path.
 func (s *Store) addMember(r *record, req JoinRequest, id string, expires time.Time) (JoinResult, error) {
 	var out JoinResult
+	if r.Roster.removal(req.MemberID) != nil {
+		return out, ErrInvite
+	}
 	if r.Roster.hasSource(req.Node) {
 		return out, ErrSourceConflict
 	}

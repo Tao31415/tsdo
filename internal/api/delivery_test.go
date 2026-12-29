@@ -371,3 +371,39 @@ func TestRecoveryAfterLocalStorageFault(t *testing.T) {
 		t.Fatal("receipt was lost or acknowledged before the local commit")
 	}
 }
+
+func TestRemovedRecoveryAfterRestart(t *testing.T) {
+	for _, ackOnly := range []bool{false, true} {
+		a, b := deliveryPeers(t)
+		if ackOnly {
+			a.drop.Store(dropAckRequest)
+			if v, err := b.JoinGroup(a.invite(t)); err != nil || !v.AckPending {
+				t.Fatal("ack was not lost")
+			}
+		} else {
+			interruptJoin(t, a, b)
+		}
+		admin := a.status(t)
+		removed, err := a.RemoveMember(admin, admin.Members[1].ID)
+		if err != nil || removed.Version != 3 {
+			t.Fatal("removal failed", err)
+		}
+		a.clock.Add(int64(6 * time.Minute))
+		a.start(t)
+		b.start(t)
+		v, err := b.RecoverJoin()
+		if err != nil || v.State != group.Removed || v.AckPending || v.Version != 3 || len(v.Members) != 0 {
+			t.Fatal("old receipt reactivated membership", err)
+		}
+		b.start(t)
+		if _, err := b.RecoverJoin(); err == nil || !reflect.DeepEqual(v, b.status(t)) || !reflect.DeepEqual(removed, a.status(t)) {
+			t.Fatal("receipt was not consumed exactly once")
+		}
+		if _, err := b.CreateTodo("", "retained", "", 1, ""); err != nil {
+			t.Fatal(err)
+		}
+		if g, err := b.LeaveGroup(v); err != nil || !g.Left {
+			t.Fatal("could not leave after recovery", err)
+		}
+	}
+}

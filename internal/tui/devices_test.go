@@ -264,6 +264,99 @@ func TestPausePanel(t *testing.T) {
 			if g, err := admin.GetGroup(); err != nil || g.Members[2].Paused || g.PausedAll {
 				t.Fatal("settings not cleared")
 			}
+			key('d', "tui.devices.confirm")
+			shown, _ := admin.GetGroup()
+			if !strings.Contains(ui.View().Content, shown.Members[2].ID[:8]) {
+				t.Fatal("confirmation omitted selected identity")
+			}
+			key('n', "group.cancelled")
+			key('d', "tui.devices.confirm")
+			if _, err := admin.RemoveMember(shown, shown.Members[1].ID); err != nil {
+				t.Fatal(err)
+			}
+			key('y', "api.group_changed")
+			if v, err := admin.GetGroup(); err != nil || v.Version != 4 || v.Members[1].ID != shown.Members[2].ID {
+				t.Fatal("old confirmation applied to a new roster")
+			}
+			key('r', "group.members")
+			key('d', "tui.devices.confirm")
+			key('y', "group.removed")
+			if v, err := admin.GetGroup(); err != nil || v.Version != 5 || !v.CanEnd() {
+				t.Fatal("failed to remove the intended member")
+			}
+			ui = app{client: c, width: 60, height: 18}
+			key('v', "group.leave")
+			key('d', "group.leave")
+			key('l', "tui.devices.confirm")
+			key('n', "group.cancelled")
+			key('l', "tui.devices.confirm")
+			key('y', "group.independent")
+		})
+	}
+}
+
+func TestRosterAckPanel(t *testing.T) {
+	defer i18n.Init(string(i18n.Current()))
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			i18n.Init(lang)
+			g := group.Status{State: group.Active, ID: "synthetic", MemberID: "local-id", Role: group.Admin, Version: 8,
+				Members: []group.Member{{ID: "local-id", Role: group.Admin}, {ID: "11111111a", Role: "member"}, {ID: "22222222", Role: "member"}},
+				Removals: []group.RemovalProgress{
+					{Version: 6, MemberID: "11111111c", Confirmations: []group.Confirmation{{MemberID: "11111111a", Version: 8}, {MemberID: "22222222"}}},
+					{Version: 7, MemberID: "11111111d"},
+				}}
+			ui := app{mode: modeDevices, width: 60, height: 18, devices: devicePanel{view: g}}
+			check := func(want ...string) {
+				t.Helper()
+				content := ui.View().Content
+				if lipgloss.Width(content) > 60 || lipgloss.Height(content) > 18 {
+					t.Fatal("panel exceeds 60x18")
+				}
+				for _, part := range want {
+					if !strings.Contains(content, part) {
+						t.Fatalf("missing %q in confirmation panel", part)
+					}
+				}
+			}
+			key := func(k string) {
+				t.Helper()
+				m, cmd := ui.handleDeviceKey(k, "")
+				if cmd != nil {
+					t.Fatal("unexpected action in read-only view")
+				}
+				ui = m.(app)
+			}
+			check("[h]", i18n.T("ack.title"))
+			key("h")
+			check(i18n.T("ack.event", "11111111d", 7), i18n.T("ack.none"))
+			key("left")
+			check(i18n.T("ack.event", "11111111c", 6), "11111111a", i18n.T("ack.received", 8), "22222222", i18n.T("ack.waiting"))
+			key("d")
+			key("g")
+			if ui.devices.confirm {
+				t.Fatal("opened an action from the confirmation list")
+			}
+			key("down")
+			g.Removals[0].Confirmations[1].Version = 8
+			m, _ := ui.Update(groupMsg{view: g})
+			ui = m.(app)
+			check("1/2", "22222222")
+			if strings.Count(ui.View().Content, i18n.T("ack.received", 8)) != 2 {
+				t.Fatal("stale progress after refresh")
+			}
+			for range 15 {
+				ui.devices.view.Removals[0].Confirmations = append(ui.devices.view.Removals[0].Confirmations, group.Confirmation{MemberID: "more-ids"})
+			}
+			ui.devices.view.Removals[0].Confirmations[16].MemberID = "last-one"
+			for range 18 {
+				key("j")
+			}
+			check("last-one", i18n.T("ack.event", "11111111c", 6))
+			key("right")
+			check("2/2", i18n.T("ack.none"))
+			key("esc")
+			check(i18n.T("group.members"))
 		})
 	}
 }

@@ -126,7 +126,10 @@ func TestTailcatPauseRosterOnly(t *testing.T) {
 	}
 }
 
-func TestTailcatPauseInFlight(t *testing.T) {
+func TestTailcatPauseInFlight(t *testing.T)  { testInterruptedPull(t, false) }
+func TestTailcatRemoveInFlight(t *testing.T) { testInterruptedPull(t, true) }
+
+func testInterruptedPull(t *testing.T, remove bool) {
 	relay := testrelay.New(t)
 	started, release := make(chan struct{}), make(chan struct{})
 	var held atomic.Bool
@@ -162,6 +165,19 @@ func TestTailcatPauseInFlight(t *testing.T) {
 	// The pending pull must be cancelled without waiting for the remote
 	// handler. Its response cannot be merged once pause returns.
 	b.HC.Timeout = 3 * time.Second
+	if remove {
+		// A is the administrator. Revoke B while A is still preparing its
+		// response. The server context must cancel before the body is sent.
+		if _, err := a.RemoveMember(a.groups.Status(), b.groups.Status().MemberID); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		b.engine.Stop()
+		if len(b.core.Vector()) != 0 {
+			t.Fatal("delivered an interrupted response")
+		}
+		return
+	}
 	setPause(t, b, "all", true)
 	close(release)
 	if len(b.core.Vector()) != 0 {
@@ -171,7 +187,10 @@ func TestTailcatPauseInFlight(t *testing.T) {
 	waitFor(t, "resume without waiting for the hour tick", func() bool { return b.core.Store.GetTodo("held") != nil })
 }
 
-func TestTailcatPauseInterruptedPush(t *testing.T) {
+func TestTailcatPauseInterruptedPush(t *testing.T)  { testInterruptedPush(t, false) }
+func TestTailcatRemoveInterruptedPush(t *testing.T) { testInterruptedPush(t, true) }
+
+func testInterruptedPush(t *testing.T, remove bool) {
 	relay := testrelay.New(t)
 	started := make(chan struct{})
 	a := newReplica(t, relay, func(next http.Handler) http.Handler {
@@ -217,8 +236,14 @@ func TestTailcatPauseInterruptedPush(t *testing.T) {
 		t.Fatal("push did not start")
 	}
 	a.HC.Timeout = 3 * time.Second
-	setPause(t, a, "all", true)
-	setPause(t, a, "all", false)
+	if remove {
+		if _, err := a.RemoveMember(a.groups.Status(), b.groups.Status().MemberID); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		setPause(t, a, "all", true)
+		setPause(t, a, "all", false)
+	}
 	_, _ = writer.Write(body[len(body)-1:])
 	writer.Close()
 	select {
@@ -231,6 +256,9 @@ func TestTailcatPauseInterruptedPush(t *testing.T) {
 	}
 	if len(a.core.Vector()) != 0 {
 		t.Fatal("accepted old body after resume")
+	}
+	if remove {
+		return
 	}
 	request(t, b.net.HTTPClient(), peers[0].URL, "POST /sync/pull", syncer.PullRequest{Node: b.core.NodeID()}, 200)
 }

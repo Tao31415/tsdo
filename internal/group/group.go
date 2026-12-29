@@ -14,6 +14,7 @@ import (
 const (
 	Independent = "independent"
 	Active      = "active"
+	Removed     = "removed"
 	Unavailable = "unavailable"
 	Admin       = "admin"
 )
@@ -40,18 +41,21 @@ var (
 
 // Status is the public view. Never expose stored credentials to clients.
 type Status struct {
-	PausedAll     bool     `json:"paused_all,omitempty"`
-	State         string   `json:"state"`
-	Nearby        *Nearby  `json:"nearby,omitempty"`
-	NearbyError   string   `json:"nearby_error,omitempty"`
-	PendingJoin   string   `json:"pending_join,omitempty"`
-	AckPending    bool     `json:"ack_pending,omitempty"`
-	PreviousGroup bool     `json:"previous_group,omitempty"`
-	ID            string   `json:"id,omitempty"`
-	Version       uint64   `json:"version,omitempty"`
-	Role          string   `json:"role,omitempty"`
-	MemberID      string   `json:"member_id,omitempty"`
-	Members       []Member `json:"members,omitempty"`
+	Removals      []RemovalProgress `json:"removals,omitempty"`
+	Left          bool              `json:"left,omitempty"`
+	LastRemoval   uint64            `json:"last_removal,omitempty"`
+	PausedAll     bool              `json:"paused_all,omitempty"`
+	State         string            `json:"state"`
+	Nearby        *Nearby           `json:"nearby,omitempty"`
+	NearbyError   string            `json:"nearby_error,omitempty"`
+	PendingJoin   string            `json:"pending_join,omitempty"`
+	AckPending    bool              `json:"ack_pending,omitempty"`
+	PreviousGroup bool              `json:"previous_group,omitempty"`
+	ID            string            `json:"id,omitempty"`
+	Version       uint64            `json:"version,omitempty"`
+	Role          string            `json:"role,omitempty"`
+	MemberID      string            `json:"member_id,omitempty"`
+	Members       []Member          `json:"members,omitempty"`
 }
 
 func (v Status) CanEnd() bool {
@@ -63,28 +67,31 @@ func (v Status) CanInvite() bool {
 }
 
 type Member struct {
-	Paused bool   `json:"paused,omitempty"`
-	ID     string `json:"id"`
-	Node   string `json:"node"`
-	Role   string `json:"role"`
+	Unconfirmed bool   `json:"unconfirmed,omitempty"`
+	Paused      bool   `json:"paused,omitempty"`
+	ID          string `json:"id"`
+	Node        string `json:"node"`
+	Role        string `json:"role"`
 }
 
 // The daemon holds the directory lease. Serialize each read/check/commit
 // here as well, since different clients can use the same daemon.
 type Store struct {
-	pauseMu     sync.Mutex
-	transfers   map[*transfer]struct{}
-	mu          sync.Mutex
-	dir, node   string
-	clock       func() time.Time
-	joining     *JoinAttempt
-	window      *window
-	nearbyError string
-	invites     map[string]invitationRecord
-	challenges  map[string]challenge
-	reschedule  chan struct{}
-	syncInfo    *SyncInfo
-	onAdvance   func()
+	applying     int // roster changes still disconnecting peers outside mu
+	pauseMu      sync.Mutex
+	transfers    map[*transfer]struct{}
+	mu           sync.Mutex
+	dir, node    string
+	clock        func() time.Time
+	joining      *JoinAttempt
+	window       *window
+	nearbyError  string
+	invites      map[string]invitationRecord
+	challenges   map[string]challenge
+	reschedule   chan struct{}
+	syncInfo     *SyncInfo
+	onAdvance    func()
+	onDisconnect func(string)
 }
 
 func New(dir, node string) *Store {
@@ -128,6 +135,9 @@ func (r *record) status() Status {
 		}
 		return v
 	}
+	if len(r.LeaveSignature) != 0 {
+		return Status{State: Independent, PreviousGroup: true, Left: true}
+	}
 	if len(r.EndSignature) != 0 {
 		return Status{State: Independent, PreviousGroup: true}
 	}
@@ -138,13 +148,26 @@ func (r *record) status() Status {
 	if len(r.MemberSeed) == ed25519.SeedSize {
 		memberID = hex.EncodeToString(ed25519.NewKeyFromSeed(r.MemberSeed).Public().(ed25519.PublicKey))
 	}
+	if x := r.Revocation; x != nil {
+		return Status{State: Removed, AckPending: r.Delivery != nil, ID: v.ID, Version: x.Version, MemberID: memberID, LastRemoval: x.Version}
+	}
+	var last uint64
+	var progress []RemovalProgress
+	pending := make(map[string]bool)
+	if memberID == v.Admin && len(v.Removals) > 0 {
+		last = v.Removals[len(v.Removals)-1].Version
+		progress = r.progress(v.admissions())
+		for _, c := range progress[len(progress)-1].Confirmations {
+			pending[c.MemberID] = c.Version == 0
+		}
+	}
 	for _, m := range members {
-		public = append(public, Member{ID: m.ID, Node: m.Node, Role: m.Role, Paused: r.Pause != nil && slices.Contains(r.Pause.Proofs, m.Proof)})
+		public = append(public, Member{ID: m.ID, Node: m.Node, Role: m.Role, Unconfirmed: pending[m.ID], Paused: r.Pause != nil && slices.Contains(r.Pause.Proofs, m.Proof)})
 		if m.ID == memberID {
 			role = m.Role
 		}
 	}
-	return Status{State: Active, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
+	return Status{State: Active, Removals: progress, LastRemoval: last, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
 		MemberID: memberID, Members: public, AckPending: r.Delivery != nil}
 }
 
@@ -162,7 +185,7 @@ func (s *Store) Create() (Status, error) {
 	if s.joining != nil || vOld.PendingJoin != "" {
 		return Status{}, ErrJoinPending
 	}
-	if vOld.State == Active {
+	if vOld.State != Independent {
 		return Status{}, ErrExists
 	}
 
@@ -217,6 +240,7 @@ func (s *Store) End(id string, version uint64, confirm bool) (Status, error) {
 	// to sign as this member. An absent key alone is not evidence of ending.
 	r.EndSignature = ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), r.endMessage())
 	r.MemberSeed = nil
+	r.Sync = nil
 	if err := s.write(r, false); err != nil {
 		return Status{}, ErrSave
 	}

@@ -32,6 +32,15 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   advertises an ephemeral Tailcat endpoint. Compare both screens and approve
   on the administrator before registration. Private invitations remain
   available when multicast is blocked.
+- T12 per-removal confirmations on the administrator in the CLI, TUI
+  and Web. Remaining members can relay signed receipts. Confirmations
+  show the actual roster version applied, survive restarts and remain
+  verifiable after expired invitations and join results are cleared.
+- T11 administrator removal and local leave across the CLI, TUI and Web.
+  Each replica stops direct access when it receives a verified removal.
+  Previously received edits keep their source and can still be relayed.
+  Connection failures leave membership unconfirmed. Both states allow
+  offline editing and local departure without changing the issuer's roster.
 - T09 per-device and global sync pauses in the CLI, TUI and Web. Pauses
   persist on this replica. They stop two-way todo exchange while roster
   verification continues. Lifting the global pause keeps individual pauses.

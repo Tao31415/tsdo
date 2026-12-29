@@ -66,9 +66,12 @@ func (s SyncStatus) MemberLines(g group.Status, n Nodes) []string {
 		case p.LastOK != "":
 			state = "cli.peer.offline"
 		}
-		lines = append(lines, strings.Join([]string{
-			MemberLabel(g, m.ID), i18n.T("group.label." + m.Role), i18n.T(state), n.Label(m.Node),
-		}, " · "))
+		parts := []string{MemberLabel(g, m.ID)}
+		if m.Unconfirmed {
+			parts = append(parts, i18n.T("group.noAck", g.LastRemoval))
+		}
+		parts = append(parts, i18n.T("group.label."+m.Role), i18n.T(state), n.Label(m.Node))
+		lines = append(lines, strings.Join(parts, " · "))
 	}
 	return lines
 }
@@ -83,13 +86,16 @@ func (c *Client) SetPause(shown group.Status, target string, paused bool) (group
 // Extend a short ID if two members share its prefix.
 func MemberLabel(g group.Status, id string) string {
 	n := min(8, len(id))
-	for _, m := range g.Members {
-		if m.ID == id {
-			continue
-		}
-		for n < len(id) && strings.HasPrefix(m.ID, id[:n]) {
+	compare := func(other string) {
+		for other != id && n < len(id) && strings.HasPrefix(other, id[:n]) {
 			n++
 		}
+	}
+	for _, m := range g.Members {
+		compare(m.ID)
+	}
+	for _, event := range g.Removals {
+		compare(event.MemberID)
 	}
 	return id[:n]
 }
@@ -99,4 +105,28 @@ func PauseNotice(g group.Status, target string) string {
 		return i18n.T("group.pauseHeld")
 	}
 	return i18n.T("group.pauseSaved")
+}
+
+func AckNotice(g group.Status) string {
+	if g.State == group.Removed {
+		return i18n.T("group.removedAck")
+	}
+	return i18n.T("group.ackPending")
+}
+
+// RemovalLines keeps receipt state independent of live contact and origin labels.
+func RemovalLines(g group.Status, event group.RemovalProgress) (string, []string) {
+	title := i18n.T("ack.event", MemberLabel(g, event.MemberID), event.Version)
+	lines := make([]string, 0, len(event.Confirmations))
+	for _, c := range event.Confirmations {
+		status := i18n.T("ack.waiting")
+		if c.Version != 0 {
+			status = i18n.T("ack.received", c.Version)
+		}
+		lines = append(lines, MemberLabel(g, c.MemberID)+" · "+status)
+	}
+	if len(lines) == 0 {
+		lines = append(lines, i18n.T("ack.none"))
+	}
+	return title, lines
 }

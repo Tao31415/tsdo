@@ -121,7 +121,7 @@ func (s *Store) CheckInvitation(token string) error {
 	if v.State == Unavailable {
 		return ErrUnavailable
 	}
-	if v.State == Active || v.PreviousGroup {
+	if v.State != Independent || v.PreviousGroup {
 		return ErrAlreadyGrouped
 	}
 	if v.Nearby != nil {
@@ -266,7 +266,13 @@ func (s *Store) CancelJoin(id string, confirm bool) (Status, error) {
 // the callback until the receipt is acknowledged, including across a crash.
 func (s *Store) CommitJoin(a *JoinAttempt, result JoinResult) (Status, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var disconnect func(string)
+	defer func() {
+		s.mu.Unlock()
+		if disconnect != nil {
+			disconnect("")
+		}
+	}()
 	if _, err := s.checkAttempt(a, true); err != nil {
 		return Status{}, err
 	}
@@ -285,6 +291,7 @@ func (s *Store) CommitJoin(a *JoinAttempt, result JoinResult) (Status, error) {
 		return Status{}, ErrResultProof
 	}
 	if result.MemberID != req.MemberID || result.InvitationID != a.local.Delivery.InvitationID ||
+		!v.extends(old) ||
 		v.ID != old.ID || v.Version != old.Version+1 || v.Node != old.Node || v.Proof != old.Proof ||
 		!result.valid(old.Admin) || len(v.Members) != len(old.Members)+1 ||
 		!slices.Equal(v.Members[:len(old.Members)], old.Members) ||
@@ -293,12 +300,19 @@ func (s *Store) CommitJoin(a *JoinAttempt, result JoinResult) (Status, error) {
 	}
 	next := *a.local
 	next.Format, next.Roster, next.Signature, next.Sync = 2, v, result.Signature, result.Sync
+	next.Revocation = result.Removed
+	if next.Revocation != nil {
+		next.Sync = nil
+	}
 	next.signLocal(s.node)
 	if !next.valid(s.node) {
 		return Status{}, ErrResultProof
 	}
 	if s.write(&next, false) != nil {
 		return Status{}, ErrSave
+	}
+	if next.Revocation != nil {
+		disconnect = s.onDisconnect
 	}
 	a.local = &next
 	return next.status(), nil

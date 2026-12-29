@@ -16,12 +16,13 @@ import (
 // only to identify the local replica. It is separate from member ID, which is
 // the authorization key.
 type Roster struct {
-	ID      string         `json:"id"`
-	Version uint64         `json:"version"`
-	Node    string         `json:"node"`
-	Admin   string         `json:"admin"`
-	Proof   string         `json:"proof,omitempty"` // format 1 founding proof
-	Members []RosterMember `json:"members,omitempty"`
+	Removals []Removal      `json:"removals,omitempty"`
+	ID       string         `json:"id"`
+	Version  uint64         `json:"version"`
+	Node     string         `json:"node"`
+	Admin    string         `json:"admin"`
+	Proof    string         `json:"proof,omitempty"` // format 1 founding proof
+	Members  []RosterMember `json:"members,omitempty"`
 }
 
 type RosterMember struct {
@@ -40,6 +41,9 @@ func (v Roster) message() []byte {
 }
 
 type record struct {
+	Acks           []removalAck        `json:"removal_acks,omitempty"`
+	LeaveSignature []byte              `json:"leave_signature,omitempty"`
+	Revocation     *Removal            `json:"revocation,omitempty"`
 	Pause          *pauseSettings      `json:"pause,omitempty"`
 	Format         int                 `json:"format"`
 	Roster         roster              `json:"roster"`
@@ -58,7 +62,7 @@ func (r *record) endMessage() []byte {
 }
 
 func (r *record) valid(node string) bool {
-	if len(r.proofSeed) != ed25519.SeedSize || !r.validPause() || !r.validLocal(node) || r.Format != 2 && len(r.Sync) != 0 {
+	if len(r.proofSeed) != ed25519.SeedSize || !r.validPause() || !r.validLocal(node) || r.Format != 2 && (len(r.Acks) != 0 || len(r.Sync) != 0 || r.Revocation != nil || len(r.LeaveSignature) != 0) {
 		return false
 	}
 	if r.Format == standalone {
@@ -76,12 +80,12 @@ func (r *record) valid(node string) bool {
 		return false
 	}
 	for _, result := range r.Results {
-		if result.Roster.ID != v.ID || result.Roster.Version > v.Version || !result.valid(v.Admin) {
+		if result.Removed != nil || result.Roster.ID != v.ID || result.Roster.Version > v.Version || !result.valid(v.Admin) {
 			return false
 		}
 	}
 	if r.Format == 1 {
-		if v.Version != 1 || v.Node != node || v.Admin == v.Proof || v.Proof != hex.EncodeToString(proof) {
+		if len(v.Removals) != 0 || v.Version != 1 || v.Node != node || v.Admin == v.Proof || v.Proof != hex.EncodeToString(proof) {
 			return false
 		}
 	} else {
@@ -91,7 +95,7 @@ func (r *record) valid(node string) bool {
 		seenID := map[string]bool{}
 		seenNode := map[string]bool{}
 		seenProof := map[string]bool{}
-		local := false
+		local := ""
 		adminCount := 0
 		for _, m := range v.Members {
 			mid, e1 := hex.DecodeString(m.ID)
@@ -110,16 +114,33 @@ func (r *record) valid(node string) bool {
 				}
 			}
 			if m.Proof == hex.EncodeToString(proof) && m.Node == node {
-				local = true
+				local = m.ID
 			}
 		}
-		if adminCount != 1 || !local || !seenID[v.Admin] {
+		if adminCount != 1 || local == "" || !seenID[v.Admin] {
 			return false
 		}
-		if !validDirectory(v, r.Sync) {
+		joined := v.admissions()
+		if joined == nil || !r.validAcks(joined) {
 			return false
 		}
-
+		if x := r.Revocation; x != nil {
+			if x.MemberID != local || x.Proof != keyID(r.proofSeed) || x.Node != node || x.Version <= v.Version || joined[local] != x.Joined || !x.valid(v) {
+				return false
+			}
+		}
+		if len(r.LeaveSignature) != 0 {
+			return local != v.Admin && len(r.MemberSeed) == 0 && len(r.EndSignature) == 0 &&
+				len(r.Sync) == 0 && len(r.Results) == 0 && r.Delivery == nil &&
+				verify(local, r.leaveMessage(), r.LeaveSignature)
+		}
+		if r.Revocation != nil || len(r.EndSignature) != 0 {
+			if len(r.Sync) != 0 {
+				return false
+			}
+		} else if !validDirectory(v, r.Sync) {
+			return false
+		}
 	}
 	if len(r.EndSignature) != 0 {
 		return len(r.MemberSeed) == 0 && ed25519.Verify(admin, r.endMessage(), r.EndSignature)

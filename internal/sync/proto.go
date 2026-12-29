@@ -54,8 +54,9 @@ type PeerStatus struct {
 }
 
 type Status struct {
-	PausedAll bool         `json:"paused_all,omitempty"`
-	Node      string       `json:"node"`
-	Interval  string       `json:"interval"`
-	Peers     []PeerStatus `json:"peers"`
+	MembershipUnconfirmed bool         `json:"membership_unconfirmed,omitempty"`
+	PausedAll             bool         `json:"paused_all,omitempty"`
+	Node                  string       `json:"node"`
+	Interval              string       `json:"interval"`
+	Peers                 []PeerStatus `json:"peers"`
 }

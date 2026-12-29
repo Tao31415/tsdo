@@ -17,7 +17,7 @@ import (
 
 func newDevicesCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "devices [create|nearby|approve|cancel-nearby|invite|join|recover|cancel-join|cancel-invite|pause|resume|end] [member-id|all]",
+		Use:   "devices [create|nearby|approve|cancel-nearby|invite|join|recover|cancel-join|cancel-invite|pause|resume|remove|leave|end] [member-id|all]",
 		Short: "add a device or manage the local device group",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			action := ""
@@ -25,11 +25,15 @@ func newDevicesCmd() *cobra.Command {
 				action = args[0]
 			}
 			switch action {
+			case "remove":
+				if len(args) != 2 {
+					return errors.New(i18n.T("group.removeUsage"))
+				}
 			case "pause", "resume":
 				if len(args) != 2 {
 					return errors.New(i18n.T("group.pauseUsage"))
 				}
-			case "", "create", "nearby", "approve", "cancel-nearby", "invite", "join", "recover", "cancel-join", "cancel-invite", "end":
+			case "", "create", "nearby", "approve", "cancel-nearby", "invite", "join", "recover", "cancel-join", "cancel-invite", "leave", "end":
 				if len(args) > 1 {
 					return errors.New(i18n.T("group.usage"))
 				}
@@ -94,6 +98,37 @@ func newDevicesCmd() *cobra.Command {
 				}
 				fmt.Fprintln(out, apiclient.PauseNotice(view, target))
 				return printDevices(out, cl, view)
+			case "leave":
+				if g.CanInvite() {
+					return errors.New(i18n.T("group.leaveAdmin"))
+				}
+				if !g.CanLeave() {
+					return errors.New(i18n.T("api.group_changed"))
+				}
+				if !confirmDevice(cmd, i18n.T("group.confirmLeave", g.ID)) {
+					return nil
+				}
+				if _, err := cl.LeaveGroup(g); err != nil {
+					return err
+				}
+				fmt.Fprintln(out, i18n.T("group.left"))
+			case "remove":
+				if !g.CanInvite() {
+					return errors.New(i18n.T("api.group_not_admin"))
+				}
+				target := pauseTarget(g, args[1])
+				if target == "" || !g.CanRemove(target) {
+					return errors.New(i18n.T("group.removeTarget"))
+				}
+				if !confirmDevice(cmd, i18n.T("group.confirmRemove", apiclient.MemberLabel(g, target))) {
+					return nil
+				}
+				view, err := cl.RemoveMember(g, target)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(out, i18n.T("group.removed"))
+				return printDevices(out, cl, view)
 			case "nearby", "approve", "cancel-nearby":
 				return runNearby(cl, g, action, cmd.InOrStdin(), out)
 			case "recover":
@@ -102,6 +137,8 @@ func newDevicesCmd() *cobra.Command {
 					return err
 				}
 				switch {
+				case view.State == group.Removed:
+					printGroup(out, view)
 				case view.AckPending:
 					fmt.Fprintln(out, i18n.T("group.ackPending"))
 				case g.AckPending:
@@ -117,27 +154,23 @@ func newDevicesCmd() *cobra.Command {
 				if !discard && !g.CanEnd() {
 					return errors.New(i18n.T("api.group_changed"))
 				}
+				prompt := i18n.T("group.confirm", g.ID)
 				if discard {
-					fmt.Fprint(out, i18n.T("group.confirmCancelJoin"))
-				} else {
-					fmt.Fprint(out, i18n.T("group.confirm", g.ID))
+					prompt = i18n.T("group.confirmCancelJoin")
 				}
-				answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-				switch strings.ToLower(strings.TrimSpace(answer)) {
-				case "y", "yes", "是":
-					if discard {
-						if _, err = cl.CancelJoin(g); err != nil {
-							return err
-						}
-						fmt.Fprintln(out, i18n.T("group.joinCancelled"))
-						return nil
+				if !confirmDevice(cmd, prompt) {
+					return nil
+				}
+				if discard {
+					if _, err = cl.CancelJoin(g); err != nil {
+						return err
 					}
+					fmt.Fprintln(out, i18n.T("group.joinCancelled"))
+				} else {
 					if _, err = cl.EndGroup(g); err != nil {
 						return err
 					}
 					fmt.Fprintln(out, i18n.T("group.ended"))
-				default:
-					fmt.Fprintln(out, i18n.T("group.cancelled"))
 				}
 			case "join":
 				if g.PendingJoin != "" {
@@ -156,7 +189,9 @@ func newDevicesCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if view.AckPending {
+				if view.State == group.Removed {
+					printGroup(out, view)
+				} else if view.AckPending {
 					fmt.Fprintln(out, i18n.T("group.ackPending"))
 				} else {
 					fmt.Fprintln(out, i18n.T("group.joined"))
@@ -176,7 +211,9 @@ func newDevicesCmd() *cobra.Command {
 				}
 				if g.State == group.Independent && g.PendingJoin == "" && g.Nearby == nil {
 					fmt.Fprintln(out, "  tsdo devices create  "+i18n.T("group.create"))
-					fmt.Fprintln(out, "  tsdo devices join    "+i18n.T("group.join"))
+					if !g.PreviousGroup {
+						fmt.Fprintln(out, "  tsdo devices join    "+i18n.T("group.join"))
+					}
 				} else if g.CanEnd() {
 					fmt.Fprintln(out, "  tsdo devices end     "+i18n.T("group.end"))
 				}
@@ -184,6 +221,17 @@ func newDevicesCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+func confirmDevice(cmd *cobra.Command, prompt string) bool {
+	fmt.Fprint(cmd.OutOrStdout(), prompt)
+	answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "y", "yes", "是":
+		return true
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), i18n.T("group.cancelled"))
+	return false
 }
 
 // Resolve a display prefix against the entire displayed roster, including
@@ -197,6 +245,11 @@ func pauseTarget(g group.Status, arg string) string {
 	}
 	if len(arg) < 8 {
 		return ""
+	}
+	for _, event := range g.Removals {
+		if strings.HasPrefix(event.MemberID, arg) {
+			return ""
+		}
 	}
 	match := ""
 	for _, m := range g.Members {
@@ -214,7 +267,9 @@ func printGroup(w io.Writer, g group.Status) {
 	switch g.State {
 	case group.Independent:
 		fmt.Fprintln(w, i18n.T("group.independent"))
-		if g.PreviousGroup {
+		if g.Left {
+			fmt.Fprintln(w, i18n.T("group.leftHelp"))
+		} else if g.PreviousGroup {
 			fmt.Fprintln(w, i18n.T("group.previous"))
 		}
 	case group.Active:
@@ -224,6 +279,9 @@ func printGroup(w io.Writer, g group.Status) {
 			role = "group.admin"
 		}
 		fmt.Fprintln(w, i18n.T(role, len(g.Members), shortID(g.MemberID)))
+	case group.Removed:
+		fmt.Fprintln(w, i18n.T("group.removedState"))
+		fmt.Fprintln(w, i18n.T("group.removedHelp"))
 	default:
 		fmt.Fprintln(w, i18n.T("cli.err.group"))
 		return
@@ -233,16 +291,22 @@ func printGroup(w io.Writer, g group.Status) {
 		fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("group.recover"))
 		fmt.Fprintln(w, "  tsdo devices cancel-join  "+i18n.T("group.cancelJoin"))
 	} else if g.AckPending {
-		fmt.Fprintln(w, i18n.T("group.ackPending"))
+		fmt.Fprintln(w, apiclient.AckNotice(g))
 		fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("group.retryAck"))
 	}
+	if g.CanLeave() {
+		fmt.Fprintln(w, "  tsdo devices leave   "+i18n.T("group.leave"))
+	}
 	if g.State == group.Active {
+		if g.CanInvite() && len(g.Members) > 1 {
+			fmt.Fprintln(w, i18n.T("group.removeUsage"))
+		}
 		if g.PausedAll {
 			fmt.Fprintln(w, i18n.T("group.pausedAll"))
 		}
 		fmt.Fprintln(w, i18n.T("group.pauseUsage"))
 		fmt.Fprintln(w, i18n.T("group.pauseHelp"))
-	} else {
+	} else if g.State == group.Independent && !g.PreviousGroup {
 		fmt.Fprintln(w, i18n.T("group.pairing"))
 	}
 }
@@ -274,8 +338,21 @@ func printDevices(w io.Writer, cl *apiclient.Client, g group.Status) error {
 	}
 	if len(g.Members) > 1 {
 		fmt.Fprintln(w, i18n.T("group.sync", st.Online(), len(g.Members)-1))
-		if st.Online() == 0 && !g.SyncPaused() && !st.HasConflict() {
+		if st.MembershipUnconfirmed && g.CanLeave() {
+			fmt.Fprintln(w, i18n.T("group.unconfirmed"))
+		} else if st.Online() == 0 && !g.SyncPaused() && !st.HasConflict() {
 			fmt.Fprintln(w, i18n.T("group.waiting"))
+		}
+	}
+	if len(g.Removals) > 0 {
+		fmt.Fprintln(w, i18n.T("ack.title"))
+		fmt.Fprintln(w, i18n.T("ack.hint"))
+		for i := len(g.Removals) - 1; i >= 0; i-- {
+			title, lines := apiclient.RemovalLines(g, g.Removals[i])
+			fmt.Fprintln(w, "  "+title)
+			for _, line := range lines {
+				fmt.Fprintln(w, "    "+line)
+			}
 		}
 	}
 	fmt.Fprintln(w, i18n.T("tui.nodes.title"))

@@ -16,6 +16,9 @@ const ResultTTL = 24 * time.Hour
 // second signature binds its retention clock and the successful application.
 // This is a delivery receipt, never a decision about current sync access.
 type JoinResult struct {
+	// Removed is attached only to a fetch response. It is a signed roster
+	// fact, while the original receipt seal remains immutable.
+	Removed      *Removal            `json:"removed,omitempty"`
 	Roster       Roster              `json:"roster"`
 	Signature    []byte              `json:"signature"`
 	MemberID     string              `json:"member_id"`
@@ -31,7 +34,7 @@ func signedMessage(domain string, v any) []byte {
 }
 
 func (j JoinResult) message() []byte {
-	j.Seal = nil
+	j.Seal, j.Removed = nil, nil
 	return signedMessage("redemption", j)
 }
 
@@ -116,6 +119,7 @@ type ResultQuery struct {
 }
 
 type ResultChallenge struct {
+	Revoked   bool   `json:"revoked,omitempty"`
 	Nonce     string `json:"nonce"`
 	Available bool   `json:"available"`
 	Signature []byte `json:"signature"`
@@ -192,6 +196,7 @@ func (s *Store) Challenge(q ResultQuery) (ResultChallenge, error) {
 	}
 	c := ResultChallenge{Nonce: nonce(), Available: r.resultIndex(q) >= 0}
 	if c.Available {
+		c.Revoked = r.Roster.removal(q.MemberID) != nil
 		if len(s.challenges) >= 256 {
 			return ResultChallenge{}, ErrUnavailable
 		}
@@ -235,11 +240,16 @@ func (s *Store) Deliver(p ResultProof) (*JoinResult, error) {
 		return nil, ErrResultGone
 	}
 	if q.Action == "fetch" {
-		return j, nil
+		out := *j
+		out.Removed = r.Roster.removal(q.MemberID)
+		return &out, nil
 	}
 	r.Results = slices.Delete(r.Results, i, i+1)
 	if s.write(r, false) != nil {
 		return nil, ErrSave
+	}
+	if x := r.Roster.removal(q.MemberID); x != nil {
+		return &JoinResult{Removed: x}, nil
 	}
 	return nil, nil
 }

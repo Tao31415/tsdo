@@ -209,6 +209,12 @@ func TestPauseCLI(t *testing.T) {
 		run(wrong, false, "--state-dir", "devices", "resume", id)
 		run(wrong, false, "--state-dir", "devices", "pause", "all")
 		run(wrong, false, "--state-dir", "devices", "invite")
+		run(wrong, false, "--state-dir", "devices", "join")
+		run(wrong, false, "--state-dir", "devices", "remove", id)
+		run(wrong, false, "--state-dir", "devices", "leave")
+		run(cfg.StateDir, false, i18n.T("group.removeUsage"), "devices", "remove")
+		run(cfg.StateDir, false, i18n.T("group.removeTarget"), "devices", "remove", "all")
+		run(cfg.StateDir, false, i18n.T("group.leaveAdmin"), "devices", "leave")
 		if v, err := a.GetGroup(); err != nil || !v.Members[1].Paused || v.PausedAll {
 			t.Fatal("other directory modified preference")
 		}

@@ -1,6 +1,6 @@
 # tsdo 的免登录设备同步设计
 
-**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组，T03 已实现本机 API 的普通邀请入组，T04 支持双方重启后取回同一次申请的结果，T05 已接入真实 Tailcat，验证了两个独立副本的配对、授权同步和重启重连。T06 已验证管理设备下线后新旧成员首次互联、转交历史及阻止来源冲突。T07 已在真实回环组播和隧道上验证附近配对，双机真机和 Wi-Fi 隔离待验。T08 已在本机验证按操作查看来源及地址刷新期间的附近配对。T09 已验证按设备和全局暂停、在途请求中断、名单更新与恢复。文末场景按项记录验证进度。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
+**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组，T03 已实现本机 API 的普通邀请入组，T04 支持双方重启后取回同一次申请的结果，T05 已接入真实 Tailcat，验证了两个独立副本的配对、授权同步和重启重连。T06 已验证管理设备下线后新旧成员首次互联、转交历史及阻止来源冲突。T07 已在真实回环组播和隧道上验证附近配对，双机真机和 Wi-Fi 隔离待验。T08 已在本机验证按操作查看来源及地址刷新期间的附近配对。T09 已验证按设备和全局暂停、在途请求中断、名单更新与恢复。T11 已验证按名单到达时间移除、历史转交、可信移除证明和本机退组。T12 已验证逐次移除的签名确认、跨版本代转和重启追溯。文末场景按项记录验证进度。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
 
 代码基线为 tsdo `v0.1.4`（`6cb6db9`），Tailcat 核对版本为 [v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0)。[现有架构](architecture.md)和[同步协议](protocol.md)区分工作树与旧版。本机 API 仅监听回环，远端分设限时附近窗口、私有配对、名单核验和同步服务。
 
@@ -235,7 +235,7 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 - [签发端](../internal/group/invite.go)只在进程内保存未用邀请的摘要和期限。重启即失效。兑换成功时一次替换 `group.json`，同时发布升级后的名单和有签名的原始结果。后续名单变化不改写历史结果。
 - [申请端](../internal/group/join.go)在发出兑换前保存申请密钥、原副本证明、签发地址和名单依据，不保留邀请正文。响应不确定时仍可离线编辑。用 `tsdo devices recover`、TUI 设备页的 `u` 或网页「取回入组结果」继续。只有本地成员记录落盘后才会发送收件确认。确认中断可单独重试。
 - [取回与确认](../internal/api/delivery.go)通过原配对隧道校验原签发者的签名。双方用一次性随机数绑定组、邀请编号、成员身份及操作，核对原副本证明和本次申请的成员密钥。确认收到或自成功满 24 小时，[签发端](../internal/group/result.go)只清理对应结果。超期须联系管理设备核对已有登记再重配。仅在本机放弃申请不会撤销对方登记。
-- 取回的是兑换时的名单，T05 另行核验当前资格，T11 复测已移除者，T15 再验证转交后的只读交付。
+- 取回的是兑换时的名单，T05 另行核验当前资格，T11 已复测已移除者，T15 再验证转交后的只读交付。
 
 ## T05 已实现的授权同步
 
@@ -265,7 +265,19 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 
 - [本机设置](../internal/group/pause.go)按状态目录保存。用户选定当前成员后，后台用签名名单中的原副本证明识别它。逐台暂停和全局暂停互不覆盖，设置不随名单、邀请或操作转交。
 - [同步引擎](../internal/sync/engine.go)对周期补齐和即时推送分别检查，[同步入口](../internal/netx/verify.go)在读取每个请求正文前核对直接对端。暂停时取消并等候已开始的传输退出，名单验证仍可单独运行。手动同步不能绕过暂停。
-- 见[三端操作](README.zh-CN.md#pause-sync)、[本机协议](protocol.md#sync-pauses)和 [T09 实测](../.scratch/tailcat/issues/09-pause.md#本次验证结果)。移除与重新授权的组合验证分别留给 T11、T14。
+- 见[三端操作](README.zh-CN.md#pause-sync)、[本机协议](protocol.md#sync-pauses)和 [T09 实测](../.scratch/tailcat/issues/09-pause.md#本次验证结果)。暂停期间的移除已由 T11 复验，重新授权留给 T14。
+
+## T11 已实现的移除与本机退组
+
+- 管理端按当前名单版本和完整成员身份移除，受影响设备获知后撤掉直接授权。留组成员可跨版本转交名单，仍能转交已经收到的操作。管理端标明最近一次移除尚未收到谁的确认。逐次签名确认与代转由 T12 实现。
+- 仅当本机核实管理设备对该身份的移除证明后才显示「已被移除」。旧版回执附带移除证明时，在同一次落盘中停用资格。连接失败只提示资格未确认。
+- 本机退组停止所有原组联系，保留历史及原副本证明，不改变其他设备的名单。原目录重配由 T13 接续。见[三端操作](README.zh-CN.md#remove-device)、[协议](protocol.md#device-removal)和 [T11 实测](../.scratch/tailcat/issues/11-revoke.md#本次验证结果)。
+
+## T12 已实现的名单确认
+
+- [执行确认](../internal/group/ack.go)按移除事件和留组成员身份保存。采用新名单、取消失效传输并完成断开后，下一次名单核验才会签发本机确认。暂停待办同步时仍可传递。
+- [核验通道](../internal/group/sync.go)可代转其他成员的原签名。接收端从管理设备签署的记录重建截至确认版本的成员变更历史，核对签名、成员身份和移除事件。邀请和结果清理不影响验证。后加入者和已移除者均不进等待名单。
+- 管理设备可在命令行、TUI 和网页按每次移除核对确认情况。见[三端操作](README.zh-CN.md#roster-confirmations)、[协议](protocol.md#roster-confirmations)和 [T12 实测](../.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)。
 
 ## Tailcat 提供的能力与限制
 
@@ -367,7 +379,7 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 | 项目 | 结果 |
 | --- | --- |
 | `make check`、`go test -mod=readonly -count=1 ./...` 和增加 `-tags lite` 的同一测试命令 | 全部通过。原有双向同步测试使用模拟网络和真实 HTTP 路由。 |
-| T04 本机恢复测试 | 双端重启、首次响应和重取响应丢失、不同申请、并发读取、收件确认中断、写盘失败和 24 小时边界通过。真实隧道见 T05，撤销后资格待 T11 复验。 |
+| T04 本机恢复测试 | 双端重启、首次响应和重取响应丢失、不同申请、并发读取、收件确认中断、写盘失败和 24 小时边界通过。真实隧道见 T05，撤销后资格已由 T11 复验。 |
 | T03 本机普通邀请测试：`TestOrdinaryInvitation`、`TestInvitationExpiryAndIssuerValidation`、`TestJoinRequestRejectsAmbiguousJSON`，以及中英文 `TestDevicesCLI`、`TestDevicePanel` | 全部通过。覆盖签名邀请、专用输入、五分钟到期、取消、并发一次兑换、失败端不入组、多人管理设备不能直接结束、历史隔离和离线签发端。仅验证绑定的本机 API，未接入 Tailcat 或待办同步。 |
 | 临时模块增加 `github.com/tailscale/tailcat@v0.8.0`，执行 `go build -mod=mod github.com/tailscale/tailcat`、`go mod verify` | 编译与校验通过。默认镜像的一个间接依赖与原校验值不符，改用 Go 官方代理后通过，保留原始校验记录。 |
 | Tailcat 上游的 `TestListen`、`TestTailcat`、`TestAllowClient`、`TestDisconnectClient`、`TestPeerKey`、`TestStatusReportsPeers`、`TestAddrPresharedKey` | 七项通过。涉及隧道的测试由上游在本机回环地址启动 DERP/STUN。 |

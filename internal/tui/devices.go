@@ -15,19 +15,22 @@ import (
 const maxJoinInput = 16 * 1024
 
 type devicePanel struct {
-	targets    []string
-	selected   int
-	approving  bool
-	view       group.Status
-	confirm    bool
-	joining    bool
-	joinInput  []rune
-	invitation string
-	inviteLine int
-	memberLine int
-	busy       bool
-	note       string
-	err        error
+	targets          []string
+	selected         int
+	approving        bool
+	view             group.Status
+	confirm          bool
+	removeTarget     string
+	joining          bool
+	joinInput        []rune
+	invitation       string
+	inviteLine       int
+	memberLine       int
+	removalIndex     int // one-based, zero for the member list
+	confirmationLine int
+	busy             bool
+	note             string
+	err              error
 }
 
 type groupMsg struct {
@@ -75,12 +78,21 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 	if action == "apply-nearby" {
 		target = a.devices.targets[a.devices.selected]
 	}
+	if action == "remove" {
+		target = a.devices.removeTarget
+	}
 	return func() tea.Msg {
 		var m groupMsg
 		switch action {
 		case "pause", "pause-all":
 			m.view, m.err = cl.SetPause(shown, target, pause)
 			m.note = apiclient.PauseNotice(m.view, target)
+		case "leave":
+			m.view, m.err = cl.LeaveGroup(shown)
+			m.note = i18n.T("group.left")
+		case "remove":
+			m.view, m.err = cl.RemoveMember(shown, target)
+			m.note = i18n.T("group.removed")
 		case "browse":
 			m.targets, m.err = cl.BrowseNearby()
 			m.view = shown
@@ -126,6 +138,9 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 		default:
 			m.view, m.err = cl.GetGroup()
 		}
+		if m.view.State == group.Removed {
+			m.note = ""
+		}
 		if m.err != nil && action != "refresh" {
 			m.view, _ = cl.GetGroup()
 		}
@@ -140,6 +155,28 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	}
 	if d.targets != nil || (d.view.Nearby != nil && d.invitation == "") {
 		return a.nearbyKey(key)
+	}
+	if d.removalIndex > 0 {
+		switch key {
+		case "esc", "escape", "q", "h":
+			d.removalIndex = 0
+		case "left", "right":
+			if key == "left" {
+				d.removalIndex = max(1, d.removalIndex-1)
+			} else {
+				d.removalIndex = min(len(d.view.Removals), d.removalIndex+1)
+			}
+			d.confirmationLine = 0
+		case "up", "k":
+			d.confirmationLine = max(0, d.confirmationLine-1)
+		case "down", "j":
+			last := len(d.view.Removals[d.removalIndex-1].Confirmations) - 1
+			d.confirmationLine = min(max(0, last), d.confirmationLine+1)
+		case "r":
+			cmd := a.deviceCmd("refresh")
+			return a, cmd
+		}
+		return a, nil
 	}
 	if d.joining {
 		switch key {
@@ -192,10 +229,16 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 			action := "end"
 			if d.view.PendingJoin != "" {
 				action = "cancel-join"
+			} else if d.removeTarget != "" {
+				action = "remove"
+			} else if d.view.CanLeave() {
+				action = "leave"
 			}
 			cmd := a.deviceCmd(action)
+			d.removeTarget = ""
 			return a, cmd
 		}
+		d.removeTarget = ""
 		d.note = i18n.T("group.cancelled")
 		return a, nil
 	}
@@ -205,7 +248,7 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		if d.view.State == group.Active {
 			d.memberLine = min(d.memberLine+1, max(0, len(d.view.Members)-1))
-		} else if d.view.State == group.Independent && d.view.PendingJoin == "" && key == "j" {
+		} else if d.view.State == group.Independent && !d.view.PreviousGroup && d.view.PendingJoin == "" && key == "j" {
 			d.joining = true
 			d.joinInput = nil
 			d.note = ""
@@ -219,6 +262,10 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 		}
 		if d.memberLine < len(d.view.Members) && d.view.Members[d.memberLine].ID != d.view.MemberID {
 			return a, a.deviceCmd("pause")
+		}
+	case "h":
+		if d.invitation == "" && d.err == nil && len(d.view.Removals) > 0 {
+			d.removalIndex, d.confirmationLine = len(d.view.Removals), 0
 		}
 	case "v", "q", "esc", "escape":
 		a.mode = modeBrowse
@@ -247,6 +294,17 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 			d.confirm = true
 			d.note = ""
 		}
+	case "l":
+		if d.view.CanLeave() && d.err == nil {
+			d.confirm = true
+			d.note = ""
+		}
+	case "d":
+		if d.invitation == "" && d.err == nil && d.view.CanRemoveAt(d.memberLine) {
+			d.removeTarget = d.view.Members[d.memberLine].ID
+			d.confirm = true
+			d.note = ""
+		}
 	case "i":
 		if d.view.CanInvite() {
 			return a, a.deviceCmd("invite")
@@ -265,6 +323,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 	if d.targets != nil || (d.view.Nearby != nil && d.invitation == "") {
 		return d.nearbyView(width, height)
 	}
+	if d.removalIndex > 0 {
+		return d.confirmationsView(width, height)
+	}
 	online := st.Online()
 	g := d.view
 	lines := []string{titleStyle.Render(i18n.T("group.title"))}
@@ -281,10 +342,15 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		}
 	case g.State == group.Independent:
 		lines = append(lines, i18n.T("group.independent"))
-		if g.PreviousGroup {
+		if g.Left {
+			lines = append(lines, i18n.T("group.leftHelp"))
+		} else if g.PreviousGroup {
 			lines = append(lines, i18n.T("group.previous"))
 		}
-		lines = append(lines, "", "[c] "+i18n.T("group.create"), "[j] "+i18n.T("group.join"))
+		lines = append(lines, "", "[c] "+i18n.T("group.create"))
+		if !g.PreviousGroup {
+			lines = append(lines, "[j] "+i18n.T("group.join"))
+		}
 		if !d.joining && !g.PreviousGroup {
 			lines = append(lines, "[n] "+i18n.T("near.find"))
 		}
@@ -322,11 +388,20 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		} else {
 			lines = append(lines, i18n.T("group.role.member", len(g.Members), shortMemberID(g.MemberID)))
 		}
+	case g.State == group.Removed:
+		lines = append(lines, i18n.T("group.removedState"), i18n.T("group.removedHelp"))
 	case !d.busy && d.err == nil:
 		lines = append(lines, errStyle.Render(i18n.T("cli.err.group")))
 	}
+	if g.CanLeave() {
+		if d.confirm {
+			lines = append(lines, accentStyle.Render(i18n.T("group.confirmLeave", g.ID)))
+		} else {
+			lines = append(lines, "[l] "+i18n.T("group.leave"))
+		}
+	}
 	if g.AckPending {
-		lines = append(lines, i18n.T("group.ackPending"), "[u] "+i18n.T("group.retryAck"))
+		lines = append(lines, apiclient.AckNotice(g), "[u] "+i18n.T("group.retryAck"))
 	}
 	if d.err != nil {
 		lines = append(lines, "", errStyle.Render(d.err.Error()))
@@ -340,13 +415,15 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 			}
 			if st.HasConflict() {
 				lines = append(lines, errStyle.Render(i18n.T("group.conflictKeep")), i18n.T("group.conflictJoin"))
+			} else if st.MembershipUnconfirmed && g.CanLeave() {
+				lines = append(lines, i18n.T("group.unconfirmed"))
 			} else if online == 0 && !g.SyncPaused() {
 				lines = append(lines, dimStyle.Render(i18n.T("group.waiting")))
 			}
 		} else {
 			if g.PausedAll {
 				lines = append(lines, accentStyle.Render(i18n.T("group.pausedAll")))
-			} else {
+			} else if g.State != group.Removed && !g.PreviousGroup {
 				lines = append(lines, "", dimStyle.Render(i18n.T("group.pairing")))
 			}
 		}
@@ -372,6 +449,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 			}
 			controls += " · [p] " + i18n.T(action)
 		}
+		if g.CanRemoveAt(d.memberLine) {
+			controls += " · [d] " + i18n.T("group.remove")
+		}
 		lines = append(lines, controls)
 		help = i18n.T("tui.devices.pauseHelp")
 		w := max(1, width-4)
@@ -384,6 +464,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		first := min(max(0, d.memberLine-room+1), max(0, len(rows)-room))
 		last := min(len(rows), first+room)
 		label := i18n.T("group.members")
+		if len(g.Removals) > 0 {
+			label += "  [h] " + i18n.T("ack.title")
+		}
 		if room < len(rows) {
 			label += fmt.Sprintf("  %d–%d/%d", first+1, last, len(rows))
 		}
@@ -400,10 +483,39 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		help = i18n.T("tui.devices.inviteHelp")
 	}
 	if d.confirm {
+		if d.removeTarget != "" {
+			lines = append(lines, accentStyle.Render(i18n.T("group.confirmRemove", apiclient.MemberLabel(g, d.removeTarget))))
+		}
 		help = i18n.T("tui.devices.confirm")
 	}
 	body := panelStyle(width, height-1, true).MaxHeight(height - 1).Render(strings.Join(lines, "\n"))
 	v := tea.NewView(body + "\n" + truncate(help, width))
+	v.AltScreen = true
+	return v
+}
+
+// Keep the selected removal visible while paging through its witnesses.
+func (d devicePanel) confirmationsView(width, height int) tea.View {
+	w := max(1, width-4)
+	event := d.view.Removals[d.removalIndex-1]
+	title, rows := apiclient.RemovalLines(d.view, event)
+	lines := []string{
+		titleStyle.Render(i18n.T("ack.title") + fmt.Sprintf("  %d/%d", d.removalIndex, len(d.view.Removals))),
+		truncate(title, w),
+		dimStyle.Render(truncate(i18n.T("ack.hint"), w)),
+		"",
+	}
+	room := max(1, height-3-len(lines))
+	first := max(0, d.confirmationLine-room+1)
+	for i := first; i < min(len(rows), first+room); i++ {
+		if i == d.confirmationLine && len(event.Confirmations) > 0 {
+			lines = append(lines, accentStyle.Render(truncate("› "+rows[i], w)))
+		} else {
+			lines = append(lines, truncate("  "+rows[i], w))
+		}
+	}
+	body := panelStyle(width, height-1, true).MaxHeight(height - 1).Render(strings.Join(lines, "\n"))
+	v := tea.NewView(body + "\n" + truncate(i18n.T("tui.ack.help"), width))
 	v.AltScreen = true
 	return v
 }

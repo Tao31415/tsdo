@@ -108,7 +108,7 @@ func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	for _, route := range []string{"GET /", "GET /web/", "GET /todos", "GET /group", "GET /nodes", "GET /origins", "GET /events", "GET /health", "GET /sync/status", "POST /group/pause", "POST /group/approve", "POST /group/nearby/open", "POST /group/invite", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge", "POST /nearby/redeem", "POST /verify", "POST /verify/challenge", "POST /sync/push", "POST /sync/pull", "POST /sync/range", "POST /shutdown"} {
+	for _, route := range []string{"GET /", "GET /web/", "GET /todos", "GET /group", "GET /nodes", "GET /origins", "GET /events", "GET /health", "GET /sync/status", "POST /group/remove", "POST /group/leave", "POST /group/pause", "POST /group/approve", "POST /group/nearby/open", "POST /group/invite", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge", "POST /nearby/redeem", "POST /verify", "POST /verify/challenge", "POST /sync/push", "POST /sync/pull", "POST /sync/range", "POST /shutdown"} {
 		request(t, pub, "http://window", route, nil, 404)
 		request(t, pub, "http://window", strings.Replace(route, " /", " /local/test/", 1), nil, 404)
 	}

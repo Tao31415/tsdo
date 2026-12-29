@@ -51,10 +51,11 @@ type PeerStatus struct {
 }
 
 type SyncStatus struct {
-	PausedAll bool         `json:"paused_all,omitempty"`
-	Node      string       `json:"node"`
-	Interval  string       `json:"interval"`
-	Peers     []PeerStatus `json:"peers"`
+	MembershipUnconfirmed bool         `json:"membership_unconfirmed,omitempty"`
+	PausedAll             bool         `json:"paused_all,omitempty"`
+	Node                  string       `json:"node"`
+	Interval              string       `json:"interval"`
+	Peers                 []PeerStatus `json:"peers"`
 }
 
 func (s SyncStatus) Online() int {
@@ -260,6 +261,22 @@ func (c *Client) EndGroup(shown group.Status) (group.Status, error) {
 	var g group.Status
 	err := c.do(http.MethodPost, "/group/end", map[string]any{
 		"id": shown.ID, "version": shown.Version, "confirm": true,
+	}, &g)
+	return g, err
+}
+
+func (c *Client) LeaveGroup(shown group.Status) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/leave", map[string]any{
+		"id": shown.ID, "version": shown.Version, "member_id": shown.MemberID, "confirm": true,
+	}, &g)
+	return g, err
+}
+
+func (c *Client) RemoveMember(shown group.Status, target string) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/remove", map[string]any{
+		"id": shown.ID, "version": shown.Version, "target": target, "confirm": true,
 	}, &g)
 	return g, err
 }
