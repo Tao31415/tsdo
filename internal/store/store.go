@@ -186,6 +186,10 @@ func lessTodoFn(items []*model.Entity) func(i, j int) bool {
 			}
 			return au < bu
 		}
-		return a.Str("created_at") < b.Str("created_at")
+		if at, bt := a.Str("created_at"), b.Str("created_at"); at != bt {
+			return at < bt
+		}
+		// Replicas can create several todos within one timestamp tick.
+		return a.ID < b.ID
 	}
 }

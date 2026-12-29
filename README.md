@@ -2,36 +2,133 @@
 
 Local-first todo list with a CLI, terminal UI and embedded web UI. Each device
 keeps an append-only operation log. The released v0.1.4 syncs over Tailscale.
-The current development build runs locally while device pairing is in progress.
+The development build syncs paired replicas over Tailcat without a login.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Working tree · T02
+## Working tree · T09
 
 The development build runs offline on this machine. Before switching, stop
 the old daemon with its original binary. Use a separate loopback port for
 each state directory. The new daemon keeps your operation log, node ID and
 old `tsnet/` directory. It never opens the old login data. Both build tags
-now use the same local mode. The release instructions below cover v0.1.4.
+use the same Tailcat transport. The local API stays bound to loopback. The release instructions below cover v0.1.4.
 
 ```sh
 go build -o tsdo .
 ./tsdo add "Buy milk"
 ./tsdo devices          # inspect without joining or creating anything
-./tsdo devices create   # this device becomes the sole administrator
+./tsdo devices create   # this replica becomes the sole administrator
+./tsdo devices invite   # share only the invitation through a private channel
 ./tsdo status
-./tsdo devices end      # confirm with y, or press Enter to cancel
+# On a second replica with its own state directory and port
+second="$HOME/.tsdo-second"
+./tsdo --state-dir "$second" --local-port 8423 devices join
+./tsdo --state-dir "$second" --local-port 8423 devices recover  # only if interrupted
 ```
 
 Press `v` in the TUI or select **Add device** on the Web. In the TUI use
-`c` to create, `e` then `y` to end, `n` to cancel and `r` to refresh. Ending
-keeps all local edits. Use a separate directory to join another existing
-group in the future. **Joining, discovery and device sync are unavailable**
-in this build. There is no `login` command or tailnet listener.
+`c` to create, `j` to paste an invitation, `i` to issue one and `x` to cancel
+unused invitations. `e` then `y` ends a sole-member group, while `n` cancels.
+Joining displays the full merge warning before import. The CLI reads an
+invitation only from standard input and never writes the clipboard. Use only
+the invitation itself as input. In a terminal on macOS or Linux, paste it,
+press Enter, then press `Ctrl+D` to finish.
 
-Keep `group.json` and `group/replica.key` private and together. If either
+<a id="nearby-pairing"></a>
+
+**To pair nearby**, use two devices you fully trust. Pairing shares all lists,
+todos, deletions, relayed history and machine information in both directions.
+You cannot recall data already delivered.
+
+1. On the administrator run `tsdo devices nearby` to open a five-minute
+   window. If neither device has a group, first run `tsdo devices create`
+   on the one you want to administer the group.
+2. On the independent device run `tsdo devices nearby` and select the
+   number beside the temporary ID shown by the administrator. Browsing
+   alone leaves the device independent.
+3. On the administrator run `tsdo devices approve`. Compare all eight digits
+   on both screens before answering yes. A mismatch, unexpected applicant or
+   expired window calls for cancellation. Use `tsdo devices cancel-nearby`
+   on either device. Check the resulting roster with `tsdo devices`.
+
+In the TUI press `v`, then `n` on each device. Use the arrow keys and Enter
+to select the target, then `a` and `y` on the administrator to approve.
+Use `z` to cancel. On the Web open **Add device → Nearby devices** and
+check the match before approving. Closing a view leaves the daemon's
+window running until cancellation, success, shutdown or expiry.
+
+Discovery uses IPv4 mDNS. If the list is empty, try a private invitation
+with `devices invite` and `devices join`. Issuing and cancelling invitations
+is independent of opening and cancelling a window. A change of roster
+invalidates outstanding approvals and unused invitations for the old version.
+Discovery alone says nothing about relay reachability or group membership.
+
+**After pairing**, the devices verify their signed rosters before exchanging
+all lists and history. Check `tsdo status`, the TUI device panel or **Add
+device** for online peers. To request a cycle use `tsdo sync`, `Ctrl+R` in
+the TUI or **Sync now** on the Web. Local edits work offline. Initial setup
+and new tunnels require a reachable DERP relay. Normal sync retries every
+five seconds. The daemon persists the initial tunnel port (`--sync-port`,
+default 8421) and relay region. `TSDO_TAILCAT_DERP_MAP_URL` selects a
+trusted map for first setup. Old peer host, port and prefix overrides
+have no effect. The tests use a private loopback DERP/STUN relay.
+Pre-T05 development groups without signed connection data remain local.
+
+<a id="pause-sync"></a>
+
+**To pause sync**, run `tsdo devices` and copy the member ID shown next
+to the intended peer. The CLI accepts a unique prefix of at least eight
+characters. Run these commands in the same state directory.
+
+```sh
+tsdo devices pause <member-id>    # stop direct exchange with this peer
+tsdo devices pause all            # stop all todo exchange here
+tsdo devices resume all           # keep the individual pause
+tsdo devices resume <member-id>   # clear that individual pause
+```
+
+Both settings survive restarts. In the TUI press `v`, select another
+member with ↑/↓ and press `p` to pause or resume that peer. Press `g`
+for the global switch. On the Web open **Add device** and use the buttons
+under **Current members**.
+
+Pausing a peer still lets another member relay that peer's changes. A
+global pause stops all todo transfers on this replica, including manual
+sync. You can still edit locally and receive roster updates. Clearing an
+individual pause during a global pause takes effect once you lift the
+global pause. Only eligible peers catch up.
+
+**When the administrator is offline**, existing members can sync directly.
+If a device was approved while your machine was offline, it can bring the
+new signed roster when you reconnect. Only the administrator can issue an
+invitation. Use `tsdo devices` or `tsdo status` to check member IDs and
+direct connections. A member may have no edits yet. An operation origin
+may have been relayed by another member. In the TUI use `v` for members
+and `n` from the main screen for current operation origins. Press `o` to inspect each operation's historical machine snapshot. The CLI equivalent is `tsdo origins [id]`. The Web origin marker is clickable.
+
+**If you see a source conflict**, keep the original directory for local use.
+Join from a new, empty directory and review unsynced edits separately.
+Upgrades keep the current node ID. Copying a directory or rolling it back
+can reuse operation numbers. Conflict checks cannot detect every clone.
+
+**If joining is interrupted**, keep the original directories and restart the
+issuer with its original state directory. On the applicant run `tsdo devices recover`,
+press `u` on the TUI device screen or select **Recover join result** on the Web.
+If already joined, the action only retries receipt confirmation. Recovery
+does not require the original invitation.
+
+Unused invitations expire after five minutes or when the issuer restarts.
+A successful result survives restarts until confirmed or 24 hours after
+redemption. If it is gone, have the administrator check registration before
+pairing again. To abandon an unresolved application, confirm
+`tsdo devices cancel-join`, press `x` then `y` while recovery is pending or
+select **Discard pending application**. This leaves the issuer's registration
+intact.
+
+Keep `group.json`, `group/replica.key` and `tailcat.json` private and together. If a file
 is damaged, local edits still work. Keep the directory and use a compatible
-version to check the records before retrying. Do not delete either file to
+version to check the records before retrying. Do not delete these files to
 reset the group. `uninstall --keep-data` only stops the service.
 `uninstall --yes` cannot end a group or bypass state and shutdown checks.
 
@@ -47,7 +144,7 @@ reset the group. `uninstall --keep-data` only stops the service.
   anti-entropy — no conflict dialogs.
 - **full** variant embeds a `tsnet` node (no system Tailscale needed);
   **lite** uses an installed `tailscaled` and is much smaller.
-- Every op records the producing machine's Tailscale IP, hostname, account,
+- Every op records the producing machine's local and tunnel addresses, hostname, account,
   platform and local user. TUI (`n`) and web UI show known machines, each
   todo's last writer and peer RTT.
 - Bilingual (English / 中文) CLI, TUI and web UI. Language follows the system
@@ -66,7 +163,7 @@ Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
 and `install.sh --lite` for the smaller build. Downloads are verified with
 `checksums.txt` when available.
 
-To build the development version from source, see [T02](#working-tree--t02).
+To build the development version from source, see [T09](#working-tree--t09).
 
 ### Quick start
 

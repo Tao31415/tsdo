@@ -47,7 +47,9 @@ type app struct {
 	health        apiclient.Health
 	syncSt        apiclient.SyncStatus
 	nodes         apiclient.Nodes
+	origins       []appmodel.OriginEntry
 	showNodes     bool
+	showOrigins   bool
 	devices       devicePanel
 
 	listIdx       int
@@ -66,11 +68,12 @@ type app struct {
 }
 
 type dataMsg struct {
-	lists  []*appmodel.Entity
-	todos  []*appmodel.Entity
-	syncSt apiclient.SyncStatus
-	health apiclient.Health
-	nodes  apiclient.Nodes
+	lists   []*appmodel.Entity
+	todos   []*appmodel.Entity
+	syncSt  apiclient.SyncStatus
+	health  apiclient.Health
+	nodes   apiclient.Nodes
+	origins []appmodel.OriginEntry
 }
 
 type errMsg struct{ err error }
@@ -133,7 +136,11 @@ func (a app) fetchCmd() tea.Cmd {
 		if err != nil {
 			n = apiclient.Nodes{}
 		}
-		return dataMsg{lists: lists, todos: todos, syncSt: st, health: h, nodes: n}
+		originPage, err := cl.GetOrigins("", "")
+		if err != nil {
+			originPage = appmodel.OriginPage{}
+		}
+		return dataMsg{lists: lists, todos: todos, syncSt: st, health: h, nodes: n, origins: originPage.Entries}
 	}
 }
 
@@ -148,6 +155,7 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.syncSt = msg.syncSt
 		a.health = msg.health
 		a.nodes = msg.nodes
+		a.origins = msg.origins
 		a.err = nil
 		a.status = ""
 		if a.pendingListID != "" {
@@ -170,14 +178,39 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.pendingListID = msg.id
 		return a, a.fetchCmd()
 	case groupMsg:
-		a.devices = devicePanel{view: msg.view, note: msg.note, err: msg.err}
+		a.devices.joining = false
+		a.devices.joinInput = nil
+		if a.devices.view.Nearby != nil && msg.view.Nearby == nil && msg.note == "" && msg.err == nil {
+			msg.note = i18n.T("near.closed")
+			if msg.view.Version > a.devices.view.Version {
+				msg.note = i18n.T("group.joined")
+			}
+		}
+		if note := apiclient.NearbyFailure(msg.view); note != "" && msg.err == nil && msg.targets == nil {
+			msg.note = note
+		}
+		// Keep the selected identity across refreshes, never just its row.
+		selected := msg.view.MemberID
+		if a.devices.view.ID == msg.view.ID && a.devices.memberLine < len(a.devices.view.Members) {
+			selected = a.devices.view.Members[a.devices.memberLine].ID
+		}
+		a.devices = devicePanel{view: msg.view, note: msg.note, err: msg.err, targets: msg.targets}
+		for i, m := range msg.view.Members {
+			if m.ID == selected {
+				a.devices.memberLine = i
+				break
+			}
+		}
+		if msg.invitation.Token != "" {
+			a.devices.invitation = msg.invitation.Token
+		}
 		return a, nil
 	case eventMsg:
 		a.connected = true
 		// Never substitute another group while showing a confirmation.
-		if (msg.typ == "group" || msg.typ == "snapshot") && a.mode == modeDevices && !a.devices.confirm && !a.devices.busy {
+		if (msg.typ == "group" || msg.typ == "snapshot") && a.mode == modeDevices && !a.devices.confirm && !a.devices.approving && !a.devices.joining && !a.devices.busy {
 			cmd := a.deviceCmd("refresh")
-			return a, tea.Batch(cmd, waitEvent(a.stream))
+			return a, tea.Batch(cmd, a.fetchCmd(), waitEvent(a.stream))
 		}
 		return a, tea.Batch(a.fetchCmd(), waitEvent(a.stream))
 	case eventErrMsg:
@@ -187,6 +220,10 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, waitEvent(a.stream)
 	case tickMsg:
 		return a, tea.Batch(a.fetchCmd(), tickCmd())
+	case tea.PasteMsg:
+		if a.mode == modeDevices && a.devices.joining && !a.devices.busy {
+			return a.handleDeviceKey("", strings.TrimSpace(msg.Content))
+		}
 	case tea.KeyPressMsg:
 		return a.handleKey(msg)
 	}
@@ -200,7 +237,7 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	switch a.mode {
 	case modeDevices:
-		return a.handleDeviceKey(key)
+		return a.handleDeviceKey(key, k.Text)
 	case modeAdd, modeEdit, modeFilter, modeAddList:
 		return a.handleInputKey(k, key)
 	case modeConfirmDelete:
@@ -302,6 +339,14 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	case "n":
 		a.showNodes = !a.showNodes
+		a.showOrigins = false
+		return a, nil
+	case "o":
+		a.showOrigins = !a.showOrigins
+		a.showNodes = false
+		if a.showOrigins {
+			return a, a.fetchCmd()
+		}
 		return a, nil
 	case "ctrl+r":
 		cl := a.client
@@ -462,18 +507,13 @@ func (a app) View() tea.View {
 	}
 
 	if a.mode == modeDevices {
-		return a.devices.render(width, height)
+		return a.devices.render(width, height, a.syncSt, a.nodes)
 	}
 
 	// Header and footer are fixed bands; the middle panel area takes the
 	// remaining height. This keeps the whole view inside the terminal.
 	var header strings.Builder
-	peersOnline := 0
-	for _, p := range a.syncSt.Peers {
-		if p.Online {
-			peersOnline++
-		}
-	}
+	peersOnline := a.syncSt.Online()
 	conn := dimStyle.Render(i18n.T("tui.conn.offline"))
 	if a.connected {
 		conn = liveStyle.Render(i18n.T("tui.conn.live"))
@@ -491,7 +531,9 @@ func (a app) View() tea.View {
 	if line := a.selfLine(); line != "" {
 		header.WriteString(dimStyle.Render(truncate(line, width)) + "\n")
 	}
-	if line := a.peerLine(); line != "" {
+	if a.syncSt.HasConflict() {
+		header.WriteString(errStyle.Render(truncate(i18n.T("api.source_conflict"), width)) + "\n")
+	} else if line := a.peerLine(); line != "" {
 		header.WriteString(dimStyle.Render(truncate(i18n.T("tui.field.peers")+" "+line, width)) + "\n")
 	}
 	header.WriteString("\n")
@@ -528,7 +570,9 @@ func (a app) View() tea.View {
 	}
 
 	var body string
-	if a.showNodes {
+	if a.showOrigins {
+		body = a.originsPanel(width, bodyH)
+	} else if a.showNodes {
 		body = a.nodesPanel(width, bodyH)
 	} else {
 		leftW := (width - 2) / 4
@@ -630,9 +674,16 @@ func rttLabel(ms, us int64) string {
 }
 
 func (a app) peerLine() string {
+	if a.syncSt.PausedAll {
+		return i18n.T("group.pausedAll")
+	}
 	parts := []string{}
 	for _, p := range a.syncSt.Peers {
-		label := p.Hostname
+		label := p.Node
+		if p.Paused {
+			parts = append(parts, label+" "+i18n.T("group.paused"))
+			continue
+		}
 		if !p.Online {
 			label += "!"
 		}
@@ -662,6 +713,15 @@ func (a app) selfLine() string {
 	if s.Username != "" {
 		parts = append(parts, "user:"+s.Username)
 	}
+	if s.SyncIP != "" {
+		parts = append(parts, i18n.T("tui.origin.sync")+":"+s.SyncIP)
+	}
+	if s.VerifyIP != "" {
+		parts = append(parts, i18n.T("tui.origin.verify")+":"+s.VerifyIP)
+	}
+	if len(s.Candidates) > 0 {
+		parts = append(parts, i18n.T("tui.origin.candidates")+":"+strings.Join(s.Candidates, ","))
+	}
 	return strings.Join(parts, " · ")
 }
 
@@ -670,18 +730,40 @@ func (a app) originHost(id string) string {
 	if node == "" {
 		return ""
 	}
-	for _, n := range a.nodes.Nodes {
-		if n.Node == node {
-			if n.Hostname != "" {
-				return n.Hostname
+	return a.nodes.Label(node)
+}
+
+func (a app) originsPanel(width, h int) string {
+	style := panelStyle(width, h, false)
+	contentW := width - style.GetHorizontalFrameSize()
+	contentH := h - style.GetVerticalFrameSize()
+	if contentH < 1 {
+		contentH = 1
+	}
+	lines := []string{titleStyle.Render(truncate(i18n.T("tui.nodes.title"), contentW)),
+		dimStyle.Render(truncate(i18n.T("origin.help"), contentW)), ""}
+	for _, entry := range a.origins {
+		for _, line := range apiclient.OriginLines(entry) {
+			lines = append(lines, truncate(line, contentW))
+			if len(lines) >= contentH {
+				break
 			}
+		}
+		if len(lines) >= contentH {
 			break
 		}
+		lines = append(lines, "")
 	}
-	if len(node) > 8 {
-		return node[:8]
+	if len(a.origins) == 0 {
+		lines = append(lines, i18n.T("tui.nodes.empty"))
 	}
-	return node
+	if len(lines) > contentH {
+		lines = lines[:contentH]
+	}
+	for len(lines) < contentH {
+		lines = append(lines, "")
+	}
+	return style.Render(strings.Join(lines, "\n"))
 }
 
 func (a app) nodesPanel(width, h int) string {
@@ -698,26 +780,25 @@ func (a app) nodesPanel(width, h int) string {
 		"",
 	}
 	type rttPair struct{ ms, us int64 }
-	rttByHost := map[string]rttPair{}
+	rttByNode := map[string]rttPair{}
 	for _, p := range a.syncSt.Peers {
-		rttByHost[p.Hostname] = rttPair{p.RTTMS, p.RTTUS}
+		rttByNode[p.Node] = rttPair{p.RTTMS, p.RTTUS}
 	}
 	for _, n := range a.nodes.Nodes {
-		ip := ""
-		if len(n.IPs) > 0 {
-			ip = n.IPs[0]
-		}
 		node := n.Node
 		if len(node) > 8 {
 			node = node[:8]
 		}
 		rtt := ""
-		if v := rttByHost[n.Hostname]; v.ms > 0 || v.us > 0 {
+		if v := rttByNode[n.Node]; v.ms > 0 || v.us > 0 {
 			rtt = rttLabel(v.ms, v.us)
 		}
-		row := fmt.Sprintf("%-9s %-16s %-22s %-8s %-12s %-8s %s",
-			node, n.Hostname, n.Account, n.Platform, n.Username, rtt, ip)
+		row := fmt.Sprintf("%-9s %-16s %-22s %-8s %-12s %-8s",
+			node, n.Hostname, n.Account, n.Platform, n.Username, rtt)
 		lines = append(lines, truncate(row, contentW))
+		for _, detail := range originDetails(n) {
+			lines = append(lines, "  "+truncate(detail, max(1, contentW-2)))
+		}
 	}
 	if len(a.nodes.Nodes) == 0 {
 		lines = append(lines, i18n.T("tui.nodes.empty"))
@@ -729,6 +810,23 @@ func (a app) nodesPanel(width, h int) string {
 		lines = append(lines, "")
 	}
 	return style.Render(strings.Join(lines, "\n"))
+}
+
+func originDetails(n apiclient.NodeInfo) []string {
+	var details []string
+	if len(n.IPs) > 0 {
+		details = append(details, strings.Join(n.IPs, ","))
+	}
+	if n.SyncIP != "" {
+		details = append(details, i18n.T("tui.origin.sync")+": "+n.SyncIP)
+	}
+	if n.VerifyIP != "" {
+		details = append(details, i18n.T("tui.origin.verify")+": "+n.VerifyIP)
+	}
+	if len(n.Candidates) > 0 {
+		details = append(details, i18n.T("tui.origin.candidates")+": "+strings.Join(n.Candidates, ","))
+	}
+	return details
 }
 
 func todoLine(t *appmodel.Entity) string {

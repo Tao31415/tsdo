@@ -41,7 +41,11 @@ func checkRemovable(dir string) error {
 	if dec.Decode(&st) != nil || dec.Decode(new(any)) != io.EOF || !opstore.ValidNode(st.NodeID) || st.CreatedAt.IsZero() {
 		return invalid
 	}
-	switch group.New(dir, st.NodeID).Status().State {
+	status := group.New(dir, st.NodeID).Status()
+	if status.PendingJoin != "" {
+		return errors.New(i18n.T("api.group_join_pending"))
+	}
+	switch status.State {
 	case group.Independent:
 		return nil
 	case group.Active:

@@ -1,0 +1,44 @@
+// Package testrelay provides a real DERP and STUN pair on loopback for
+// integration tests. It is never imported by the application.
+package testrelay
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"tailscale.com/derp/derpserver"
+	"tailscale.com/net/stun/stuntest"
+	"tailscale.com/tailcfg"
+	"tailscale.com/types/key"
+	"tailscale.com/types/logger"
+	"tailscale.com/types/nettype"
+)
+
+func New(t testing.TB) string {
+	t.Helper()
+	const host = "127.0.0.1"
+	stun, stop := stuntest.ServeWithPacketListener(t, nettype.Std{})
+	t.Cleanup(stop)
+	relay := derpserver.New(key.NewNode(), logger.Discard)
+	t.Cleanup(func() { relay.Close() })
+	server := httptest.NewUnstartedServer(derpserver.Handler(relay))
+	server.Config.ErrorLog = logger.StdLogger(logger.Discard)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	dm := tailcfg.DERPMap{Regions: map[tailcfg.DERPRegionID]*tailcfg.DERPRegion{1: {
+		RegionID: 1, RegionCode: "test", Nodes: []*tailcfg.DERPNode{{
+			Name: "test1", RegionID: 1, HostName: host, IPv4: host, IPv6: "none",
+			DERPPort: server.Listener.Addr().(*net.TCPAddr).Port, STUNPort: stun.Port,
+			InsecureForTests: true, STUNTestIP: host,
+		}},
+	}}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(dm)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}

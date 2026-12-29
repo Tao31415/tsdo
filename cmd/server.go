@@ -17,10 +17,13 @@ import (
 	"tsdo/internal/buildinfo"
 	"tsdo/internal/config"
 	"tsdo/internal/core"
+	"tsdo/internal/discovery"
 	"tsdo/internal/group"
 	"tsdo/internal/i18n"
+	"tsdo/internal/model"
 	"tsdo/internal/netx"
 	"tsdo/internal/proc"
+	syncer "tsdo/internal/sync"
 )
 
 func newServerCmd() *cobra.Command {
@@ -44,6 +47,10 @@ func newServerCmd() *cobra.Command {
 }
 
 func runServer(cfg config.Config) error {
+	return serveReplicaWithInfo(cfg, func() model.NodeInfo { return netx.CurrentNodeInfo(cfg.Hostname) })
+}
+
+func serveReplicaWithInfo(cfg config.Config, localInfo func() model.NodeInfo) error {
 	if err := os.MkdirAll(cfg.StateDir, 0755); err != nil {
 		return err
 	}
@@ -67,13 +74,29 @@ func runServer(cfg config.Config) error {
 		return fmt.Errorf("listen local api on :%d: %w (use --local-port)", cfg.LocalPort, err)
 	}
 
-	// Start only the loopback service. Neither the old login directory nor
-	// system tailscaled participates in local edits or group creation.
-	c.SetNodeInfo(netx.CurrentNodeInfo(cfg.Hostname))
-	apiSrv := api.New(c, nil, buildinfo.Version, group.New(cfg.StateDir, c.NodeID()))
+	// Start the local API and two application-owned Tailcat services. Neither
+	// the old login directory nor system tailscaled participates in local edits
+	// or group creation.
+	groups := group.New(cfg.StateDir, c.NodeID())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	network := netx.NewTailcat(ctx, netx.TailcatConfig{StateDir: cfg.StateDir, SyncPort: cfg.SyncPort, DERPMapURL: cfg.DERPMapURL, Groups: groups, Discovery: discovery.MDNS{Interface: cfg.DiscoveryInterface}, LocalInfo: localInfo, OnInfo: c.SetNodeInfo})
+	defer network.Close()
+	engine := syncer.New(c, network, cfg.SyncInterval, logf)
+	apiSrv := api.New(c, engine, buildinfo.Version, groups)
+	apiSrv.SetPairing(network)
+	network.Bind(apiSrv.SyncMux(), apiSrv.PairingMux())
+	expiryDone := make(chan struct{})
+	go func() {
+		defer close(expiryDone)
+		groups.RunExpiry(ctx)
+	}()
+	defer func() {
+		engine.Stop()
+		stop()
+		<-expiryDone
+	}()
+	engine.Start(ctx)
 	apiSrv.SetShutdown(stop) // POST /shutdown (local only) for stop/update/uninstall
 
 	logf("tsdo server transport=%s version=%s", netx.Transport, buildinfo.Version)

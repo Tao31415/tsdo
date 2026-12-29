@@ -1,116 +1,404 @@
 package tui
 
 import (
+	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
+	"tsdo/internal/apiclient"
 	"tsdo/internal/group"
 	"tsdo/internal/i18n"
 )
 
+const maxJoinInput = 16 * 1024
+
 type devicePanel struct {
-	view    group.Status
-	confirm bool
-	busy    bool
-	note    string
-	err     error
+	targets    []string
+	selected   int
+	approving  bool
+	view       group.Status
+	confirm    bool
+	joining    bool
+	joinInput  []rune
+	invitation string
+	inviteLine int
+	memberLine int
+	busy       bool
+	note       string
+	err        error
 }
 
 type groupMsg struct {
-	view group.Status
-	note string
-	err  error
+	targets    []string
+	view       group.Status
+	note       string
+	err        error
+	invitation group.Invitation
+}
+
+func shortMemberID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func invitationLines(token string, width int) []string {
+	if width < 1 {
+		width = 1
+	}
+	lines := make([]string, 0, (len(token)+width-1)/width)
+	for len(token) > width {
+		lines = append(lines, token[:width])
+		token = token[width:]
+	}
+	if token != "" {
+		lines = append(lines, token)
+	}
+	return lines
 }
 
 func (a *app) deviceCmd(action string) tea.Cmd {
 	a.devices.busy = true
-	cl, shown := a.client, a.devices.view
+	cl, shown, token := a.client, a.devices.view, string(a.devices.joinInput)
+	var target string
+	var pause bool
+	if action == "pause" {
+		m := shown.Members[a.devices.memberLine]
+		target, pause = m.ID, !m.Paused
+	}
+	if action == "pause-all" {
+		target, pause = "all", !shown.PausedAll
+	}
+	if action == "apply-nearby" {
+		target = a.devices.targets[a.devices.selected]
+	}
 	return func() tea.Msg {
 		var m groupMsg
 		switch action {
+		case "pause", "pause-all":
+			m.view, m.err = cl.SetPause(shown, target, pause)
+			m.note = apiclient.PauseNotice(m.view, target)
+		case "browse":
+			m.targets, m.err = cl.BrowseNearby()
+			m.view = shown
+			if len(m.targets) == 0 {
+				m.targets = nil
+				m.note = i18n.T("near.empty")
+			}
+		case "open-nearby":
+			m.view, m.err = cl.OpenNearby(shown)
+		case "apply-nearby":
+			m.view, m.err = cl.ApplyNearby(target)
+		case "approve":
+			m.view, m.err = cl.ApproveNearby(*shown.Nearby, shown.Nearby.Code)
+		case "cancel-nearby":
+			m.view, m.err = cl.CancelNearby(*shown.Nearby)
+			m.note = i18n.T("near.closed")
 		case "create":
 			m.view, m.err = cl.CreateGroup()
 			m.note = i18n.T("group.created")
+		case "join":
+			m.view, m.err = cl.JoinGroup(token)
+			m.note = i18n.T("group.joined")
+		case "recover":
+			m.view, m.err = cl.RecoverJoin()
+			m.note = i18n.T("group.recovered")
+			if shown.AckPending {
+				m.note = i18n.T("group.ackDone")
+			}
+		case "cancel-join":
+			m.view, m.err = cl.CancelJoin(shown)
+			m.note = i18n.T("group.joinCancelled")
+		case "invite":
+			m.invitation, m.err = cl.CreateInvitation()
+			m.note = i18n.T("group.invited")
+			m.view, _ = cl.GetGroup()
+		case "cancel-invite":
+			m.err = cl.CancelInvitations()
+			m.note = i18n.T("group.inviteCancelled")
+			m.view, _ = cl.GetGroup()
 		case "end":
 			m.view, m.err = cl.EndGroup(shown)
 			m.note = i18n.T("group.ended")
 		default:
 			m.view, m.err = cl.GetGroup()
 		}
+		if m.err != nil && action != "refresh" {
+			m.view, _ = cl.GetGroup()
+		}
 		return m
 	}
 }
 
-func (a app) handleDeviceKey(key string) (tea.Model, tea.Cmd) {
+func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	d := &a.devices
 	if d.busy {
 		return a, nil
 	}
+	if d.targets != nil || (d.view.Nearby != nil && d.invitation == "") {
+		return a.nearbyKey(key)
+	}
+	if d.joining {
+		switch key {
+		case "esc", "escape":
+			d.joining = false
+			d.joinInput = nil
+			d.note = i18n.T("group.cancelled")
+			return a, nil
+		case "enter", "return":
+			if len(d.joinInput) == 0 {
+				d.note = i18n.T("api.group_invitation")
+				return a, nil
+			}
+			return a, a.deviceCmd("join")
+		case "backspace", "delete":
+			if len(d.joinInput) > 0 {
+				d.joinInput = d.joinInput[:len(d.joinInput)-1]
+			}
+			return a, nil
+		default:
+			input := text
+			if input == "" && len(key) == 1 && key[0] >= 0x20 {
+				input = key
+			}
+			if input != "" && len(d.joinInput) < maxJoinInput {
+				runes := []rune(input)
+				if room := maxJoinInput - len(d.joinInput); len(runes) > room {
+					runes = runes[:room]
+				}
+				d.joinInput = append(d.joinInput, runes...)
+			}
+			return a, nil
+		}
+	}
+	if d.invitation != "" {
+		switch key {
+		case "up", "k":
+			if d.inviteLine > 0 {
+				d.inviteLine--
+			}
+			return a, nil
+		case "down", "j":
+			d.inviteLine++
+			return a, nil
+		}
+	}
 	if d.confirm {
 		d.confirm = false
 		if key == "y" || key == "Y" {
-			cmd := a.deviceCmd("end")
+			action := "end"
+			if d.view.PendingJoin != "" {
+				action = "cancel-join"
+			}
+			cmd := a.deviceCmd(action)
 			return a, cmd
 		}
 		d.note = i18n.T("group.cancelled")
 		return a, nil
 	}
 	switch key {
+	case "up", "k":
+		d.memberLine = max(0, d.memberLine-1)
+	case "down", "j":
+		if d.view.State == group.Active {
+			d.memberLine = min(d.memberLine+1, max(0, len(d.view.Members)-1))
+		} else if d.view.State == group.Independent && d.view.PendingJoin == "" && key == "j" {
+			d.joining = true
+			d.joinInput = nil
+			d.note = ""
+		}
+	case "p", "g":
+		if d.view.State != group.Active || d.invitation != "" || d.err != nil {
+			return a, nil
+		}
+		if key == "g" {
+			return a, a.deviceCmd("pause-all")
+		}
+		if d.memberLine < len(d.view.Members) && d.view.Members[d.memberLine].ID != d.view.MemberID {
+			return a, a.deviceCmd("pause")
+		}
 	case "v", "q", "esc", "escape":
 		a.mode = modeBrowse
 	case "r":
 		cmd := a.deviceCmd("refresh")
 		return a, cmd
-	case "c":
-		if d.view.State == group.Independent {
-			cmd := a.deviceCmd("create")
+	case "n":
+		if d.view.CanInvite() && d.view.Nearby == nil {
+			return a, a.deviceCmd("open-nearby")
+		}
+		if d.view.State == group.Independent && !d.view.PreviousGroup && d.view.PendingJoin == "" {
+			return a, a.deviceCmd("browse")
+		}
+	case "u":
+		if d.view.PendingJoin != "" || d.view.AckPending {
+			cmd := a.deviceCmd("recover")
 			return a, cmd
 		}
-	case "j":
-		if d.view.State == group.Independent {
-			d.note = i18n.T("group.pairing")
+	case "c":
+		if d.view.State == group.Independent && d.view.PendingJoin == "" {
+			cmd := a.deviceCmd("create")
+			return a, cmd
 		}
 	case "e":
 		if d.view.CanEnd() {
 			d.confirm = true
 			d.note = ""
 		}
+	case "i":
+		if d.view.CanInvite() {
+			return a, a.deviceCmd("invite")
+		}
+	case "x":
+		if d.view.PendingJoin != "" {
+			d.confirm, d.note, d.err = true, "", nil
+		} else if d.view.CanInvite() {
+			return a, a.deviceCmd("cancel-invite")
+		}
 	}
 	return a, nil
 }
 
-func (d devicePanel) render(width, height int) tea.View {
+func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes apiclient.Nodes) tea.View {
+	if d.targets != nil || (d.view.Nearby != nil && d.invitation == "") {
+		return d.nearbyView(width, height)
+	}
+	online := st.Online()
 	g := d.view
-	lines := []string{titleStyle.Render(i18n.T("group.title")), ""}
+	lines := []string{titleStyle.Render(i18n.T("group.title"))}
+	if g.State != group.Active {
+		lines = append(lines, "")
+	}
 	switch {
-	case d.err != nil:
-		lines = append(lines, errStyle.Render(d.err.Error()))
+	case g.PendingJoin != "":
+		lines = append(lines, i18n.T("group.pending"), "")
+		if d.confirm {
+			lines = append(lines, accentStyle.Render(i18n.T("group.confirmCancelJoin")))
+		} else {
+			lines = append(lines, "[u] "+i18n.T("group.recover"), "[x] "+i18n.T("group.cancelJoin"))
+		}
 	case g.State == group.Independent:
 		lines = append(lines, i18n.T("group.independent"))
 		if g.PreviousGroup {
 			lines = append(lines, i18n.T("group.previous"))
 		}
 		lines = append(lines, "", "[c] "+i18n.T("group.create"), "[j] "+i18n.T("group.join"))
-	case g.CanEnd():
-		lines = append(lines, i18n.T("group.roster", g.ID, g.Version), i18n.T("group.admin", len(g.Members), g.MemberID[:min(8, len(g.MemberID))]), "")
-		if d.confirm {
-			lines = append(lines, accentStyle.Render(i18n.T("group.confirm", g.ID)))
-		} else {
-			lines = append(lines, "[e] "+i18n.T("group.end"))
+		if !d.joining && !g.PreviousGroup {
+			lines = append(lines, "[n] "+i18n.T("near.find"))
 		}
-	case !d.busy:
+		if d.joining {
+			lines = append(lines, "", i18n.T("group.pairing"), i18n.T("group.mergeWarning"), i18n.T("group.invitePrompt"),
+				i18n.T("tui.devices.input", len(d.joinInput)))
+		}
+	case g.State == group.Active:
+		lines = append(lines, i18n.T("group.roster", g.ID, g.Version))
+		if g.Role == group.Admin {
+			lines = append(lines, i18n.T("group.role.admin", len(g.Members), shortMemberID(g.MemberID)), "[i] "+i18n.T("group.inviteAction")+" · [x] "+i18n.T("group.cancelInviteAction"))
+			if d.invitation == "" && !d.confirm {
+				lines = append(lines, "[n] "+i18n.T("near.open"))
+			}
+			if d.invitation != "" {
+				lines = append(lines, accentStyle.Render(d.note))
+				width := max(1, width-4)
+				tokenLines := invitationLines(d.invitation, width)
+				pageSize := max(1, height-len(lines)-4)
+				start := min(d.inviteLine, max(0, len(tokenLines)-pageSize))
+				end := min(len(tokenLines), start+pageSize)
+				lines = append(lines, "")
+				lines = append(lines, tokenLines[start:end]...)
+				if len(tokenLines) > pageSize {
+					lines = append(lines, fmt.Sprintf("[%d-%d/%d]", start+1, end, len(tokenLines)))
+				}
+			}
+			if g.CanEnd() {
+				if d.confirm {
+					lines = append(lines, accentStyle.Render(i18n.T("group.confirm", g.ID)))
+				} else {
+					lines = append(lines, "[e] "+i18n.T("group.end"))
+				}
+			}
+		} else {
+			lines = append(lines, i18n.T("group.role.member", len(g.Members), shortMemberID(g.MemberID)))
+		}
+	case !d.busy && d.err == nil:
 		lines = append(lines, errStyle.Render(i18n.T("cli.err.group")))
 	}
-	if !d.confirm && d.err == nil && g.State != "" && g.State != group.Unavailable && d.note != i18n.T("group.pairing") {
-		lines = append(lines, "", dimStyle.Render(i18n.T("group.pairing")))
+	if g.AckPending {
+		lines = append(lines, i18n.T("group.ackPending"), "[u] "+i18n.T("group.retryAck"))
+	}
+	if d.err != nil {
+		lines = append(lines, "", errStyle.Render(d.err.Error()))
+	}
+	if !d.confirm && !d.joining && d.err == nil && g.State != "" && g.State != group.Unavailable && d.invitation == "" && d.note != i18n.T("group.pairing") {
+		if g.State == group.Active && len(g.Members) > 1 {
+			if g.PausedAll {
+				lines = append(lines, accentStyle.Render(i18n.T("group.pausedAll")))
+			} else {
+				lines = append(lines, i18n.T("group.sync", online, len(g.Members)-1))
+			}
+			if st.HasConflict() {
+				lines = append(lines, errStyle.Render(i18n.T("group.conflictKeep")), i18n.T("group.conflictJoin"))
+			} else if online == 0 && !g.SyncPaused() {
+				lines = append(lines, dimStyle.Render(i18n.T("group.waiting")))
+			}
+		} else {
+			if g.PausedAll {
+				lines = append(lines, accentStyle.Render(i18n.T("group.pausedAll")))
+			} else {
+				lines = append(lines, "", dimStyle.Render(i18n.T("group.pairing")))
+			}
+		}
 	}
 	if d.busy {
 		lines = append(lines, "", i18n.T("tui.status.loading"))
-	} else if d.note != "" && d.err == nil {
-		lines = append(lines, "", accentStyle.Render(d.note))
+	} else if d.note != "" && d.err == nil && d.invitation == "" {
+		lines = append(lines, accentStyle.Render(d.note))
 	}
 	help := i18n.T("tui.devices.help")
+	if g.State == group.Active && !d.confirm && d.invitation == "" && d.err == nil && !d.busy {
+		// Account for wrapped header and status text, leaving room for the frame.
+		rows := st.MemberLines(g, nodes)
+		global := "group.pauseAll"
+		if g.PausedAll {
+			global = "group.resumeAll"
+		}
+		controls := "[g] " + i18n.T(global)
+		if d.memberLine < len(g.Members) && g.Members[d.memberLine].ID != g.MemberID {
+			action := "group.pause"
+			if g.Members[d.memberLine].Paused {
+				action = "group.resume"
+			}
+			controls += " · [p] " + i18n.T(action)
+		}
+		lines = append(lines, controls)
+		help = i18n.T("tui.devices.pauseHelp")
+		w := max(1, width-4)
+		body := lipgloss.NewStyle().Width(w).Render(strings.Join(lines, "\n"))
+		if height-lipgloss.Height(body) >= 6+min(3, len(rows)) {
+			lines = append(lines, dimStyle.Render(truncate(i18n.T("group.pauseHelp"), w)))
+			body = lipgloss.NewStyle().Width(w).Render(strings.Join(lines, "\n"))
+		}
+		room := max(1, height-4-lipgloss.Height(body))
+		first := min(max(0, d.memberLine-room+1), max(0, len(rows)-room))
+		last := min(len(rows), first+room)
+		label := i18n.T("group.members")
+		if room < len(rows) {
+			label += fmt.Sprintf("  %d–%d/%d", first+1, last, len(rows))
+		}
+		lines = append(lines, titleStyle.Render(label))
+		for i, row := range rows[first:last] {
+			if i+first == d.memberLine {
+				lines = append(lines, accentStyle.Render(truncate("› "+row, w)))
+			} else {
+				lines = append(lines, truncate("  "+row, w))
+			}
+		}
+	}
+	if d.invitation != "" {
+		help = i18n.T("tui.devices.inviteHelp")
+	}
 	if d.confirm {
 		help = i18n.T("tui.devices.confirm")
 	}

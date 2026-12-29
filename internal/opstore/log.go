@@ -22,13 +22,14 @@ type Log struct {
 	seqs     map[string]uint64
 	ops      map[string][]model.Op
 	warnings []string
+	prefixes map[string][]digest
 }
 
 func Open(dir string, fsync bool) (*Log, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	l := &Log{dir: dir, fsync: fsync, seqs: map[string]uint64{}, ops: map[string][]model.Op{}}
+	l := &Log{dir: dir, fsync: fsync, seqs: map[string]uint64{}, ops: map[string][]model.Op{}, prefixes: map[string][]digest{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -78,6 +79,9 @@ func (l *Log) loadFile(node, path string) error {
 		}
 	}
 	sort.Slice(l.ops[node], func(a, b int) bool { return l.ops[node][a].Seq < l.ops[node][b].Seq })
+	for _, op := range l.ops[node] {
+		l.indexPrefix(op)
+	}
 	return nil
 }
 
@@ -135,6 +139,7 @@ func (l *Log) Append(op model.Op) error {
 		return cerr
 	}
 	l.ops[op.Node] = append(l.ops[op.Node], op)
+	l.indexPrefix(op)
 	l.seqs[op.Node] = op.Seq
 	return nil
 }

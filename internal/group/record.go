@@ -12,28 +12,45 @@ import (
 	"tsdo/internal/opstore"
 )
 
-// Format 1 represents only the founding, single-member roster. Never
-// interpret an unknown or incomplete roster as permission to manage it.
-type roster struct {
-	ID      string `json:"id"`
-	Version uint64 `json:"version"`
-	Node    string `json:"node"`
-	Admin   string `json:"admin"`
-	Proof   string `json:"proof"`
+// Roster is the signed public membership record. Proof is a public key used
+// only to identify the local replica. It is separate from member ID, which is
+// the authorization key.
+type Roster struct {
+	ID      string         `json:"id"`
+	Version uint64         `json:"version"`
+	Node    string         `json:"node"`
+	Admin   string         `json:"admin"`
+	Proof   string         `json:"proof,omitempty"` // format 1 founding proof
+	Members []RosterMember `json:"members,omitempty"`
 }
 
-func (v roster) message() []byte {
+type RosterMember struct {
+	Connection string `json:"connection,omitempty"`
+	ID         string `json:"id"`
+	Node       string `json:"node"`
+	Role       string `json:"role"`
+	Proof      string `json:"proof,omitempty"`
+}
+
+type roster = Roster
+
+func (v Roster) message() []byte {
 	b, _ := json.Marshal(v)
 	return append([]byte("tsdo/roster/v1\x00"), b...)
 }
 
 type record struct {
-	Format       int    `json:"format"`
-	Roster       roster `json:"roster"`
-	Signature    []byte `json:"signature"`
-	proofSeed    []byte // loaded separately, never serialized with membership
-	MemberSeed   []byte `json:"member_seed,omitempty"`
-	EndSignature []byte `json:"end_signature,omitempty"`
+	Pause          *pauseSettings      `json:"pause,omitempty"`
+	Format         int                 `json:"format"`
+	Roster         roster              `json:"roster"`
+	Signature      []byte              `json:"signature"`
+	proofSeed      []byte              // loaded separately, never serialized with membership
+	MemberSeed     []byte              `json:"member_seed,omitempty"`
+	EndSignature   []byte              `json:"end_signature,omitempty"`
+	Results        []JoinResult        `json:"results,omitempty"`
+	Sync           map[string]SyncInfo `json:"sync,omitempty"`
+	Delivery       *delivery           `json:"delivery,omitempty"`
+	LocalSignature []byte              `json:"local_signature,omitempty"`
 }
 
 func (r *record) endMessage() []byte {
@@ -41,27 +58,102 @@ func (r *record) endMessage() []byte {
 }
 
 func (r *record) valid(node string) bool {
+	if len(r.proofSeed) != ed25519.SeedSize || !r.validPause() || !r.validLocal(node) || r.Format != 2 && len(r.Sync) != 0 {
+		return false
+	}
+	if r.Format == standalone {
+		return true
+	}
 	v := r.Roster
 	id, err := hex.DecodeString(v.ID)
-	if r.Format != 1 || err != nil || len(id) != 16 || v.Node != node || v.Version != 1 ||
-		v.Admin == v.Proof || len(r.proofSeed) != ed25519.SeedSize {
+	if (r.Format != 1 && r.Format != 2) || err != nil || len(id) != 16 {
 		return false
 	}
 	proof := ed25519.NewKeyFromSeed(r.proofSeed).Public().(ed25519.PublicKey)
 	admin, err := hex.DecodeString(v.Admin)
-	if err != nil || len(admin) != ed25519.PublicKeySize || v.Proof != hex.EncodeToString(proof) ||
+	if err != nil || len(admin) != ed25519.PublicKeySize ||
 		!ed25519.Verify(admin, v.message(), r.Signature) {
 		return false
+	}
+	for _, result := range r.Results {
+		if result.Roster.ID != v.ID || result.Roster.Version > v.Version || !result.valid(v.Admin) {
+			return false
+		}
+	}
+	if r.Format == 1 {
+		if v.Version != 1 || v.Node != node || v.Admin == v.Proof || v.Proof != hex.EncodeToString(proof) {
+			return false
+		}
+	} else {
+		if v.Version < 2 || len(v.Members) == 0 {
+			return false
+		}
+		seenID := map[string]bool{}
+		seenNode := map[string]bool{}
+		seenProof := map[string]bool{}
+		local := false
+		adminCount := 0
+		for _, m := range v.Members {
+			mid, e1 := hex.DecodeString(m.ID)
+			mp, e2 := hex.DecodeString(m.Proof)
+			if e1 != nil || e2 != nil || len(mid) != ed25519.PublicKeySize ||
+				len(mp) != ed25519.PublicKeySize || m.ID == m.Proof ||
+				!opstore.ValidNode(m.Node) || (m.Role != Admin && m.Role != "member") ||
+				seenID[m.ID] || seenNode[m.Node] || seenProof[m.Proof] {
+				return false
+			}
+			seenID[m.ID], seenNode[m.Node], seenProof[m.Proof] = true, true, true
+			if m.Role == Admin {
+				adminCount++
+				if m.ID != v.Admin || m.Node != v.Node {
+					return false
+				}
+			}
+			if m.Proof == hex.EncodeToString(proof) && m.Node == node {
+				local = true
+			}
+		}
+		if adminCount != 1 || !local || !seenID[v.Admin] {
+			return false
+		}
+		if !validDirectory(v, r.Sync) {
+			return false
+		}
+
 	}
 	if len(r.EndSignature) != 0 {
 		return len(r.MemberSeed) == 0 && ed25519.Verify(admin, r.endMessage(), r.EndSignature)
 	}
-	return len(r.MemberSeed) == ed25519.SeedSize &&
-		ed25519.NewKeyFromSeed(r.MemberSeed).Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(admin))
+	if len(r.MemberSeed) != ed25519.SeedSize {
+		return false
+	}
+	member := ed25519.NewKeyFromSeed(r.MemberSeed).Public().(ed25519.PublicKey)
+	if r.Format == 1 {
+		return member.Equal(ed25519.PublicKey(admin))
+	}
+	for _, m := range v.Members {
+		if m.ID == hex.EncodeToString(member) && m.Node == node && m.Proof == hex.EncodeToString(proof) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *record) members() []RosterMember {
+	if r == nil {
+		return nil
+	}
+	if len(r.Roster.Members) != 0 {
+		return append([]RosterMember(nil), r.Roster.Members...)
+	}
+	return []RosterMember{{ID: r.Roster.Admin, Node: r.Roster.Node, Role: Admin, Proof: r.Roster.Proof}}
 }
 
 // Keep the proof and the signed group record in distinct locations. Losing
 // either must not make a previously grouped directory look like an upgrade.
+// The issuer can retain several different signed roster snapshots until
+// delivery. Enforce the same bound before writing and before reading.
+const maxRecordBytes = 4 << 20
 const recordName = "group.json"
 const proofName = "replica.key"
 
@@ -76,7 +168,7 @@ func (s *Store) read() (*record, error) {
 	if os.IsNotExist(dirErr) && os.IsNotExist(err) {
 		return nil, nil
 	}
-	if dirErr != nil || !dirInfo.IsDir() || err != nil || !info.Mode().IsRegular() || info.Size() > 65536 {
+	if dirErr != nil || !dirInfo.IsDir() || err != nil || !info.Mode().IsRegular() || info.Size() > maxRecordBytes {
 		return nil, ErrUnavailable
 	}
 	keyPath := filepath.Join(dir, proofName)
@@ -142,6 +234,9 @@ func (s *Store) write(r *record, first bool) error {
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
+	}
+	if len(data) > maxRecordBytes {
+		return ErrSave
 	}
 	path := filepath.Join(staging, recordName)
 	if err := writePrivate(path, data); err != nil {

@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
+
 	"testing"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 // cores + engines + the real HTTP sync handlers can be exercised locally.
 type fakeNet struct {
 	peerHost string
+	peerNode string
 	hc       *http.Client
 }
 
@@ -28,7 +28,7 @@ func (f *fakeNet) Peers(context.Context) ([]netx.Peer, error) {
 	if f.peerHost == "" {
 		return nil, nil
 	}
-	return []netx.Peer{{Hostname: "tsdo-b", DNSName: f.peerHost, Online: true}}, nil
+	return []netx.Peer{{Node: f.peerNode, URL: f.peerHost}}, nil
 }
 func (f *fakeNet) HTTPClient() *http.Client { return f.hc }
 
@@ -44,19 +44,10 @@ func TestSyncBidirectional(t *testing.T) {
 		Account: "test@example.invalid", Platform: "windows", Username: "user-b",
 	})
 	bNet := &fakeNet{hc: &http.Client{Timeout: 5 * time.Second}}
-	bEngine := sync.New(bCore, bNet, 0, time.Second, nil)
+	bEngine := sync.New(bCore, bNet, time.Second, nil)
 	bAPI := api.New(bCore, bEngine, "test", nil)
 	bSrv := httptest.NewServer(bAPI.SyncMux())
 	defer bSrv.Close()
-
-	u, err := url.Parse(bSrv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, err := strconv.Atoi(u.Port())
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// A runs a full engine pointed at B via the fake network.
 	aCore, err := core.Open(t.TempDir())
@@ -67,10 +58,10 @@ func TestSyncBidirectional(t *testing.T) {
 		Node: aCore.NodeID(), IPs: []string{"192.0.2.1"}, Hostname: "device-a",
 		Account: "test@example.invalid", Platform: "linux", Username: "device-b",
 	})
-	aNet := &fakeNet{peerHost: u.Hostname(), hc: &http.Client{Timeout: 5 * time.Second}}
+	aNet := &fakeNet{peerHost: bSrv.URL, peerNode: bCore.NodeID(), hc: &http.Client{Timeout: 5 * time.Second}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	aEngine := sync.New(aCore, aNet, port, 50*time.Millisecond, nil)
+	aEngine := sync.New(aCore, aNet, 50*time.Millisecond, nil)
 	aEngine.Start(ctx)
 	defer aEngine.Stop()
 
@@ -102,8 +93,22 @@ func TestSyncBidirectional(t *testing.T) {
 		t.Fatal("A's create op not found in B's log")
 	}
 
+	// A replication listener must not accept local group management or
+	// result delivery, including with an otherwise valid local prefix.
+	for _, action := range []string{"redeem", "recover", "join/cancel", "result/challenge", "result"} {
+		for _, prefix := range []string{"", "/local/test"} {
+			resp, err := http.Post(bSrv.URL+prefix+"/group/"+action, "application/json", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNotFound {
+				t.Fatalf("peer accepted group route %s, status %d", action, resp.StatusCode)
+			}
+		}
+	}
 	// /nodes exposes the aggregated cross-machine identity view.
-	for _, path := range []string{"/nodes", "/group", "/todos", "/web/"} {
+	for _, path := range []string{"/nodes", "/origins", "/group", "/todos", "/web/"} {
 		resp, err := http.Get(bSrv.URL + path)
 		if err != nil {
 			t.Fatal(err)

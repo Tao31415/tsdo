@@ -1,8 +1,8 @@
 # tsdo 的免登录设备同步设计
 
-**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组。免登录同步尚未完成，文末 53 条场景仍须完整验收。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
+**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组，T03 已实现本机 API 的普通邀请入组，T04 支持双方重启后取回同一次申请的结果，T05 已接入真实 Tailcat，验证了两个独立副本的配对、授权同步和重启重连。T06 已验证管理设备下线后新旧成员首次互联、转交历史及阻止来源冲突。T07 已在真实回环组播和隧道上验证附近配对，双机真机和 Wi-Fi 隔离待验。T08 已在本机验证按操作查看来源及地址刷新期间的附近配对。T09 已验证按设备和全局暂停、在途请求中断、名单更新与恢复。文末场景按项记录验证进度。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
 
-代码基线为 tsdo `v0.1.4`（`6cb6db9`），Tailcat 核对版本为 [v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0)。[现有架构](architecture.md)和[同步协议](protocol.md)区分工作树与旧版。工作树只提供回环服务，尚未接入 Tailcat。
+代码基线为 tsdo `v0.1.4`（`6cb6db9`），Tailcat 核对版本为 [v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0)。[现有架构](architecture.md)和[同步协议](protocol.md)区分工作树与旧版。本机 API 仅监听回环，远端分设限时附近窗口、私有配对、名单核验和同步服务。
 
 ## 用户要完成的事
 
@@ -171,7 +171,7 @@
 
 ### 机器信息与连接信息（Q13、Q22、Q24、Q46）
 
-新操作记录来源节点号、机器名、系统用户名、平台、本机可用的局域网地址、两个常驻 Tailcat 实例各自可取得的隧道 IP 和公网候选地址。旧记录里的账号和 IP 原样保留。新操作没有 Tailscale 登录账号，账号留空。机器信息只随已授权的操作同步，附近设备广播不携带这些字段。
+新操作记录来源节点号、机器名、系统用户名、平台、本机可用的局域网地址、两个常驻 Tailcat 实例各自可取得的隧道 IP 和公网候选地址。旧记录里的账号和 IP 原样保留。新操作没有 Tailscale 登录账号，账号留空。机器信息只随已授权的操作同步，附近设备广播不携带这些字段。两个常驻服务启动后刷新本机来源快照，服务缺失时对应字段保持空值，不能用临时配对地址或对端地址代填。
 
 | 信息 | 含义和边界 |
 | --- | --- |
@@ -206,18 +206,66 @@
 
 | 问题 | 源码与结论 |
 | --- | --- |
-| 哪个进程持有本地副本 | [runServer](../cmd/server.go#L46-L97) 取得目录锁后打开日志和回环 API。关闭界面不关闭服务。T02 不启动旧服务发现、同步循环或对端监听。 |
-| 升级是否依赖旧登录 | [初始化目录](../internal/config/config.go#L93-L104)不访问旧 tsnet 目录。[本机信息](../internal/netx/net.go)只取配置与系统信息。旧地址覆盖不能启用网络。发布版 v0.1.4 的登录说明见[中文指南](README.zh-CN.md#已发布的-v014)。 |
-| 能否复用原同步算法 | [engine.go:184–220](../internal/sync/engine.go#L184-L220) 一方发起便能先拉后推。[log.go:169–193](../internal/opstore/log.go#L169-L193) 按所有来源节点的序号补齐历史。可以保留向量时钟、操作日志和字段级合并。即时推送另有反向拨号需求，见 [engine.go:222–259](../internal/sync/engine.go#L222-L259)。 |
-| 设备列表能否直接复用 | [core.go:142–177](../internal/core/core.go#L142-L177) 从历史操作汇总来源。[engine.go:262–309](../internal/sync/engine.go#L262-L309) 按主机名记录最近同步情况。同名设备、尚无操作的新设备和已解除配对的历史来源，均要求单独表达当前的授权关系。 |
-| 哪些接口可以给对端 | [LocalMux 与 SyncMux](../internal/api/api.go#L51-L132) 已拆开。对端路由只含三个同步处理函数，仅用于测试。[回归测试](../test/e2e_test.go#L104-L122)从本机读取节点，检查对端无法读取节点、组、待办和网页。T05 仍须验证真实隧道和成员权限。 |
-| 旧数据包含什么 | [core.go:195–213](../internal/core/core.go#L195-L213) 把可获得的账号、地址、主机名、平台和本地用户名写入操作。[types.go:78–110](../internal/model/types.go#L78-L110) 中的 `IPs` 只有一份字符串列表，没有标注地址来源。 |
-| 如何区分操作来源与管理设备 | [State](../internal/core/core.go#L23-L26) 只有节点号和创建时间，历史来源没有权限。[组记录](../internal/group/record.go)核对独立的原副本证明、成员身份和签名。首版存储格式目前只认单设备初始名单及其结束记录。 |
-| 复制目录能否得到第二个独立副本 | [core.go:47–74](../internal/core/core.go#L47-L74) 从目录恢复节点号，两份副本可生成相同的操作编号。[接收逻辑](../internal/core/core.go#L239-L275) 跳过本节点操作和已见序号。即使两边内容不同，向量也可能一致。原地升级与克隆副本需要分开考虑。 |
+| 哪个进程持有本地副本 | [runServer](../cmd/server.go#L46-L107) 取得目录锁后打开日志和回环 API。关闭界面不关闭服务。T05 后台启动同步引擎，网络初始化与本机编辑分开。 |
+| 升级是否依赖旧登录 | [初始化目录](../internal/config/config.go#L97-L108)不访问旧 tsnet 目录。[本机信息](../internal/netx/net.go)只取配置与系统信息。旧地址覆盖不能启用网络。发布版 v0.1.4 的登录说明见[中文指南](README.zh-CN.md#已发布的-v014)。 |
+| 能否复用原同步算法 | [syncPeerAddr](../internal/sync/engine.go#L293-L344) 一方发起便能先拉后推。[log.go:176–198](../internal/opstore/log.go#L176-L198) 按所有来源节点的序号补齐历史。可以保留向量时钟、操作日志和字段级合并。即时推送另有反向拨号需求，见 [OnLocalOp](../internal/sync/engine.go#L382-L407)。 |
+| 设备列表能否直接复用 | [core.go:145–179](../internal/core/core.go#L145-L179) 从历史操作汇总来源。[同步状态](../internal/sync/engine.go#L478-L510) 按成员身份区分直接对端，另列来源节点。同名设备、尚无操作的新设备和已解除配对的历史来源，均要求单独表达当前的授权关系。 |
+| 哪些接口可以给对端 | [本机与同步路由](../internal/api/api.go#L72-L167)隔离。[真实入口测试](../internal/netx/tailcat_test.go)逐项验证配对、名单、同步三个入口，包含带正确本机前缀的远程请求。 |
+| 旧数据包含什么 | [core.go:196–216](../internal/core/core.go#L196-L216) 把可获得的账号、地址、主机名、平台和本地用户名写入操作。[types.go:78–110](../internal/model/types.go#L78-L110) 中的 `IPs` 只有一份字符串列表，没有标注地址来源。 |
+| 如何区分操作来源与管理设备 | [State](../internal/core/core.go#L24-L27) 只有节点号和创建时间，历史来源没有权限。[组记录](../internal/group/record.go)核对独立的原副本证明、成员身份和签名。T03 扩展到签名的多人名单，普通成员不能改名单。 |
+| 复制目录能否得到第二个独立副本 | [core.go:48–75](../internal/core/core.go#L48-L75) 从目录恢复节点号，两份副本可生成相同的操作编号。[接收逻辑](../internal/core/core.go#L241-L357) 对已有序号核对内容，相同才去重。即使两边内容不同，向量也可能一致。原地升级与克隆副本需要分开考虑。 |
 | 一个目录能否保证只连到自己的服务 | T01 的 [ensureClient](../cmd/client.go#L15-L24) 通过 [EnsureServer](../internal/proc/proc.go#L18-L64) 和 [Probe](../internal/proc/replica.go#L117-L146) 比对目录持有的运行实例与回环服务，后续操作使用该实例专属地址。仅有节点号或健康响应不足以通过。 |
-| 如何保护原副本证明和成员身份 | [建组和结束](../internal/group/group.go#L81-L144)分别保存原副本证明和成员材料。只有公开视图可返回客户端。[doctor](../cmd/misc.go#L131-L153)仅打印来源节点和核验提示，不输出组记录或整份状态。 |
-| 卸载会留下哪些数据 | [卸载入口](../cmd/ops.go#L97-L139)先[核实停服](../internal/proc/replica.go#L150-L197)。保留目录只停服务。[删除检查](../internal/proc/remove.go#L23-L102)仅允许独立旧目录和已验证结束的组，损坏或仍在组内时保留目录。多人角色与接任记录由 T22 补齐。 |
-| 哪些入口已经可用 | [CLI](../cmd/devices.go)、[TUI](../internal/tui/devices.go) 和 [Web](../internal/api/web/index.html#L500-L527)支持中英文查看、建组、取消和确认结束。加入只展示未开放提示。邀请与迁移仍需单独实现。 |
+| 如何保护原副本证明和成员身份 | [建组和结束](../internal/group/group.go#L151-L227)分别保存原副本证明和成员材料。只有公开视图可返回客户端。[doctor](../cmd/misc.go#L133-L160)仅打印来源节点和核验提示，不输出组记录或整份状态。 |
+| 卸载会留下哪些数据 | [卸载入口](../cmd/ops.go#L97-L139)先[核实停服](../internal/proc/replica.go#L150-L197)。保留目录只停服务。[删除检查](../internal/proc/remove.go#L23-L106)有未完成申请、记录损坏或仍在组内时保留目录。多人角色与接任记录由 T22 补齐。 |
+| 哪些入口已经可用 | [CLI](../cmd/devices.go)、[TUI](../internal/tui/devices.go) 和 [Web](../internal/api/web/index.html#L524-L581)支持中英文查看、建组、签发和取消普通邀请、专用输入加入、取回结果、放弃申请、补发确认和确认结束。已接入同步状态和手动触发。T07 已接入附近发现、核对、批准和取消。迁移待后续任务。 |
+
+## T03 已实现的普通邀请边界
+
+T03 的本机 API 已实现五分钟、签名、一次性兑换和取消。邀请只在
+`POST /group/invite` 的显式响应中返回，状态、事件、历史、日志和
+`doctor` 不含邀请。B 在本机生成成员密钥与原副本证明，经专用粘贴或
+标准输入提交。A 的 `/group/redeem` 在组锁内核对组版本、成员身份、
+来源节点、原副本证明和有效期，首个合格申请递增一次名单。多人组
+管理设备不能直接结束或退组，单设备组仍走原有确认。
+
+T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理用户操作。T07 已复验附近发现回环，真实跨网切换由 T10 验收。
+
+## T04 已实现的中断恢复
+
+- [签发端](../internal/group/invite.go)只在进程内保存未用邀请的摘要和期限。重启即失效。兑换成功时一次替换 `group.json`，同时发布升级后的名单和有签名的原始结果。后续名单变化不改写历史结果。
+- [申请端](../internal/group/join.go)在发出兑换前保存申请密钥、原副本证明、签发地址和名单依据，不保留邀请正文。响应不确定时仍可离线编辑。用 `tsdo devices recover`、TUI 设备页的 `u` 或网页「取回入组结果」继续。只有本地成员记录落盘后才会发送收件确认。确认中断可单独重试。
+- [取回与确认](../internal/api/delivery.go)通过原配对隧道校验原签发者的签名。双方用一次性随机数绑定组、邀请编号、成员身份及操作，核对原副本证明和本次申请的成员密钥。确认收到或自成功满 24 小时，[签发端](../internal/group/result.go)只清理对应结果。超期须联系管理设备核对已有登记再重配。仅在本机放弃申请不会撤销对方登记。
+- 取回的是兑换时的名单，T05 另行核验当前资格，T11 复测已移除者，T15 再验证转交后的只读交付。
+
+## T05 已实现的授权同步
+
+- [本机守护进程](../cmd/server.go)先核实目录和本机端口。建立会合连接放到后台。首次配置通过可信 DERP 地图选区，私有文件 `tailcat.json` 保存区域、初始隧道端口、各服务的密钥及各对端独立的客户端身份。丢失配对材料时仍可编辑，不能绕过原名单重新指定地址。
+- [组记录](../internal/group/sync.go)为各成员的同步和核验地址签署摘要。普通邀请只带配对入口和公开名单。兑换传输双方连接资料，已授权成员在核验通道交换签名名单。首版当前只接受同一管理设备签署的相同名单或逐项保留旧成员的增员版本。
+- [核验服务](../internal/netx/verify.go)检查实际连接、一次性随机数、双方成员身份、名单版本及服务地址。旧版本须先更新并重验。通过后，同步服务按实际客户端公钥和名单签名准入，每个请求重新核验。本机状态、网页、直接读写和关停均不挂到远端。详见[入口矩阵与实测](../.scratch/tailcat/issues/05-authorized-sync.md#本次验证结果)。
+- [同步引擎](../internal/sync/engine.go)沿用操作序号、向量和字段级合并。即时推送若收到自身缺口，从本机重推。周期循环及手动触发继续补齐。在线状态反映近期请求成功，不能作为管理资格依据。实测范围是本机不同进程和目录，未做真机跨网或中继切换。
+
+## T06 已实现的离线管理设备场景
+
+- A 在线时批准 C。B 恢复后仍只有第 2 版名单。C 通过已有的独立核验入口向 B 提交第 3 版及连接证明，B 核实签发权、增员关系和双方身份并保存后，才能通过同步入口传待办。A 不必再上线，B 和 C 都保留普通成员身份。
+- [后台同步](../internal/sync/engine.go)按成员身份分别调度。单次最多并行跑 4 个对端的补齐流程，单个对端每个方向最多处理 40 批，每批最多 500 条。成员页从名单取身份，从实际联系取状态，从历史操作取可用的机器名。转交不会把历史来源登记为成员。
+- [来源冲突](protocol.md#vector-clocks)有两层检查。申请端与签发端分别拒绝重复登记同一来源。同步时对可比较的历史前缀和重复操作核对内容，检测到冲突后拒收整批，停止与该对端交换并提示保留原目录。重启会重新核对。向量相等本身不能证明两份历史一致，无法保证识别全部克隆。见 [T06 实测](../.scratch/tailcat/issues/06-offline-member.md#本次验证结果)。
+
+## T07 已实现的附近配对
+
+- [发现报文](../internal/discovery/mdns.go)用临时公钥标识窗口和入口，另附版本、隧道端口和会合区域号。浏览只列出临时编号。服务地址中的中继节点由本机可信地图提供。浏览不读写组记录。
+- [临时入口](../internal/netx/nearby.go)每次开窗新建，面向尚未建立共享秘密的设备，只处理申请和核对。管理端锁定首个申请和实际隧道客户端。双方按同一窗口、随机申请号、客户端身份和申请摘要各自计算 8 位码。管理端核对两屏并批准后，申请方才取得签名公开名单和私有配对入口。审批只能从本机发起。
+- [入组逻辑](../internal/group/nearby.go)在提交前保存取回依据，经私有配对隧道复核原申请、时限和当前名单，沿用 T04 的原子登记和取回。取消、到期、停服或成功即关窗。已入组设备重连不广播。见[三端操作](README.zh-CN.md#nearby-pairing)、[协议](protocol.md#nearby-pairing)和 [T07 实测](../.scratch/tailcat/issues/07-nearby-pairing.md#本次验证结果)。
+
+## T08 已实现的操作来源
+
+- 后台在启动、常驻服务变化和周期同步时[采集本机地址](../internal/netx/tailcat.go)。同步与名单验证各自记录可用的隧道 IP。[公网候选](../internal/netx/net.go)仅来自本机网卡和这两个服务的本机端点，去重、去端口。临时窗口和客户端不参与采集。
+- 每次写操作保存当时的快照。CLI 的 `tsdo origins [id]`、TUI 的 `o` 和网页待办后的来源按钮从[本机只读接口](../internal/api/origins.go)逐条读取。地址刷新、转交和重启后，旧记录仍显示原始来源。见[协议](protocol.md#origin-metadata)和 [T08 实测](../.scratch/tailcat/issues/08-origin-info.md#本次验证结果)。
+
+## T09 已实现的暂停与恢复
+
+- [本机设置](../internal/group/pause.go)按状态目录保存。用户选定当前成员后，后台用签名名单中的原副本证明识别它。逐台暂停和全局暂停互不覆盖，设置不随名单、邀请或操作转交。
+- [同步引擎](../internal/sync/engine.go)对周期补齐和即时推送分别检查，[同步入口](../internal/netx/verify.go)在读取每个请求正文前核对直接对端。暂停时取消并等候已开始的传输退出，名单验证仍可单独运行。手动同步不能绕过暂停。
+- 见[三端操作](README.zh-CN.md#pause-sync)、[本机协议](protocol.md#sync-pauses)和 [T09 实测](../.scratch/tailcat/issues/09-pause.md#本次验证结果)。移除与重新授权的组合验证分别留给 T11、T14。
 
 ## Tailcat 提供的能力与限制
 
@@ -314,11 +362,13 @@
 
 ## 已运行的验证
 
-T02 的本机测试与限制见[建组实测记录](../.scratch/tailcat/issues/02-create-group.md#本次验证结果)。以下为此前设计阶段在 macOS arm64、Go 1.27.5 上完成的验证。Tailcat 测试在临时目录复制基线模块清单后执行，保留当时项目的 `tailscale.com v1.106.4`，没有向项目添加依赖。下文标明“临时”的测试仅供设计验证，未作为仓库测试提交。
+工作树验证见 [T02 建组](../.scratch/tailcat/issues/02-create-group.md#本次验证结果)、[T03 普通邀请](../.scratch/tailcat/issues/03-ordinary-invitation.md#本次验证结果)、[T04 中断恢复](../.scratch/tailcat/issues/04-redemption-result.md#本次验证结果)、[T05 授权同步](../.scratch/tailcat/issues/05-authorized-sync.md#本次验证结果)、[T06 旧名单互联](../.scratch/tailcat/issues/06-offline-member.md#本次验证结果)、[T07 附近配对](../.scratch/tailcat/issues/07-nearby-pairing.md#本次验证结果)、[T08 操作来源](../.scratch/tailcat/issues/08-origin-info.md#本次验证结果)和 [T09 暂停](../.scratch/tailcat/issues/09-pause.md#本次验证结果)。以下为此前设计阶段在 macOS arm64、Go 1.27.5 上完成的验证。Tailcat 测试在临时目录复制基线模块清单后执行，保留当时项目的 `tailscale.com v1.106.4`，没有向项目添加依赖。下文标明“临时”的测试仅供设计验证，未作为仓库测试提交。
 
 | 项目 | 结果 |
 | --- | --- |
 | `make check`、`go test -mod=readonly -count=1 ./...` 和增加 `-tags lite` 的同一测试命令 | 全部通过。原有双向同步测试使用模拟网络和真实 HTTP 路由。 |
+| T04 本机恢复测试 | 双端重启、首次响应和重取响应丢失、不同申请、并发读取、收件确认中断、写盘失败和 24 小时边界通过。真实隧道见 T05，撤销后资格待 T11 复验。 |
+| T03 本机普通邀请测试：`TestOrdinaryInvitation`、`TestInvitationExpiryAndIssuerValidation`、`TestJoinRequestRejectsAmbiguousJSON`，以及中英文 `TestDevicesCLI`、`TestDevicePanel` | 全部通过。覆盖签名邀请、专用输入、五分钟到期、取消、并发一次兑换、失败端不入组、多人管理设备不能直接结束、历史隔离和离线签发端。仅验证绑定的本机 API，未接入 Tailcat 或待办同步。 |
 | 临时模块增加 `github.com/tailscale/tailcat@v0.8.0`，执行 `go build -mod=mod github.com/tailscale/tailcat`、`go mod verify` | 编译与校验通过。默认镜像的一个间接依赖与原校验值不符，改用 Go 官方代理后通过，保留原始校验记录。 |
 | Tailcat 上游的 `TestListen`、`TestTailcat`、`TestAllowClient`、`TestDisconnectClient`、`TestPeerKey`、`TestStatusReportsPeers`、`TestAddrPresharedKey` | 七项通过。涉及隧道的测试由上游在本机回环地址启动 DERP/STUN。 |
 | 关闭 CGO 后为 darwin/arm64、linux/amd64、windows/amd64 编译 Tailcat Go 包 | 三项均通过。未验证集成后的 tsdo 可执行文件。 |
@@ -334,7 +384,7 @@ T02 的本机测试与限制见[建组实测记录](../.scratch/tailcat/issues/0
 
 1. 在临时模块复制 `internal/`、`go.mod` 和 `go.sum`，添加 Tailcat v0.8.0。在回环地址启动测试 DERP/STUN。接收端运行两个使用相同隧道端口的独立 Tailcat 服务，各自使用单独的准入名单。
 2. 先只允许客户端联系验证实例。该实例仅应答测试请求，服务端用 `PeerKey` 核对连接身份。此时检查同步实例没有对应连接，两个副本均未取得对方的待办。
-3. 测试将客户端加入同步实例的准入名单。同步实例只挂载现有的 [HandlePull、HandlePush、HandleRange](../internal/sync/handler.go#L10-L52)。发起端通过临时 `netx.Net` 适配器把现有引擎的 HTTP 拨号交给 `Client.DialTCPPort`，由一端发起拉取和推送。
+3. 测试将客户端加入同步实例的准入名单。同步实例只挂载现有的 [HandlePull、HandlePush、HandleRange](../internal/sync/handler.go#L10-L68)。发起端通过临时 `netx.Net` 适配器把现有引擎的 HTTP 拨号交给 `Client.DialTCPPort`，由一端发起拉取和推送。
 4. 验证两端原有修改收敛，再分别新增修改并触发同步。核对实际收到的拉取与推送请求、两端操作向量和待办内容，最后重新打开目录检查日志回放。此测试没有实现自动发现、成员审批或断线重连。
 
 尚未验证两台真机的局域网发现、跨网打洞、中继切换，以及实际产品中的批准、撤销、迁移、管理权转交、卸载和升级后历史合并。回环联测与规则模型均不能代替这些验收。

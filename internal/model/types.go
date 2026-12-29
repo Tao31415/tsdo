@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -76,37 +77,66 @@ func (v VectorClock) Raise(node string, seq uint64) {
 // NodeInfo describes the machine that owns a node ID. It is stamped onto
 // every op so peers can see which device/account/user produced a change.
 type NodeInfo struct {
-	Node     string   `json:"node"`
-	IPs      []string `json:"ips,omitempty"`
-	Hostname string   `json:"hostname,omitempty"`
-	Account  string   `json:"account,omitempty"`
-	Platform string   `json:"platform,omitempty"`
-	Username string   `json:"username,omitempty"`
+	Node       string   `json:"node"`
+	IPs        []string `json:"ips,omitempty"`
+	Hostname   string   `json:"hostname,omitempty"`
+	Account    string   `json:"account,omitempty"`
+	Platform   string   `json:"platform,omitempty"`
+	Username   string   `json:"username,omitempty"`
+	SyncIP     string   `json:"sync_ip,omitempty"`
+	VerifyIP   string   `json:"verify_ip,omitempty"`
+	Candidates []string `json:"candidates,omitempty"`
+}
+
+// Clone separates the mutable address lists from the local snapshot.
+func (n NodeInfo) Clone() NodeInfo {
+	n.IPs = slices.Clone(n.IPs)
+	n.Candidates = slices.Clone(n.Candidates)
+	return n
+}
+
+// OriginEntry is a read-only projection for the local history viewer.
+// Never include todo contents or any routing or membership material.
+type OriginEntry struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
+	Kind   OpKind `json:"kind"`
+	Wall   int64  `json:"wall"`
+	NodeInfo
+}
+
+type OriginPage struct {
+	Entries []OriginEntry `json:"entries"`
+	Next    string        `json:"next,omitempty"`
 }
 
 // Op is one entry of the append-only operation log. Seq is per-node and
 // starts at 1; ID is always "node:seq". The origin fields are metadata about
 // the machine that created the op; they travel with the op across peers.
 type Op struct {
-	ID       string         `json:"id"`
-	Node     string         `json:"node"`
-	Seq      uint64         `json:"seq"`
-	HLC      HLC            `json:"hlc"`
-	Kind     OpKind         `json:"kind"`
-	Target   string         `json:"target"`
-	Fields   map[string]any `json:"fields,omitempty"`
-	IPs      []string       `json:"ips,omitempty"`
-	Hostname string         `json:"hostname,omitempty"`
-	Account  string         `json:"account,omitempty"`
-	Platform string         `json:"platform,omitempty"`
-	Username string         `json:"username,omitempty"`
+	ID         string         `json:"id"`
+	Node       string         `json:"node"`
+	Seq        uint64         `json:"seq"`
+	HLC        HLC            `json:"hlc"`
+	Kind       OpKind         `json:"kind"`
+	Target     string         `json:"target"`
+	Fields     map[string]any `json:"fields,omitempty"`
+	IPs        []string       `json:"ips,omitempty"`
+	Hostname   string         `json:"hostname,omitempty"`
+	Account    string         `json:"account,omitempty"`
+	Platform   string         `json:"platform,omitempty"`
+	Username   string         `json:"username,omitempty"`
+	SyncIP     string         `json:"sync_ip,omitempty"`
+	VerifyIP   string         `json:"verify_ip,omitempty"`
+	Candidates []string       `json:"candidates,omitempty"`
 }
 
 // Origin returns the node metadata carried by this op.
 func (o *Op) Origin() NodeInfo {
 	return NodeInfo{
-		Node: o.Node, IPs: o.IPs, Hostname: o.Hostname,
+		Node: o.Node, IPs: slices.Clone(o.IPs), Hostname: o.Hostname,
 		Account: o.Account, Platform: o.Platform, Username: o.Username,
+		SyncIP: o.SyncIP, VerifyIP: o.VerifyIP, Candidates: slices.Clone(o.Candidates),
 	}
 }
 

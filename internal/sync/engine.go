@@ -4,66 +4,90 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
-	"net"
+	"maps"
 	"net/http"
-	"os"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 
 	"tsdo/internal/core"
+	"tsdo/internal/events"
+	"tsdo/internal/group"
 	"tsdo/internal/model"
 	"tsdo/internal/netx"
 )
 
-const maxOpsPerRound = 500
+const (
+	maxOpsPerRound   = 500
+	maxRounds        = 40
+	maxParallelPeers = 4
+)
+
+var errConflict = group.ErrSourceConflict
+
+// Production transports bind transfers to a verified group. In-process
+// protocol tests also run without a roster.
+type managedNet interface {
+	SyncGroup() *group.Store
+	VerifyPeer(context.Context, netx.Peer)
+}
+
+var _ managedNet = (*netx.TailcatNet)(nil)
 
 // Engine replicates the op log between peers:
 //   - immediate fanout push after every local mutation
 //   - periodic anti-entropy pull (vector clock diff, both directions)
 type Engine struct {
-	core     *core.Core
-	net      netx.Net
-	port     int
+	core    *core.Core
+	net     netx.Net
+	managed managedNet
+
 	interval time.Duration
 	logf     func(string, ...any)
 
-	mu      sync.Mutex
-	httpc   *http.Client
-	peers   map[string]*peerState
-	ctx     context.Context
-	cancel  context.CancelFunc
-	kick    chan struct{}
-	started bool
-	wg      sync.WaitGroup
+	receiveMu sync.Mutex
+	mu        sync.Mutex
+	httpc     *http.Client
+	peers     map[string]*peerState
+	ctx       context.Context
+	cancel    context.CancelFunc
+	kick      chan struct{}
+	slots     chan struct{}
+	started   bool
+	wg        sync.WaitGroup
 }
 
 type peerState struct {
-	hostname string
-	lastOK   time.Time
-	lastErr  string
-	rtt      time.Duration // round-trip time of the last successful pull
+	peer    netx.Peer
+	pulling bool
+	checked bool
+	dirty   bool
+	retry   bool
+	lastOK  time.Time
+	lastErr string
+	rtt     time.Duration // round-trip time of the last successful pull
 }
 
-func New(c *core.Core, n netx.Net, port int, interval time.Duration, logf func(string, ...any)) *Engine {
+func New(c *core.Core, n netx.Net, interval time.Duration, logf func(string, ...any)) *Engine {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
+	managed, _ := n.(managedNet)
 	return &Engine{
-		core:     c,
-		net:      n,
-		port:     port,
+		managed: managed,
+		core:    c,
+		net:     n,
+
 		interval: interval,
 		logf:     logf,
 		peers:    map[string]*peerState{},
 		kick:     make(chan struct{}, 1),
+		slots:    make(chan struct{}, maxParallelPeers),
 	}
 }
 
@@ -82,20 +106,18 @@ func (e *Engine) Start(ctx context.Context) {
 	hcCopy := *hc
 	hcCopy.Timeout = 10 * time.Second
 	e.httpc = &hcCopy
-	e.mu.Unlock()
-
 	e.core.OnLocalOp = e.OnLocalOp
 	e.wg.Add(1)
+	e.mu.Unlock()
 	go e.loop()
 }
 
 func (e *Engine) Stop() {
 	e.mu.Lock()
-	cancel := e.cancel
-	e.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if e.cancel != nil {
+		e.cancel()
 	}
+	e.mu.Unlock()
 	e.wg.Wait()
 }
 
@@ -118,6 +140,22 @@ func (e *Engine) loop() {
 
 // SyncNow schedules an immediate anti-entropy cycle.
 func (e *Engine) SyncNow() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.started || e.ctx.Err() != nil {
+		return
+	}
+	// A resume arriving during a verification-only cycle must not wait
+	// for the next periodic tick. Only explicit requests set this flag.
+	for _, st := range e.peers {
+		if st.pulling {
+			st.retry = true
+		}
+	}
+	e.scheduleLocked()
+}
+
+func (e *Engine) scheduleLocked() {
 	select {
 	case e.kick <- struct{}{}:
 	default:
@@ -130,86 +168,172 @@ func (e *Engine) cycle() {
 		e.logf("peer discovery: %v", err)
 		return
 	}
-	vc := e.core.Vector()
+	// One in-flight cycle per member. A slow or offline administrator
+	// must not hold up first contact between the other members.
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	current := make(map[string]*peerState, len(peers))
 	for _, p := range peers {
-		e.syncPeer(p, vc)
-	}
-}
-
-func peerAddr(p netx.Peer, port int) []string {
-	// TSDO_PEER_PORT lets two nodes on one host (e.g. Windows + WSL mirrored
-	// networking, which cannot share a listening port) dial different ports.
-	if v := os.Getenv("TSDO_PEER_PORT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 && n < 65536 {
-			port = n
-		}
-	}
-	urlFor := func(host string) string {
-		return "http://" + net.JoinHostPort(host, strconv.Itoa(port))
-	}
-	// TSDO_PEER_HOST overrides discovery with a fixed host (e.g. 127.0.0.1
-	// when WSL mirrored networking forwards the other side's port locally).
-	if host := os.Getenv("TSDO_PEER_HOST"); host != "" {
-		return []string{urlFor(host)}
-	}
-	var addrs []string
-	if host := strings.TrimSuffix(p.DNSName, "."); host != "" {
-		addrs = append(addrs, urlFor(host))
-	}
-	for _, ip := range p.IPs {
-		addrs = append(addrs, urlFor(ip))
-	}
-	if len(addrs) == 0 {
-		addrs = append(addrs, urlFor(p.Hostname))
-	}
-	return addrs
-}
-
-// syncPeer pulls what we miss, then pushes what the peer misses.
-func (e *Engine) syncPeer(p netx.Peer, vc model.VectorClock) {
-	addrs := peerAddr(p, e.port)
-	var lastErr error
-	for _, addr := range addrs {
-		if err := e.syncPeerAddr(p, addr, vc); err != nil {
-			e.logf("sync %s via %s: %v", p.Hostname, addr, err)
-			lastErr = err
+		st := e.stateLocked(p)
+		st.peer = p
+		current[peerID(p)] = st
+		if st.pulling || e.managed == nil && st.lastErr == errConflict.Error() {
 			continue
 		}
-		e.setPeer(p.Hostname, nil)
-		return
+		st.pulling = true
+		e.wg.Go(func() {
+			select {
+			case <-e.ctx.Done():
+				return
+			case e.slots <- struct{}{}:
+			}
+			defer func() { <-e.slots }()
+			err := e.syncPeer(p)
+			e.mu.Lock()
+			st.pulling = false
+			e.recordLocked(st, err)
+			retry := st.retry || err == nil && st.dirty
+			st.retry = false
+			st.checked = err == nil
+			st.dirty = false
+			if retry {
+				e.scheduleLocked()
+			}
+			e.mu.Unlock()
+		})
 	}
-	e.setPeer(p.Hostname, lastErr)
+	e.peers = current
 }
 
-func (e *Engine) syncPeerAddr(p netx.Peer, addr string, vc model.VectorClock) error {
-	var pull PullResponse
-	start := time.Now()
-	if err := e.post(addr+"/sync/pull", PullRequest{Node: e.core.NodeID(), Vector: vc}, &pull); err != nil {
+func peerID(p netx.Peer) string {
+	if p.MemberID == "" {
+		return p.Node // in-process protocol tests without a roster
+	}
+	return p.MemberID
+}
+
+func (e *Engine) stateLocked(p netx.Peer) *peerState {
+	id := peerID(p)
+	st := e.peers[id]
+	if st == nil {
+		st = &peerState{peer: p}
+		e.peers[id] = st
+	}
+	return st
+}
+
+// SourceConflict reports whether conflicts block all unpaused peers.
+func (e *Engine) SourceConflict() bool {
+	var roster group.Status
+	if e.managed != nil {
+		roster = e.managed.SyncGroup().Status()
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.managed != nil {
+		conflict := false
+		for _, m := range roster.Members {
+			if roster.PausedAll || m.Paused || m.ID == roster.MemberID {
+				continue
+			}
+			st := e.peers[m.ID]
+			if st == nil || st.lastErr != errConflict.Error() {
+				return false
+			}
+			conflict = true
+		}
+		return conflict
+	}
+	for _, st := range e.peers {
+		if st.lastErr != errConflict.Error() {
+			return false
+		}
+	}
+	return len(e.peers) > 0
+}
+
+func (e *Engine) Ready() bool {
+	if e.SourceConflict() {
+		return false
+	}
+	if n, ok := e.net.(interface{ Ready() bool }); ok {
+		return n.Ready()
+	}
+	return true
+}
+
+func (e *Engine) begin(ctx context.Context, p netx.Peer) (context.Context, func(), error) {
+	if e.managed == nil {
+		if p.MemberID != "" {
+			return nil, nil, group.ErrUnavailable
+		}
+		return ctx, func() {}, nil
+	}
+	return e.managed.SyncGroup().BeginTransfer(ctx, p.MemberID)
+}
+
+func (e *Engine) syncPeer(p netx.Peer) error {
+	if e.managed != nil && e.blocked(p) {
+		// Divergent operation histories do not invalidate roster evidence.
+		e.managed.VerifyPeer(e.ctx, p)
+		return errConflict
+	}
+	ctx, done, err := e.begin(e.ctx, p)
+	if errors.Is(err, group.ErrPaused) {
+		e.managed.VerifyPeer(e.ctx, p)
 		return err
 	}
-	e.setPeerRTT(p.Hostname, time.Since(start))
-	e.core.ReceiveOps(pull.Ops)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return e.syncPeerAddr(ctx, p)
+}
 
-	remoteVC := pull.Vector
-	for i := 0; i < 40; i++ {
+func (e *Engine) syncPeerAddr(ctx context.Context, p netx.Peer) error {
+	var remoteVC model.VectorClock
+	for range maxRounds {
+		if e.blocked(p) {
+			return errConflict
+		}
+		vc := e.core.Vector()
+		var pull PullResponse
+		start := time.Now()
+		req := PullRequest{Node: e.core.NodeID(), Vector: vc, Prefixes: e.core.Log.Prefixes(vc)}
+		if err := e.post(ctx, p.URL+"/sync/pull", req, &pull); err != nil {
+			return err
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if p.Node != pull.Node || pull.Node == e.core.NodeID() || e.diverged(pull.Vector, pull.Prefixes) {
+			return errConflict
+		}
+		e.mu.Lock()
+		e.stateLocked(p).rtt = time.Since(start)
+		e.mu.Unlock()
+		if e.merge(p, pull.Ops).Conflict {
+			return errConflict
+		}
+		remoteVC = pull.Vector
+		if !pull.Truncated {
+			break
+		}
+		if maps.Equal(vc, e.core.Vector()) {
+			return errors.New("pull made no progress")
+		}
+	}
+	for range maxRounds {
 		ops, truncated := e.core.Log.OpsSince(remoteVC, maxOpsPerRound)
 		if len(ops) == 0 {
 			return nil
 		}
-		var push PushResponse
-		if err := e.post(addr+"/sync/push", PushRequest{Node: e.core.NodeID(), Ops: ops}, &push); err != nil {
+		push, err := e.push(ctx, p, ops)
+		if err != nil {
 			return err
 		}
-		if g, ok := push.Gaps[e.core.NodeID()]; ok && g[1] >= g[0] {
-			refill := e.core.Log.Range(e.core.NodeID(), g[0], g[1], maxOpsPerRound)
-			if len(refill) > 0 {
-				var r PushResponse
-				if err := e.post(addr+"/sync/push", PushRequest{Node: e.core.NodeID(), Ops: refill}, &r); err != nil {
-					return err
-				}
-				remoteVC = r.Vector
-				continue
-			}
+		if maps.Equal(remoteVC, push.Vector) {
+			return errors.New("push made no progress")
 		}
 		remoteVC = push.Vector
 		if !truncated {
@@ -219,90 +343,166 @@ func (e *Engine) syncPeerAddr(p netx.Peer, addr string, vc model.VectorClock) er
 	return nil
 }
 
+// Attach the known prefix immediately preceding the first op per origin.
+// A receiver behind that sequence still uses ordinary gap repair.
+func beforeBatch(ops []model.Op) model.VectorClock {
+	vc := model.VectorClock{}
+	for _, op := range ops {
+		if seq, ok := vc[op.Node]; op.Seq > 0 && (!ok || op.Seq-1 < seq) {
+			vc[op.Node] = op.Seq - 1
+		}
+	}
+	return vc
+}
+
+func (e *Engine) push(ctx context.Context, p netx.Peer, ops []model.Op) (PushResponse, error) {
+	send := func(batch []model.Op) (PushResponse, error) {
+		var reply PushResponse
+		if e.blocked(p) {
+			return reply, errConflict
+		}
+		req := PushRequest{Node: e.core.NodeID(), Ops: batch, Prefixes: e.core.Log.Prefixes(beforeBatch(batch))}
+		err := e.post(ctx, p.URL+"/sync/push", req, &reply)
+		if err == nil && (reply.Node != p.Node || reply.Node == e.core.NodeID() || reply.Vector[e.core.NodeID()] > e.core.Log.LastSeq(e.core.NodeID())) {
+			return reply, errConflict
+		}
+		return reply, err
+	}
+	resp, err := send(ops)
+	if g, ok := resp.Gaps[e.core.NodeID()]; err == nil && ok && g[1] >= g[0] {
+		refill := e.core.Log.Range(e.core.NodeID(), g[0], g[1], maxOpsPerRound)
+		if len(refill) > 0 {
+			return send(refill)
+		}
+	}
+	return resp, err
+}
+
 // OnLocalOp is the fanout hook invoked by core after a local mutation.
 func (e *Engine) OnLocalOp(op model.Op) {
 	e.mu.Lock()
-	ctx := e.ctx
-	e.mu.Unlock()
-	if ctx == nil {
+	defer e.mu.Unlock()
+	if e.ctx == nil || e.ctx.Err() != nil {
 		return
 	}
-	go func() {
-		peers, err := e.net.Peers(ctx)
-		if err != nil {
-			return
-		}
-		for _, p := range peers {
-			go e.pushOne(ctx, p, op)
-		}
-	}()
-}
-
-func (e *Engine) pushOne(ctx context.Context, p netx.Peer, op model.Op) {
-	var lastErr error
-	for _, addr := range peerAddr(p, e.port) {
-		var resp PushResponse
-		if err := e.post(addr+"/sync/push", PushRequest{Node: e.core.NodeID(), Ops: []model.Op{op}}, &resp); err != nil {
-			lastErr = err
+	for _, st := range e.peers {
+		// The first pull checks the shared history before sending new
+		// edits. A failed push is repaired by the next regular cycle.
+		if st.peer.URL == "" || !st.checked || st.lastErr == errConflict.Error() {
+			st.dirty = st.pulling
 			continue
 		}
-		if g, ok := resp.Gaps[e.core.NodeID()]; ok && g[1] >= g[0] {
-			refill := e.core.Log.Range(e.core.NodeID(), g[0], g[1], maxOpsPerRound)
-			if len(refill) > 0 {
-				_ = e.post(addr+"/sync/push", PushRequest{Node: e.core.NodeID(), Ops: refill}, &resp)
+		p := st.peer
+		e.wg.Go(func() {
+			ctx, done, err := e.begin(e.ctx, p)
+			if err == nil {
+				defer done()
+				_, err = e.push(ctx, p, []model.Op{op})
 			}
+			e.mu.Lock()
+			e.recordLocked(st, err)
+			e.mu.Unlock()
+		})
+	}
+}
+
+// Publish only a change of contact state. No error details or network
+// credentials belong in local events.
+func (e *Engine) recordLocked(st *peerState, err error) {
+	previous, first := st.lastErr, st.lastOK.IsZero()
+	// An older, concurrent success cannot clear an observed fork.
+	switch {
+	case st.lastErr == errConflict.Error():
+	case errors.Is(err, group.ErrPaused):
+		st.checked = false
+	case errors.Is(err, errConflict):
+		st.lastErr = errConflict.Error()
+	case err != nil:
+		st.lastErr = "peer_unavailable"
+	default:
+		st.lastOK = time.Now()
+		st.lastErr = ""
+	}
+	if previous != st.lastErr || first != st.lastOK.IsZero() {
+		e.core.Hub.Publish(events.Event{Type: "sync", Data: []byte("{}")})
+	}
+}
+
+func (e *Engine) blocked(p netx.Peer) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st := e.peers[peerID(p)]
+	return st != nil && st.lastErr == errConflict.Error()
+}
+
+// Check against what we have actually written, never against a stale
+// request vector. Own operations can return through an intermediary.
+func (e *Engine) diverged(vc model.VectorClock, prefixes map[string]string) bool {
+	self := e.core.NodeID()
+	if vc[self] > e.core.Log.LastSeq(self) {
+		return true
+	}
+	for node, local := range e.core.Log.Prefixes(vc) {
+		if remote, ok := prefixes[node]; ok && remote != local {
+			return true
 		}
-		e.setPeer(p.Hostname, nil)
-		return
 	}
-	e.setPeer(p.Hostname, lastErr)
-	e.logf("push %s -> %s failed: %v", op.ID, p.Hostname, lastErr)
+	return false
 }
 
-func (e *Engine) setPeer(hostname string, err error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	st := e.peers[hostname]
-	if st == nil {
-		st = &peerState{hostname: hostname}
-		e.peers[hostname] = st
+func (e *Engine) merge(p netx.Peer, ops []model.Op) core.ReceiveResult {
+	// A pull and a push may arrive together. Record a conflicting batch
+	// before the next one checks this peer, without holding the status
+	// lock during disk writes.
+	e.receiveMu.Lock()
+	defer e.receiveMu.Unlock()
+	if e.blocked(p) {
+		return core.ReceiveResult{Conflict: true}
 	}
-	if err != nil {
-		st.lastErr = err.Error()
-		return
+	res := e.core.ReceiveOps(ops)
+	if res.Conflict {
+		e.contact(p, errConflict)
 	}
-	st.lastOK = time.Now()
-	st.lastErr = ""
+	return res
 }
 
-func (e *Engine) setPeerRTT(hostname string, rtt time.Duration) {
+func (e *Engine) contact(p netx.Peer, err error) {
+	if p.MemberID == "" {
+		return
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	st := e.peers[hostname]
-	if st == nil {
-		st = &peerState{hostname: hostname}
-		e.peers[hostname] = st
-	}
-	st.rtt = rtt
+	e.recordLocked(e.stateLocked(p), err)
 }
 
 func (e *Engine) Status() Status {
+	var g group.Status
+	if e.managed != nil {
+		g = e.managed.SyncGroup().Status()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	st := Status{Node: e.core.NodeID(), Interval: e.interval.String()}
+	st := Status{PausedAll: g.PausedAll, Node: e.core.NodeID(), Interval: e.interval.String()}
 	for _, ps := range e.peers {
-		online := !ps.lastOK.IsZero() && time.Since(ps.lastOK) < 3*e.interval
+		paused := false
+		for _, m := range g.Members {
+			if m.ID == ps.peer.MemberID {
+				paused = m.Paused
+				break
+			}
+		}
+		online := !paused && !g.PausedAll && ps.lastErr == "" && !ps.lastOK.IsZero() && time.Since(ps.lastOK) < 3*e.interval
 		last := ""
 		if !ps.lastOK.IsZero() {
 			last = ps.lastOK.Format(time.RFC3339)
 		}
 		st.Peers = append(st.Peers, PeerStatus{
-			Hostname: ps.hostname,
-			Online:   online,
-			LastOK:   last,
-			LastErr:  ps.lastErr,
-			RTTMS:    ps.rtt.Milliseconds(),
-			RTTUS:    ps.rtt.Microseconds(),
+			Paused: paused, MemberID: ps.peer.MemberID, Node: ps.peer.Node, Hostname: ps.peer.Node,
+			Online:  online,
+			LastOK:  last,
+			LastErr: ps.lastErr,
+			RTTMS:   ps.rtt.Milliseconds(),
+			RTTUS:   ps.rtt.Microseconds(),
 		})
 	}
 	sort.Slice(st.Peers, func(i, j int) bool { return st.Peers[i].Hostname < st.Peers[j].Hostname })
@@ -313,10 +513,9 @@ func (e *Engine) Status() Status {
 // Status type into the API package.
 func (e *Engine) StatusView() any { return e.Status() }
 
-func (e *Engine) post(url string, body any, out any) error {
+func (e *Engine) post(ctx context.Context, url string, body any, out any) error {
 	e.mu.Lock()
 	hc := e.httpc
-	ctx := e.ctx
 	e.mu.Unlock()
 	if hc == nil || ctx == nil {
 		return fmt.Errorf("sync engine not started")
@@ -335,9 +534,11 @@ func (e *Engine) post(url string, body any, out any) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		return errConflict
+	}
 	if resp.StatusCode >= 300 {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("%s: %s", url, strings.TrimSpace(string(b)))
+		return fmt.Errorf("sync response status %d", resp.StatusCode)
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)

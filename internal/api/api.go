@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -33,12 +34,32 @@ type API struct {
 	sync     Syncer
 	version  string
 	groups   *group.Store
+	pairing  Pairing
+	instance string
 	shutdown func()
 }
 
 func New(c *core.Core, s Syncer, version string, groups *group.Store) *API {
-	return &API{core: c, sync: s, version: version, groups: groups}
+	a := &API{core: c, sync: s, version: version, groups: groups}
+	if groups != nil {
+		groups.OnAdvance(a.groupChanged)
+	}
+	return a
 }
+
+// Pairing is separate from the replication transport. Only a dedicated
+// client can address the issuer, and the URL used by HTTP is non-secret.
+type Pairing interface {
+	Pairing(context.Context) (string, error)
+	PairClient(string) (*http.Client, func())
+	Browse(context.Context) ([]string, error)
+	OpenNearby(context.Context, group.Status, func(string, http.ResponseWriter, *http.Request), func()) error
+	NearbyClient(context.Context, string) (*http.Client, string, func(), error)
+	NearbyIssuer(*http.Client, string) bool
+	RunNearby(func(context.Context)) bool
+}
+
+func (a *API) SetPairing(p Pairing) { a.pairing = p }
 
 // SetShutdown installs the callback used by POST /shutdown so that clients
 // (update / uninstall / stop) can ask the daemon to exit cleanly.
@@ -49,6 +70,7 @@ func (a *API) SetShutdown(fn func()) { a.shutdown = fn }
 // The instance prefix pins requests (including EventSource reconnects) to
 // the writer selected at launch. It is a routing label, not a credential.
 func (a *API) LocalMux(instance string) http.Handler {
+	a.instance = instance
 	local := a.localRoutes()
 	prefix := "/local/" + instance
 	pinned := http.NewCrossOriginProtection().Handler(http.StripPrefix(prefix, local))
@@ -63,7 +85,7 @@ func (a *API) LocalMux(instance string) http.Handler {
 			io.WriteString(w, instance)
 		case strings.HasPrefix(r.URL.Path, prefix+"/"):
 			pinned.ServeHTTP(w, r)
-		case strings.HasPrefix(r.URL.Path, "/local/") || strings.HasPrefix(r.URL.Path, "/group") || (r.Method != http.MethodGet && r.Method != http.MethodHead):
+		case strings.HasPrefix(r.URL.Path, "/local/") || strings.HasPrefix(r.URL.Path, "/group") || r.URL.Path == "/origins" || (r.Method != http.MethodGet && r.Method != http.MethodHead):
 			http.Error(w, "local instance changed", http.StatusPreconditionFailed)
 		case r.URL.Path == "/" || r.URL.Path == "/web" || strings.HasPrefix(r.URL.Path, "/web/"):
 			http.Redirect(w, r, prefix+"/web/", http.StatusFound)
@@ -74,8 +96,8 @@ func (a *API) LocalMux(instance string) http.Handler {
 	})
 }
 
-// SyncMux contains only the replication protocol. It is currently used
-// only in tests. A future peer listener must authorize its caller first.
+// SyncMux contains only the replication protocol. Its listener authenticates
+// the client key against the current signed roster on every request.
 func (a *API) SyncMux() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /sync/push", a.sync.HandlePush)
@@ -91,6 +113,7 @@ func (a *API) localRoutes() http.Handler {
 	}
 	mux.HandleFunc("GET /health", a.handleHealth)
 	mux.HandleFunc("GET /nodes", a.handleNodes)
+	mux.HandleFunc("GET /origins", a.handleOrigins)
 	mux.HandleFunc("GET /lists", a.handleLists)
 	mux.HandleFunc("POST /lists", a.handleCreateList)
 	mux.HandleFunc("PATCH /lists/{id}", a.handlePatchList)
@@ -113,6 +136,18 @@ func (a *API) localRoutes() http.Handler {
 			http.Error(w, "sync_unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if a.groups != nil && a.groups.Status().SyncPaused() {
+			a.groupError(w, group.ErrPaused)
+			return
+		}
+		if blocked, ok := a.sync.(interface{ SourceConflict() bool }); ok && blocked.SourceConflict() {
+			a.groupError(w, group.ErrSourceConflict)
+			return
+		}
+		if ready, ok := a.sync.(interface{ Ready() bool }); ok && !ready.Ready() || a.groups != nil && a.groups.Status().State != group.Active {
+			http.Error(w, "sync_unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		a.sync.SyncNow()
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
@@ -132,13 +167,20 @@ func (a *API) localRoutes() http.Handler {
 }
 
 func (a *API) handleHealth(w http.ResponseWriter, r *http.Request) {
+	mode, state := "local", "offline"
+	if a.pairing != nil && a.groups.Status().State == group.Active {
+		mode = "tailcat"
+		if ready, ok := a.sync.(interface{ Ready() bool }); ok && ready.Ready() {
+			state = "ready"
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"node":    a.core.NodeID(),
 		"version": a.version,
 		"net": map[string]any{
-			"mode":     "local",
-			"state":    "offline",
+			"mode":     mode,
+			"state":    state,
 			"hostname": a.core.NodeInfo().Hostname,
 		},
 		"warnings": a.core.Warnings(),

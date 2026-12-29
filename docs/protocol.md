@@ -1,8 +1,8 @@
 # Sync protocol
 
-The working tree serves only loopback HTTP (T02). The replication algorithm
-below is exercised by local integration tests. See the approved
-[Tailcat design](tailcat.md) for future network authorization.
+T09 exposes local UI and management routes on loopback. Paired devices
+use [Tailcat](tailcat.md) with separate pairing, roster verification and
+replication services.
 
 ## Operation log
 
@@ -21,7 +21,10 @@ An op is the unit of replication:
   "hostname": "device-a",
   "account": "test@example.invalid",
   "platform": "linux",
-  "username": "user-a"
+  "username": "user-a",
+  "sync_ip": "fd7a:115c:a1e0::1",
+  "verify_ip": "fd7a:115c:a1e0::2",
+  "candidates": ["203.0.113.8"]
 }
 ```
 
@@ -37,10 +40,19 @@ An op is the unit of replication:
 
 The example above represents a legacy op. Upgrades preserve the historical
 `ips`, `account`, `hostname`, `platform` and `username` values. New offline ops
-carry the configured hostname, host platform and local username. They have
-no login account or tunnel IP. `GET /nodes` aggregates the latest origin per
-node and a `targets` map from entity ID to last writer. Operations never
-contain group membership or connection credentials.
+carry the configured hostname, host platform and local username. Their account
+is empty unless an older record already supplied one. `sync_ip` and `verify_ip`
+are the two long-lived local Tailcat service addresses, recorded separately and
+left empty when unavailable. `candidates` contains only deduplicated local
+IPv4/IPv6 addresses that are suitable public candidates, without ports. A
+temporary pairing service, a client address, a remote endpoint, a DERP address,
+or a complete Tailcat connection string is never recorded. `GET /nodes`
+aggregates the latest origin per node and a `targets` map from entity ID to last
+writer. `GET /origins?target=<id>` returns a read-only, newest-first page of the
+operation's own source snapshots. The optional `before=node:seq` cursor selects
+older records without joining them to the latest node metadata. The response
+contains no fields, todo text, membership or connection credentials. Operations
+never contain group membership or connection credentials.
 
 ## Merge rule
 
@@ -72,8 +84,31 @@ chronological order.
 origin. This assumes each origin has one writer. Two copies of a state
 directory can produce different ops with the same ID and identical vectors.
 
-The [receiver](../internal/core/core.go#L268-L305) skips sequences it has
-already applied and buffers up to [10,000 ops per origin](../internal/core/core.go#L21)
+An ordinary invitation rejects a second writer for a node in the signed
+roster before saving an application. The issuer independently repeats
+the check before consuming the invitation.
+
+For sync, the [log](../internal/opstore/prefix.go) maintains a rolling digest
+per origin. Starting with 32 zero bytes, each step hashes the preceding
+digest followed by the JSON encoding of the operation using SHA-256.
+An absent HLC origin defaults to the operation node. Reopening a directory
+reconstructs the index from the log without rewriting history.
+
+Pull requests and responses include `prefixes`, a map from node to hex
+digest at the corresponding vector position. Each side checks the entries
+it can compare. The side with a longer history can check the shorter prefix.
+A push includes the known prefix just before the lowest sequence sent for
+each origin. Missing comparisons alone do not establish a conflict. The
+digests grant no permissions and cannot detect every clone.
+
+The [receiver](../internal/core/core.go#L241-L357) checks for different
+records at the same position in the log, pending buffer or incoming batch,
+and for operations beyond its own last issued sequence. A conflict rejects
+the batch before applying any of it. The affected direct peer is blocked
+in memory, including range reads. The sync listener returns 409
+`source_conflict`. A restart checks the histories again. Matching copies
+can arrive through any authorized peer. The receiver skips applied copies
+and buffers up to [10,000 ops per origin](../internal/core/core.go#L22)
 in memory. In the [out-of-order delivery test](../internal/core/core_test.go#L46-L87),
 op 3 arrives first and the receiver reports `gaps[node] = [1, 3]`. This
 inclusive range includes op 3, which is already in the buffer. Op 1 applies
@@ -81,49 +116,170 @@ on arrival. When op 2 arrives, the receiver applies both 2 and 3, so the
 push response reports `applied: 2`. It omits `gaps` when no gaps remain.
 
 For a gap in its own sequence, the sender [reads its local log and pushes
-the range again](../internal/sync/engine.go#L199-L213). Other origins can
+the range again](../internal/sync/engine.go#L358-L379). Other origins can
 catch up on later vector exchanges. The engine serves `/sync/range` but
 does not call it for this refill.
 
 ## HTTP endpoints
 
-The three [replication endpoints](../internal/sync/handler.go#L10-L60) accept
-JSON via POST on the isolated test router only. Each handler reads up to 8 MiB
+The three [replication endpoints](../internal/sync/handler.go#L10-L68) accept
+JSON via POST on the authorized sync listener. Each handler reads up to 8 MiB
 from the request body and returns HTTP 400 on a decoding error.
 
 | Endpoint | Request | Response |
 | --- | --- | --- |
-| `/sync/pull` | `{node, vector}` | `{node, vector, ops, truncated}` |
-| `/sync/push` | `{node, ops[]}` | `{node, vector, applied, gaps}` |
+| `/sync/pull` | `{node, vector, prefixes}` | `{node, vector, prefixes, ops, truncated}` |
+| `/sync/push` | `{node, ops[], prefixes}` | `{node, vector, applied, gaps}` |
 | `/sync/range` | `{node, from, to}` | `{node, vector, ops[]}` |
 
 Pull and range responses contain at most [500 ops](../internal/sync/engine.go#L23).
-Range reads one origin's [inclusive interval](../internal/opstore/log.go#L195-L211)
+Range reads one origin's [inclusive interval](../internal/opstore/log.go#L200-L215)
 and has no truncation flag. The push handler accepts the decoded batch
 without a separate op-count limit.
 
-The [local routes](../internal/api/api.go#L87-L132) serve Web, lists,
+The [local routes](../internal/api/api.go#L109-L167) serve Web, lists,
 todos, health, node metadata and sync status. The event stream starts with
-a snapshot, carries `op` and `group` events and sends a keepalive every
-25 seconds. `POST /sync/now` returns 503 while the engine is unavailable.
+a snapshot, carries `op`, `group` and `sync` events and sends a keepalive every
+25 seconds. A roster advance learned through verification sends a `group`
+notification after persistence. The `sync` event signals a contact state
+change. Both notifications have an empty JSON object as payload.
+`POST /sync/now` returns 409 if no peer is unpaused or conflicts block every unpaused peer, and 503
+when no signed destination is ready. HTTP 200 acknowledges scheduling.
+Read `GET /sync/status` for `member_id`, `node`, recent contact and
+`last_error`. The legacy `hostname` field still carries the source node ID.
+`/nodes` lists the latest metadata per origin, including indirect origins. `/origins` lists the selected operations with their historical metadata.
+
+## Sync pauses
+
+Only the pinned local API accepts `POST /group/pause`. Send exactly four
+fields once each. Use the group ID and roster version shown to the user.
+The `target` is `"all"` or another member's full ID from `GET /group`.
+Set the boolean `paused` to `true` to pause or `false` to resume.
+
+```json
+{"id":"<group-id>","version":3,"target":"all","paused":true}
+```
+
+- HTTP 200 returns the updated local group view and schedules a refresh.
+  HTTP 400 rejects malformed input. HTTP 409 rejects a stale roster, the
+  local member or an unknown target. An unpinned or stale instance gets 412.
+  HTTP 503 indicates unavailable state or a save failure.
+- `GET /group` and `GET /sync/status` expose the independent `paused_all`
+  switch and a `paused` flag on each member or peer. Missing flags are false.
+  Either flag blocks direct transfers. Paused peers do not count as online.
+  If every destination is paused, `POST /sync/now` returns 409 `sync_paused`.
+- The recipient denies pull, push and range requests from a paused peer
+  with HTTP 403 even on existing connections. Periodic verification can
+  still exchange signed rosters without sending operation vectors or data.
+  Only the direct peer is checked. Another eligible peer can relay the
+  same operations. Resume does not grant membership.
 
 ## Device group
 
-All paths here require the verified instance prefix. No invitation or
-pairing endpoint is enabled. The [handlers](../internal/api/group.go)
-accept one JSON object of up to 4096 bytes with no extra or repeated fields.
+Local calls require the verified instance prefix. Only the dedicated
+pairing tunnel accepts the three ordinary issuer callbacks below and
+the approved nearby redemption described in [Nearby pairing](#nearby-pairing). The
+[group handlers](../internal/api/group.go) accept one JSON object up to
+40 KiB. The invitation field is bounded separately at 16 KiB.
 
 | Request | Result |
 | --- | --- |
-| `GET /group` | 200 with state `independent`, `active` or `unavailable`. An ended group reports `previous_group: true` without an active member. |
+| `GET /group` | 200 with state `independent`, `active` or `unavailable`. An ended group reports `previous_group: true`. An unresolved application exposes a public `pending_join` identifier. A joined device may report `ack_pending: true`. |
 | `POST /group/create` with `{}` | 201 with a new group ID, roster version 1, role `admin`, the local member ID and one roster entry. Repeated creation returns 409. |
+| `POST /group/invite` with `{}` | 201 with an opaque five-minute invitation and a full merge warning. Only the current administrator can issue one. |
+| `POST /group/join` with `{"invitation":"…"}` | 201 after the issuer consumes the invitation and the joining replica verifies the signed roster. |
+| **Pairing only** `POST /group/redeem` with a token, applicant keys and private service addresses | Issuer callback that publishes the next roster and returns the signed result. |
+| `POST /group/recover` with `{}` | 200 with the original registration, or the current local membership after an acknowledgment retry. |
+| `POST /group/join/cancel` with `{"pending_join":"…","confirm":true}` | 200 after discarding only the displayed pending application. No request goes to the issuer. |
+| **Pairing only** `POST /group/result/challenge` | Issuer returns a signed challenge for one fetch or acknowledgment. |
+| **Pairing only** `POST /group/result` | Issuer returns the original signed result (200) or confirms receipt cleanup (204) after checking both signatures. |
+| `POST /group/invite/cancel` with `{}` | 200 after all unused ordinary invitations for the current group are invalidated. |
 | `POST /group/end` with `{"id":"…","version":1,"confirm":true}` | 200 with independent status. Send the exact ID and version displayed before confirmation. Cancellation sends no request. |
 
-Malformed input returns 400. A missing match or declined confirmation
-returns 409. An unverifiable record or an unconfirmed save returns 503.
-Read status again after an uncertain outcome. A `group` event has an empty
-object as its payload. Clients fetch current state without changing the
-target of an outstanding confirmation.
+`POST /group/invite` returns a five-minute bearer token and a warning covering
+lists, todos, deletions, transfer history, machine information and the
+irreversibility of delivered data. The token is signed by the current
+administrator and includes the private pairing address and roster commitments.
+The two permanent group addresses are released only after authorization. Only a hash, expiry
+and cancellation flag are kept in memory. Unused invitations die on
+cancellation, expiry, roster change or issuer restart. A successful redemption
+persists the signed result and roster together, even if the HTTP response is lost.
+
+## Nearby pairing
+
+All five actions below use POST on the instance-bound loopback API. Read
+`GET /group` for the local `nearby` view, including `id`, `expires_at`, and
+when present `request`, `code` and `approved`. The event stream sends only a
+refresh hint. An asynchronous failure may set a local `nearby_error`.
+
+| Local action | Required fields | Result |
+| --- | --- | --- |
+| `/group/nearby/open` | Current group `id` and `version` | 201. Administrator only. One window for five minutes. |
+| `/group/nearby/browse` | Empty object | 200. A fresh array of temporary IDs. No identity, group or invitation is created. |
+| `/group/nearby/apply` | Selected full window `id`, `confirm: true` | 202. The independent applicant can compare the code while awaiting approval. |
+| `/group/approve` | Window `id`, `request`, displayed `code`, `confirm: true` | 202. Approves that request only. Check the new roster for completion. A mismatch closes the window. |
+| `/group/nearby/cancel` | Window `id`, `request` or the empty string before an application | 200. Close the matching window or stop applying and attempt withdrawal. |
+
+1. A fresh IPv4 mDNS scan asks for `_tsdo-pair._tcp.local.` on UDP 5353.
+   Each DNS-SD answer contains the ephemeral public node key as the instance
+   label, the ephemeral discovery key as the SRV target under `.local.`,
+   tunnel port 8423 and TXT fields `v=1` and `r=<region number>`. Key labels
+   use unpadded base32. Resolve the relay locally, never by dialing an
+   advertised host. The UI shows 12 hex digits of a 128-bit selection ID.
+   The responder withdraws with zero TTL. A stale discovery cannot reopen it.
+2. The **temporary window** accepts only `/nearby/request` and
+   `/nearby/check`. Commit to the application's digest before receiving a
+   fresh request nonce. Reveal that digest on the same transport. Both sides
+   derive eight decimal digits from the window ID, request nonce, actual
+   WireGuard client key and digest. Only one application can occupy a window.
+   The code stays on the local screens. Comparing it grants no access.
+3. The approved client obtains the signed public roster and private pairing
+   address. It saves its recovery identity before submitting the exact join
+   request to **private pairing only** `/nearby/redeem`. The issuer checks
+   the request digest, window, roster version, approval and deadline under
+   the membership lock. The next signed roster and receipt are one write.
+   An interrupted response follows [Result recovery](#result-recovery).
+4. Cancellation, timeout, shutdown or successful admission retire the window.
+   A disconnected applicant can stop locally. If its withdrawal cannot reach
+   the administrator, the administrator can close the window or let it expire.
+   Issuing or cancelling an ordinary invitation leaves the window alone and
+   vice versa. A new roster invalidates both kinds of old-version requests.
+
+## Result recovery
+
+The applicant persists the original roster and application keys before
+sending the first request. A failed dial or definitive rejection clears the
+attempt. An ambiguous response keeps the local state independent with
+`pending_join`. Use `/group/recover` without resubmitting the invitation.
+
+1. Dial the saved Tailcat pairing service on its internal port 8423. The
+   public server identity survives restarts. Redirects are refused.
+2. Send `group_id`, `invitation_id`, `member_id`, `action` (`fetch` or `ack`)
+   and a fresh `client_nonce` to `/group/result/challenge`. Verify the
+   issuer signature over the query, availability and server nonce against
+   the original roster. An unavailable result cannot satisfy a fetch.
+3. Send `nonce`, `member` and `replica` to `/group/result`. The two signatures
+   cover the same query and nonce. The nonce is single use, expires in one
+   minute and cannot extend the result deadline. A fetch returns the original
+   signed roster and directory, member ID, invitation ID, redemption time and issuer seal.
+   It cannot alter or advance the current roster.
+4. After verifying and saving membership, the applicant uses a fresh
+   challenge for `ack`. Lost confirmation leaves `ack_pending`. A signed
+   response that the result is already gone completes an acknowledgment
+   retry. Confirmation and expiry both leave registration intact.
+
+The retention deadline is exactly 24 hours from successful redemption.
+Restart and fetch never extend it. The issuer checks the deadline again
+when processing a proof. A missing result (`group_result_gone`) requires
+checking registration with the administrator before pairing again.
+Possession of a result grants no access to the sync endpoints.
+
+Malformed input returns 400. Stale confirmations, invalid proofs and
+unavailable results return 409. Unverifiable storage, an offline issuer and
+uncertain redemption outcomes return 503. Re-read `GET /group` after an
+uncertain response or an empty `group` event. A pending application must be
+resolved or explicitly discarded before creating another group or deleting
+the directory.
 
 ## Local instance binding
 
@@ -145,25 +301,44 @@ Active or unverifiable group state blocks deletion even with `--yes`.
 
 ## Sync cycle in the engine
 
-- **[Immediate push](../internal/sync/engine.go#L222-L259)** sends each new
-  local op to all discovered peers, trying the DNS name and then each IP by
-  default. It attempts at most one extra refill batch and ignores errors
-  from that refill.
-- **[Anti-entropy](../internal/sync/engine.go#L102-L125)** runs when the engine starts
-  and every 5 seconds by default. `SyncNow` queues a cycle. Multiple
-  requests can share one pending cycle.
-
-For each [peer address attempted](../internal/sync/engine.go#L168-L220), the
-engine pulls once, even if the response reports `truncated`. It applies the
-returned ops and uses the peer's vector to select outgoing ops. Up to 40
-iterations follow, each with a push of at most 500 ops and, if needed,
-one refill batch of up to 500 ops. A failed push or refill ends that
-address attempt. If all addresses fail, the engine records the last error.
-
-A successful contact marks a peer online if it happened within three sync
-intervals.
+- [Anti-entropy](../internal/sync/engine.go#L124-L206) runs at startup, on
+  group changes and every five seconds by default. Manual requests share a
+  pending cycle. One cycle per member can run at a time, with up to four
+  active transfers. An offline administrator does not have to respond first.
+- A [cycle](../internal/sync/engine.go#L293-L344) pulls up to 40 batches
+  of 500 operations and pushes up to 40 batches plus local gap refills.
+  Truncated pulls continue with the new vector. A stalled transfer stops
+  the current cycle. Later cycles continue large transfers.
+- [Immediate push](../internal/sync/engine.go#L382-L407) sends local edits
+  to peers that have passed a sync cycle. Edits made during the initial
+  check trigger another cycle after success. A reported local gap triggers
+  one refill from the sender’s log.
+- A successful contact counts as online for three intervals unless a later
+  attempt fails. No raw transport error or connection address appears in status.
 
 ## Peer discovery
 
-T02 does not discover peers. The v0.1.4 release used the Tailscale peer
-list. Membership in a local group never starts that discovery process.
+The [transport](../internal/netx/tailcat.go) resolves opaque peer labels from
+a locally verified signed roster. It never consults old tailnet names, IP
+overrides, proxies or HTTP redirects. The first trusted DERP map selection,
+service identities, pre-shared keys and per-peer clients persist in
+`tailcat.json`. A missing or invalid identity blocks networking for a paired
+replica. Keep its original files.
+
+| Listener | Accepted requests | Authorization |
+| --- | --- | --- |
+| Loopback | Web, local CRUD, events, health, nodes, status, manual sync, group actions, shutdown | Instance binding for writes and group access |
+| Pairing | POST redemption, result challenge and result delivery | Current invitation or the original application proofs |
+| Verification | `POST /verify/challenge`, `POST /verify` | A one-use challenge tied to the verification client, member signature and administrator-signed roster |
+| Sync | `POST /sync/pull`, `POST /sync/push`, `POST /sync/range` | Current roster and the exact sync client key approved during verification |
+
+The [verification exchange](../internal/netx/verify.go) binds both client
+keys, group, sender, recipient, roster and challenge. The recipient checks
+the actual verification tunnel key and signs a reply bound to the sender’s
+nonce. A verified older version can receive the current roster, then must
+repeat verification. Same-version conflicts and changes other than additions
+are refused. Grants expire after one minute and are checked on every
+request, including reused connections. The client rechecks after 30 seconds
+or a failed connection. Restart clears grants. The `node` in pull and push
+identifies the connected member. An operation or range may name a different
+historical origin.

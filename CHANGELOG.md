@@ -7,6 +7,34 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- T03 ordinary device invitations. Current administrators can issue signed
+  five-minute invitations, joining replicas submit them through dedicated
+  paste/stdin fields, and the first valid redemption adds exactly one member.
+  Unused invitations expire on issuer restart.
+- T04 interrupted join recovery in the CLI, TUI and Web. The original
+  application can retrieve the signed result across restarts until receipt
+  confirmation or 24 hours after redemption. Cleanup retains registration.
+- T05 login-free Tailcat pairing, recovery and automatic two-way sync.
+  Independent verification and replication listeners check the signed
+  roster and client identity. Local editing remains available offline.
+  The CLI, TUI and Web show peer availability in English and Chinese.
+- T06 direct sync between members while the administrator is offline.
+  An approved member can deliver a signed roster to an older peer. Sync
+  catches up in batches, preserves relayed origins and stops on detected
+  source conflicts. Device views distinguish same-name members, direct
+  contacts and operation origins.
+- T08 operation-origin history in the CLI, TUI and Web. `tsdo origins`
+  and the TUI `o` view expose each operation's own machine snapshot. The Web
+  origin marker opens the same read-only history. Legacy account and
+  unclassified addresses remain unchanged, while long-lived sync and roster
+  tunnel addresses and local public candidates are recorded separately.
+- T07 nearby pairing in the CLI, TUI and Web. A five-minute mDNS window
+  advertises an ephemeral Tailcat endpoint. Compare both screens and approve
+  on the administrator before registration. Private invitations remain
+  available when multicast is blocked.
+- T09 per-device and global sync pauses in the CLI, TUI and Web. Pauses
+  persist on this replica. They stop two-way todo exchange while roster
+  verification continues. Lifting the global pause keeps individual pauses.
 - Bilingual (English/中文) CLI, TUI and web UI. Language follows the system
   locale (`LANG`/`LC_ALL`/`LC_MESSAGES`) or `TSDO_LANG`, with a `--lang` flag;
   the web UI detects `navigator.language` and offers an in-app 中/EN switch.

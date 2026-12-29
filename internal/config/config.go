@@ -15,13 +15,15 @@ const (
 )
 
 type Config struct {
-	StateDir     string
-	Hostname     string
-	LocalPort    int
-	SyncPort     int
-	SyncInterval time.Duration
-	Verbose      bool
-	Lang         string
+	StateDir           string
+	Hostname           string
+	LocalPort          int
+	SyncPort           int
+	SyncInterval       time.Duration
+	DERPMapURL         string
+	DiscoveryInterface string
+	Verbose            bool
+	Lang               string
 }
 
 func Default() Config {
@@ -30,10 +32,12 @@ func Default() Config {
 		dir = "."
 	}
 	cfg := Config{
-		StateDir:     filepath.Join(dir, "tsdo"),
-		LocalPort:    DefaultLocalPort,
-		SyncPort:     DefaultSyncPort,
-		SyncInterval: DefaultInterval,
+		StateDir:           filepath.Join(dir, "tsdo"),
+		LocalPort:          DefaultLocalPort,
+		SyncPort:           DefaultSyncPort,
+		SyncInterval:       DefaultInterval,
+		DERPMapURL:         os.Getenv("TSDO_TAILCAT_DERP_MAP_URL"),
+		DiscoveryInterface: os.Getenv("TSDO_MDNS_INTERFACE"),
 	}
 	if v := os.Getenv("TSDO_STATE_DIR"); v != "" {
 		cfg.StateDir = v

@@ -2,7 +2,7 @@
 
 [首版规格](spec.md) · [53 条验收记录](acceptance.md) · [已确认设计与验收原文](../../docs/tailcat.md) · [术语表](../../GLOSSARY.md)
 
-基线为 tsdo v0.1.4（6cb6db9）。仅在本地跟踪。T01、T02 已完成，剩余 21 项。下一项为 [T03 用一次性普通邀请加入已有组](issues/03-ordinary-invitation.md)。选择一项时只看其直接前置，不必等所有较小编号完成。每项都交付可演示的行为、相应的三端双语交互和测试。
+基线为 tsdo v0.1.4（6cb6db9）。仅在本地跟踪。T01–T09 已交付当前实现，余 14 项。T07 的 S30 仍须双机与组播隔离验收。T08 已通过本机及合成地址验证。T09 的 S45 已通过真实回环验收。T11 的前置条件已满足。T10 的 T09 前置已完成，T07 还需补齐 S30 真机证据。选择一项时只看其直接前置，不必等所有较小编号完成。每项都交付可演示的行为、相应的三端双语交互和测试。
 
 ## 任务与直接依赖
 
@@ -10,13 +10,13 @@
 | --- | --- | --- | --- |
 | [T01](issues/01-local-replica.md) | **已完成**。核实本地副本。端口指向其他目录时拒绝操作，停服或组状态不明时保留数据。 | 无 | [S29](../../docs/tailcat.md#s29)、[S53](../../docs/tailcat.md#s53) |
 | [T02](issues/02-create-group.md) | **已完成**。离线启动并显式建组。升级、浏览均不建组，能创建或结束单设备组，重启保留数据和角色。 | [T01](issues/01-local-replica.md) | 单机步骤，整体验收归 [T03](issues/03-ordinary-invitation.md) |
-| [T03](issues/03-ordinary-invitation.md) | 用普通邀请加入。两端提示合并范围，一次兑换只增一人，已入组副本拒绝并组，多人组管理设备不得直接退出。 | [T02](issues/02-create-group.md) | [S01](../../docs/tailcat.md#s01)、[S11](../../docs/tailcat.md#s11)、[S28](../../docs/tailcat.md#s28)、[S32](../../docs/tailcat.md#s32) |
-| [T04](issues/04-redemption-result.md) | 取回中断的兑换结果。区分未用邀请与已成功的申请，重启和重试不重复授权。 | [T03](issues/03-ordinary-invitation.md) | [S33](../../docs/tailcat.md#s33)、[S34](../../docs/tailcat.md#s34) |
-| [T05](issues/05-authorized-sync.md) | 让两台已配对设备互传待办。独立验证名单，授权后仅开放同步协议，重启可再次同步。 | [T03](issues/03-ordinary-invitation.md) | [S37](../../docs/tailcat.md#s37)、[S38](../../docs/tailcat.md#s38) |
-| [T06](issues/06-offline-member.md) | 让新旧成员在管理设备离线时首次互联。识别来源冲突，允许正常的历史转交。 | [T05](issues/05-authorized-sync.md) | [S02](../../docs/tailcat.md#s02)、[S27](../../docs/tailcat.md#s27)、[S36](../../docs/tailcat.md#s36) |
-| [T07](issues/07-nearby-pairing.md) | 在附近设备中配对。限时发现，比对两屏核对码，管理设备批准后合并。 | [T05](issues/05-authorized-sync.md) | [S30](../../docs/tailcat.md#s30)、[S31](../../docs/tailcat.md#s31) |
-| [T08](issues/08-origin-info.md) | 查看操作来源。区分两种隧道 IP 和公网候选地址，保留旧机器信息，离线仍能写入。 | [T05](issues/05-authorized-sync.md) | [S47](../../docs/tailcat.md#s47)、[S48](../../docs/tailcat.md#s48) |
-| [T09](issues/09-pause.md) | 按设备或全局暂停同步。重启保留两层设置，暂停期间继续执行名单变更。 | [T06](issues/06-offline-member.md) | [S45](../../docs/tailcat.md#s45) |
+| [T03](issues/03-ordinary-invitation.md) | **已完成（本机 API 范围）**。用普通邀请加入。两端提示合并范围，一次兑换只增一人，已入组副本拒绝并组，多人组管理设备不得直接退出。T05 已验证真实隧道，真机跨网切换留给 T10。 | [T02](issues/02-create-group.md) | [S01](../../docs/tailcat.md#s01)、[S11](../../docs/tailcat.md#s11)、[S28](../../docs/tailcat.md#s28)、[S32](../../docs/tailcat.md#s32) |
+| [T04](issues/04-redemption-result.md) | **已完成（本机 API 范围）**。仅原申请能取回中断的结果。重启和重试不重复授权，确认或满 24 小时清理。移除后资格待 T11 复验。 | [T03](issues/03-ordinary-invitation.md) | [S33](../../docs/tailcat.md#s33)、[S34](../../docs/tailcat.md#s34) |
+| [T05](issues/05-authorized-sync.md) | **已完成（真实隧道回环）**。两台已配对设备通过独立核验与同步入口互传待办。重启后自动补齐。T07 已复验广播字段。 | [T03](issues/03-ordinary-invitation.md) | [S37](../../docs/tailcat.md#s37)、[S38](../../docs/tailcat.md#s38) |
+| [T06](issues/06-offline-member.md) | **已完成（真实隧道回环）**。管理设备离线后新旧成员能首次互联、分批转交历史。发现来源冲突即停止与相应对端合并。 | [T05](issues/05-authorized-sync.md) | [S02](../../docs/tailcat.md#s02)、[S27](../../docs/tailcat.md#s27)、[S36](../../docs/tailcat.md#s36) |
+| [T07](issues/07-nearby-pairing.md) | **已实现（真实回环）**。限时发现、同名目标核对、批准、取消与超时。S30 真机和组播隔离待验。 | [T05](issues/05-authorized-sync.md) | [S30](../../docs/tailcat.md#s30)、[S31](../../docs/tailcat.md#s31) |
+| [T08](issues/08-origin-info.md) | **已完成（本机与合成数据范围）**。区分两种隧道 IP 和公网候选地址，保留逐条历史机器信息，三端可查看，离线仍能写入。真机跨网与转交由后续任务复验。 | [T05](issues/05-authorized-sync.md) | [S47](../../docs/tailcat.md#s47)、[S48](../../docs/tailcat.md#s48) |
+| [T09](issues/09-pause.md) | **已完成（真实隧道回环）**。逐台暂停与全局暂停独立保存。已有连接停止收发待办，仍能更新名单，按剩余资格恢复。 | [T06](issues/06-offline-member.md) | [S45](../../docs/tailcat.md#s45) |
 | [T10](issues/10-reconnect.md) | 断网后自动补齐历史。验收直连、中继、跨网重连及 10 台设备分批恢复。 | [T07](issues/07-nearby-pairing.md)、[T09](issues/09-pause.md) | [S39](../../docs/tailcat.md#s39)、[S49](../../docs/tailcat.md#s49) |
 | [T11](issues/11-revoke.md) | 移除设备。采用新名单即断开旧连接，按证据显示资格，允许转交已接收的操作。 | [T06](issues/06-offline-member.md) | [S40](../../docs/tailcat.md#s40)、[S41](../../docs/tailcat.md#s41) |
 | [T12](issues/12-roster-ack.md) | 追踪每次移除的名单确认。支持成员代转、跨版本核验和重启后追溯。 | [T11](issues/11-revoke.md) | [S42](../../docs/tailcat.md#s42)、[S43](../../docs/tailcat.md#s43)、[S44](../../docs/tailcat.md#s44) |
@@ -56,6 +56,7 @@
 | T02 和 T03 的建组选择 | T07 开启发现时 | 只浏览不建组，已发远程邀请不引起附近广播。 |
 | T04 的兑换结果 | T04、T11 均可用时，以及 T15、T19–T21 | 重取结果不恢复已移除的资格。转交不续期，迁移重试不重复登记。 |
 | T05 的远程权限与 T08 的机器信息 | T06–T08 均可用时，以及后续新增本机操作或展示时 | 对端只用本入口协议，广播无机器信息，日志与操作无连接秘密，转交不改来源。 |
+| T06 的新成员首次互联 | T07、T09、T11 各自接入时 | 普通成员无批准或移除权限。暂停只阻止待办，增员名单仍可核验。移除后失效的身份不得恢复，历史来源保留。 |
 | T09 的暂停与 T11 的移除 | 两项均可用时 | 暂停全部仍执行移除，恢复不会重新授权，已接收的操作仍可转交。 |
 | T15 的冻结与取消 | T14、T15 均可用时，以及 T19、T21 | 普通、替换、迁移邀请和待批请求一并作废，取消不复活。已完成兑换仍按原期限交付。 |
 | T16 的接任证明 | T22 及 T23 | 仅在确认接任后才允许前任按普通成员删除，错误记录、仅有交出记录都不够。 |

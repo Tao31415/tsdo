@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sync"
+	"time"
 )
 
 const (
@@ -17,16 +19,33 @@ const (
 )
 
 var (
-	ErrUnavailable = errors.New("group_unavailable")
-	ErrChanged     = errors.New("group_changed")
-	ErrConfirm     = errors.New("group_confirm")
-	ErrExists      = errors.New("group_exists")
-	ErrSave        = errors.New("group_save")
+	ErrUnavailable     = errors.New("group_unavailable")
+	ErrChanged         = errors.New("group_changed")
+	ErrConfirm         = errors.New("group_confirm")
+	ErrExists          = errors.New("group_exists")
+	ErrSave            = errors.New("group_save")
+	ErrInvite          = errors.New("group_invitation")
+	ErrInviteUsed      = errors.New("group_invitation_used")
+	ErrInviteExpired   = errors.New("group_invitation_expired")
+	ErrInviteCancelled = errors.New("group_invitation_cancelled")
+	ErrInviteOffline   = errors.New("group_invitation_offline")
+	ErrAlreadyGrouped  = errors.New("group_already_grouped")
+	ErrJoinPending     = errors.New("group_join_pending")
+	ErrJoinChanged     = errors.New("group_join_changed")
+	ErrResultGone      = errors.New("group_result_gone")
+	ErrResultProof     = errors.New("group_result_proof")
+	ErrSourceConflict  = errors.New("source_conflict")
+	ErrNotAdmin        = errors.New("group_not_admin")
 )
 
 // Status is the public view. Never expose stored credentials to clients.
 type Status struct {
+	PausedAll     bool     `json:"paused_all,omitempty"`
 	State         string   `json:"state"`
+	Nearby        *Nearby  `json:"nearby,omitempty"`
+	NearbyError   string   `json:"nearby_error,omitempty"`
+	PendingJoin   string   `json:"pending_join,omitempty"`
+	AckPending    bool     `json:"ack_pending,omitempty"`
 	PreviousGroup bool     `json:"previous_group,omitempty"`
 	ID            string   `json:"id,omitempty"`
 	Version       uint64   `json:"version,omitempty"`
@@ -39,21 +58,50 @@ func (v Status) CanEnd() bool {
 	return v.State == Active && v.Role == Admin && len(v.Members) == 1 && v.Members[0].ID == v.MemberID
 }
 
+func (v Status) CanInvite() bool {
+	return v.State == Active && v.Role == Admin && len(v.Members) >= 1
+}
+
 type Member struct {
-	ID   string `json:"id"`
-	Node string `json:"node"`
-	Role string `json:"role"`
+	Paused bool   `json:"paused,omitempty"`
+	ID     string `json:"id"`
+	Node   string `json:"node"`
+	Role   string `json:"role"`
 }
 
 // The daemon holds the directory lease. Serialize each read/check/commit
 // here as well, since different clients can use the same daemon.
 type Store struct {
-	mu        sync.Mutex
-	dir, node string
+	pauseMu     sync.Mutex
+	transfers   map[*transfer]struct{}
+	mu          sync.Mutex
+	dir, node   string
+	clock       func() time.Time
+	joining     *JoinAttempt
+	window      *window
+	nearbyError string
+	invites     map[string]invitationRecord
+	challenges  map[string]challenge
+	reschedule  chan struct{}
+	syncInfo    *SyncInfo
+	onAdvance   func()
 }
 
 func New(dir, node string) *Store {
-	return &Store{dir: dir, node: node}
+	return NewWithClock(dir, node, time.Now)
+}
+
+// NewWithClock uses the same clock for invitation and result deadlines.
+func NewWithClock(dir, node string, clock func() time.Time) *Store {
+	return &Store{dir: dir, node: node, clock: clock, invites: make(map[string]invitationRecord),
+		challenges: make(map[string]challenge), reschedule: make(chan struct{}, 1)}
+}
+
+func (s *Store) now() time.Time {
+	if s.clock != nil {
+		return s.clock().UTC()
+	}
+	return time.Now().UTC()
 }
 
 func (s *Store) Status() Status {
@@ -63,19 +111,41 @@ func (s *Store) Status() Status {
 	if err != nil {
 		return Status{State: Unavailable}
 	}
-	return r.status()
+	v := r.status()
+	v.NearbyError = s.nearbyError
+	if w := s.currentWindow(); w != nil {
+		copy := w.Nearby
+		v.Nearby = &copy
+	}
+	return v
 }
 
 func (r *record) status() Status {
-	if r == nil {
-		return Status{State: Independent}
+	if r == nil || r.Format == standalone {
+		v := Status{State: Independent}
+		if r != nil && r.Delivery != nil {
+			v.PendingJoin = keyID(r.MemberSeed)
+		}
+		return v
 	}
 	if len(r.EndSignature) != 0 {
 		return Status{State: Independent, PreviousGroup: true}
 	}
 	v := r.Roster
-	return Status{State: Active, ID: v.ID, Version: v.Version, Role: Admin,
-		MemberID: v.Admin, Members: []Member{{ID: v.Admin, Node: v.Node, Role: Admin}}}
+	members := r.members()
+	public := make([]Member, 0, len(members))
+	role, memberID := "", ""
+	if len(r.MemberSeed) == ed25519.SeedSize {
+		memberID = hex.EncodeToString(ed25519.NewKeyFromSeed(r.MemberSeed).Public().(ed25519.PublicKey))
+	}
+	for _, m := range members {
+		public = append(public, Member{ID: m.ID, Node: m.Node, Role: m.Role, Paused: r.Pause != nil && slices.Contains(r.Pause.Proofs, m.Proof)})
+		if m.ID == memberID {
+			role = m.Role
+		}
+	}
+	return Status{State: Active, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
+		MemberID: memberID, Members: public, AckPending: r.Delivery != nil}
 }
 
 func (s *Store) Create() (Status, error) {
@@ -85,7 +155,14 @@ func (s *Store) Create() (Status, error) {
 	if err != nil {
 		return Status{}, ErrUnavailable
 	}
-	if old.status().State == Active {
+	vOld := old.status()
+	if s.currentWindow() != nil && s.joining != nil {
+		return Status{}, ErrWindowBusy
+	}
+	if s.joining != nil || vOld.PendingJoin != "" {
+		return Status{}, ErrJoinPending
+	}
+	if vOld.State == Active {
 		return Status{}, ErrExists
 	}
 
@@ -115,6 +192,9 @@ func (s *Store) Create() (Status, error) {
 	if err := s.write(r, old == nil); err != nil {
 		return Status{}, ErrSave
 	}
+	s.closeWindow()
+	s.nearbyError = ""
+	clear(s.invites)
 	return r.status(), nil
 }
 
@@ -140,5 +220,8 @@ func (s *Store) End(id string, version uint64, confirm bool) (Status, error) {
 	if err := s.write(r, false); err != nil {
 		return Status{}, ErrSave
 	}
+	s.closeWindow()
+	s.nearbyError = ""
+	clear(s.invites)
 	return r.status(), nil
 }

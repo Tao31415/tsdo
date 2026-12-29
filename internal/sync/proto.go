@@ -3,11 +3,13 @@ package sync
 import "tsdo/internal/model"
 
 type PullRequest struct {
-	Node   string            `json:"node"`
-	Vector model.VectorClock `json:"vector"`
+	Prefixes map[string]string `json:"prefixes,omitempty"`
+	Node     string            `json:"node"`
+	Vector   model.VectorClock `json:"vector"`
 }
 
 type PullResponse struct {
+	Prefixes  map[string]string `json:"prefixes,omitempty"`
 	Node      string            `json:"node"`
 	Vector    model.VectorClock `json:"vector"`
 	Ops       []model.Op        `json:"ops"`
@@ -15,8 +17,9 @@ type PullResponse struct {
 }
 
 type PushRequest struct {
-	Node string     `json:"node"`
-	Ops  []model.Op `json:"ops"`
+	Prefixes map[string]string `json:"prefixes,omitempty"`
+	Node     string            `json:"node"`
+	Ops      []model.Op        `json:"ops"`
 }
 
 type PushResponse struct {
@@ -39,6 +42,9 @@ type RangeResponse struct {
 }
 
 type PeerStatus struct {
+	Paused   bool   `json:"paused,omitempty"`
+	MemberID string `json:"member_id,omitempty"`
+	Node     string `json:"node"`
 	Hostname string `json:"hostname"`
 	Online   bool   `json:"online"`
 	LastOK   string `json:"last_ok,omitempty"`
@@ -48,7 +54,8 @@ type PeerStatus struct {
 }
 
 type Status struct {
-	Node     string       `json:"node"`
-	Interval string       `json:"interval"`
-	Peers    []PeerStatus `json:"peers"`
+	PausedAll bool         `json:"paused_all,omitempty"`
+	Node      string       `json:"node"`
+	Interval  string       `json:"interval"`
+	Peers     []PeerStatus `json:"peers"`
 }

@@ -1,8 +1,10 @@
 package core
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"tsdo/internal/model"
@@ -40,6 +42,32 @@ func TestLocalMutateAndReplay(t *testing.T) {
 	}
 	if got := c2.Vector()[c2.NodeID()]; got != 1 {
 		t.Fatalf("vector = %d, want 1", got)
+	}
+}
+
+func TestOriginMetadataKeepsLegacyFieldsAndSeparatesTunnelAddresses(t *testing.T) {
+	c := newTestCore(t, t.TempDir())
+	legacy := model.Op{Node: "legacy", Seq: 1, ID: "legacy:1", Kind: model.KindTodoCreate,
+		Target: "old", IPs: []string{"192.0.2.9:8421"}, Account: "old@example.invalid", Hostname: "old-host", Platform: "linux", Username: "old-user"}
+	if got := c.ReceiveOps([]model.Op{legacy}); got.Applied != 1 {
+		t.Fatalf("legacy op applied = %d", got.Applied)
+	}
+	c.SetNodeInfo(model.NodeInfo{Hostname: "new-host", Platform: "darwin", Username: "new-user",
+		SyncIP: "fd7a::1", VerifyIP: "fd7a::2", Candidates: []string{"203.0.113.7"}})
+	op, err := c.Mutate(model.KindTodoCreate, "new", map[string]any{"title": "new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op.SyncIP != "fd7a::1" || op.VerifyIP != "fd7a::2" || len(op.Candidates) != 1 {
+		t.Fatalf("new origin missing classified addresses: %+v", op)
+	}
+	old, ok := c.Log.At("legacy", 1)
+	if !ok || old.Account != "old@example.invalid" || old.IPs[0] != "192.0.2.9:8421" {
+		t.Fatalf("legacy origin rewritten: %+v", old)
+	}
+	raw, _ := json.Marshal(op)
+	if strings.Contains(string(raw), "tailcat:") || strings.Contains(string(raw), "sync_addr") || strings.Contains(string(raw), "verify_addr") {
+		t.Fatalf("operation leaked a connection secret: %s", raw)
 	}
 }
 
@@ -131,5 +159,41 @@ func TestRejectBadNodeAndSkew(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b.Log.Dir(), "..", "evil.jsonl")); err == nil {
 		t.Fatal("path traversal wrote outside ops dir")
+	}
+}
+
+func TestConflictRejectsWholeBatch(t *testing.T) {
+	a, b, c := newTestCore(t, t.TempDir()), newTestCore(t, t.TempDir()), newTestCore(t, t.TempDir())
+	makeOp := func(core *Core, id string) model.Op {
+		t.Helper()
+		op, err := core.Mutate(model.KindTodoCreate, id, map[string]any{"title": id, "priority": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return op
+	}
+	first, second, fresh := makeOp(a, "one"), makeOp(a, "two"), makeOp(c, "fresh")
+	fork := second
+	fork.Target = "different"
+	check := func(dst *Core, ops ...model.Op) {
+		t.Helper()
+		res := dst.ReceiveOps(ops)
+		if !res.Conflict || res.Applied != 0 || dst.Store.GetTodo("fresh") != nil {
+			t.Fatal("conflicting sequence partially merged")
+		}
+	}
+	check(b, fresh, second, fork)
+	b.ReceiveOps([]model.Op{second})
+	check(b, fresh, first, fork)
+	if res := b.ReceiveOps([]model.Op{first}); res.Conflict || res.Applied != 2 {
+		t.Fatal("conflict replaced pending record")
+	}
+	check(b, fresh, fork)
+	check(a, fresh, fork)
+	future := second
+	future.Seq++
+	check(a, fresh, future)
+	if res := a.ReceiveOps([]model.Op{second, first, fresh}); res.Conflict || res.Applied != 1 {
+		t.Fatal("normal relay rejected")
 	}
 }

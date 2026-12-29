@@ -255,7 +255,8 @@
   }
   .todo .meta { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
   .todo .due, .todo .origin, .todo .created { font-family: var(--font-mono); font-size: 11px; color: var(--dim); white-space: nowrap; }
-  .todo .origin { color: var(--fg-muted); }
+  .todo .origin { color: var(--fg-muted); cursor: pointer; text-decoration: underline dotted; }
+  .origin-history-row { padding: 8px 0; border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; }
   .prio {
     font-family: var(--font-mono); font-size: 11px; font-weight: 600; padding: 2px 7px;
     border-radius: var(--r-pill); border: 0; cursor: pointer; white-space: nowrap;
@@ -347,10 +348,34 @@
 
   #device-open { color: var(--accent); background: var(--accent-soft); white-space: nowrap; }
   #device-open:hover { color: var(--fg); }
-  #device-dialog { position: fixed; }
+  #device-dialog { position: fixed; max-height: 90dvh; overflow-y: auto; }
+  #device-dialog .dialog-head { position: sticky; top: 0; background: var(--bg-elev); }
+  .device-list { margin: 0 0 var(--sp-4); }
+  .device-list h3 { margin: 0; font-weight: 600; font-size: 13px; }
+  .device-list ul { list-style: none; margin: 0; padding: 0; }
+  .device-list li { display: flex; align-items: baseline; justify-content: space-between;
+    gap: var(--sp-2); border-bottom: 1px solid var(--border); padding: var(--sp-2) 0; }
+  .device-list .identity { min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+  .device-list .mono { display: block; color: var(--fg-muted); font-size: 11px; }
+  .device-list .contact { flex: none; color: var(--fg-muted); font-size: 12px; }
+  .device-list .online { color: var(--accent); }
+  .device-list .paused, .device-list .globalOnly { color: var(--fg); font-weight: 600; }
+  #device-members .device-actions { align-items: center; justify-content: space-between; }
+  #device-members li { align-items: center; }
+  #device-members li .device-actions { justify-content: flex-end; }
+  #device-members button { font-size: 13px; }
+  #device-members .pause-help { font-size: 12px; margin-bottom: var(--sp-2); }
+  @media (max-width: 480px) {
+    #device-members li { align-items: stretch; flex-direction: column; }
+    #device-members li .device-actions { justify-content: space-between; }
+  }
+  #device-conflict, .device-list .conflict, .source-conflict { color: var(--danger); }
+  .node-row .host { overflow-wrap: anywhere; }
   .device-body { padding: var(--sp-5); }
   .device-body p { margin: var(--sp-2) 0 var(--sp-4); color: var(--fg-muted); }
   #device-roster { white-space: pre-line; font-size: 12px; overflow-wrap: anywhere; }
+    #device-invitation { width: 100%; min-height: 5rem; margin: var(--sp-2) 0; font-family: var(--mono); font-size: 11px; }
+    #device-warning { color: var(--fg-muted); }
   .device-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .device-actions button {
     background: var(--panel); color: var(--fg); font: inherit; font-weight: 500;
@@ -359,8 +384,18 @@
   }
   .device-actions button:enabled:hover { border-color: currentColor; }
   .device-actions button:disabled { color: var(--dim); cursor: default; }
-  #device-create { background: var(--accent); color: var(--accent-ink); }
-  #device-end, #device-accept { background: var(--danger-soft); color: var(--danger); }
+  #nearby {
+    margin: var(--sp-4) 0; padding: var(--sp-3);
+    background: var(--inset); border: 1px solid var(--border); border-radius: var(--r-2);
+  }
+  #nearby h3 { margin: 0; font-size: 14px; }
+  #nearby-id { font-size: 13px; overflow-wrap: anywhere; }
+  #nearby-code { font-size: 24px; font-weight: 600; letter-spacing: .1em; color: var(--accent); }
+  #nearby label { font-size: 14px; cursor: pointer; }
+  #nearby .device-actions:not(:empty) { margin-top: var(--sp-3); }
+  #nearby-results button { font-family: var(--font-mono); }
+  #nearby-approve:enabled, #device-create, #device-recover { background: var(--accent); color: var(--accent-ink); }
+  #device-end, #device-discard, #device-accept { background: var(--danger-soft); color: var(--danger); }
   #device-notice:not(:empty) { margin-top: var(--sp-4); color: var(--accent); }
   @media (max-width: 480px) {
     #sync-now { display: none; }
@@ -508,22 +543,69 @@
     <strong id="device-state"></strong>
     <p id="device-roster" class="mono"></p>
     <p id="device-previous" data-i18n="group.previous"></p>
+    <p id="device-pending" hidden></p>
     <p id="device-pairing" data-i18n="group.pairing"></p>
+    <p id="device-conflict" role="alert" data-i18n="group.conflictHelp" hidden></p>
+    <section id="device-members" class="device-list" hidden>
+      <div class="device-actions">
+        <h3 data-i18n="group.members"></h3>
+        <button id="pause-all" type="button" aria-describedby="pause-help"></button>
+      </div>
+      <p class="pause-help" id="pause-help" data-i18n="pause.help"></p>
+      <div id="pause-notice" role="status" aria-live="polite"></div>
+      <ul></ul>
+    </section>
+    <section id="device-origins" class="device-list" hidden>
+      <h3 data-i18n="web.sidebar.nodes"></h3>
+      <ul></ul>
+    </section>
+    <p id="device-warning" data-i18n="group.inviteWarning" hidden></p>
+    <section id="nearby" aria-labelledby="nearby-heading" hidden>
+      <h3 id="nearby-heading" data-i18n="near.title"></h3>
+      <div role="status" aria-live="polite">
+        <p id="nearby-id" class="mono" hidden></p>
+        <strong id="nearby-code" class="mono" hidden></strong>
+        <p id="nearby-note"></p>
+      </div>
+      <div id="nearby-results" class="device-actions"></div>
+      <label id="nearby-check" hidden><input type="checkbox" id="nearby-match"> <span data-i18n="near.match"></span></label>
+      <div class="device-actions">
+        <button id="nearby-open" type="button" data-i18n="near.open" hidden></button>
+        <button id="nearby-find" type="button" data-i18n="near.find" hidden></button>
+        <button id="nearby-approve" type="button" aria-describedby="device-warning" data-i18n="near.approve" hidden></button>
+        <button id="nearby-cancel" type="button" data-i18n="near.cancel" hidden></button>
+      </div>
+    </section>
+    <textarea id="device-invitation" data-i18n-placeholder="group.invitePlaceholder" data-i18n-aria="group.invitePlaceholder" autocomplete="off" spellcheck="false" hidden></textarea>
     <div class="device-actions">
       <button id="device-create" type="button" data-i18n="group.create"></button>
-      <button id="device-join" type="button" data-i18n="group.join" aria-describedby="device-pairing" disabled></button>
+      <button id="device-join" type="button" data-i18n="group.join" aria-describedby="device-warning"></button>
+      <button id="device-invite" type="button" data-i18n="group.invite"></button>
+      <button id="device-cancel-invite" type="button" data-i18n="group.cancelInvite"></button>
+      <button id="device-recover" type="button" aria-describedby="device-pending" hidden></button>
+      <button id="device-discard" type="button" data-i18n="group.discard" hidden></button>
       <button id="device-retry" type="button" data-i18n="group.retry"></button>
       <button id="device-end" type="button" data-i18n="group.end"></button>
     </div>
     <div id="device-confirm" hidden>
-      <p data-i18n="group.confirm"></p>
+      <p id="device-confirm-text"></p>
       <div class="device-actions">
         <button id="device-cancel" type="button" data-i18n="group.cancel"></button>
-        <button id="device-accept" type="button" data-i18n="group.accept"></button>
+        <button id="device-accept" type="button"></button>
       </div>
     </div>
     <div id="device-notice" role="status" aria-live="polite"></div>
   </div>
+</dialog>
+
+<dialog id="origin-dialog" aria-labelledby="origin-title">
+  <div class="dialog-head">
+    <h2 id="origin-title"></h2>
+    <button id="origin-close" class="icon-btn" type="button" data-i18n-aria="web.action.close">
+      <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+    </button>
+  </div>
+  <div id="origin-body" class="device-body"></div>
 </dialog>
 
 <dialog id="help-dialog" aria-labelledby="help-title">

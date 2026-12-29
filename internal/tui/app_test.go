@@ -63,3 +63,16 @@ func TestRTTLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginsPanelFitsTerminal(t *testing.T) {
+	a := app{width: 60, height: 18, showOrigins: true, origins: []appmodel.OriginEntry{{
+		ID: "origin:1", Target: "todo", Kind: appmodel.KindTodoCreate, Wall: 1,
+		NodeInfo: appmodel.NodeInfo{Node: "origin", Hostname: "device", Account: "old@example.invalid", IPs: []string{"192.0.2.1"}, SyncIP: "fd7a::1", VerifyIP: "fd7a::2", Candidates: []string{"203.0.113.8"}},
+	}}}
+	if got := lipgloss.Height(a.View().Content); got > 18 {
+		t.Fatalf("origins view height %d exceeds terminal", got)
+	}
+	if !strings.Contains(a.View().Content, "device") {
+		t.Fatal("origins view omitted source machine")
+	}
+}

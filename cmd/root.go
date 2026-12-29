@@ -39,7 +39,7 @@ func NewRootCmd() *cobra.Command {
 	pf.StringVar(&flagStateDir, "state-dir", "", "state directory (default: <user config dir>/tsdo)")
 	pf.StringVar(&flagHostname, "hostname", "", "device hostname (default: tsdo-<machine>)")
 	pf.IntVar(&flagLocalPort, "local-port", 0, "local API port (default 8420)")
-	pf.IntVar(&flagSyncPort, "sync-port", 0, "reserved sync port (default 8421)")
+	pf.IntVar(&flagSyncPort, "sync-port", 0, "initial Tailcat service port (saved on first setup, default 8421)")
 	pf.DurationVar(&flagInterval, "sync-interval", 0, "anti-entropy sync interval (default 5s)")
 	pf.BoolVarP(&flagVerbose, "verbose", "v", false, "verbose logging")
 	pf.StringVar(&flagLang, "lang", "", "output language: en or zh (default: detected from locale)")
@@ -47,6 +47,7 @@ func NewRootCmd() *cobra.Command {
 	root.AddCommand(
 		newServerCmd(),
 		newDevicesCmd(),
+		newOriginsCmd(),
 		newAddCmd(),
 		newLsCmd(),
 		newDoneCmd(),

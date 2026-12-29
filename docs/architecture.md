@@ -1,7 +1,9 @@
 # Architecture
 
-T02 runs a single local service. Device pairing and network sync in the
-[Tailcat design](tailcat.md) are still pending. The released v0.1.4 uses Tailscale.
+T09 runs a local service per replica. One-time pairing, roster exchange
+and operation replication each have their own Tailcat listener. A
+[nearby window](#nearby-pairing) adds a temporary listener on demand. Released v0.1.4
+uses Tailscale.
 
 ## Process model
 
@@ -16,8 +18,9 @@ T02 runs a single local service. Device pairing and network sync in the
   +--------------------------------------------------------------+
   |  server process (long-lived, auto-spawned)                   |
   |  core: HLC + op log + store + event hub                      |
-  |  group: original replica proof + signed local roster         |
+  |  group: replica proof + roster + join recovery                |
   |  api: Web, CRUD, SSE, group management, status, shutdown     |
+  |  netx: Tailcat pairing, verification, authorized sync         |
   +--------------------------------------------------------------+
 ```
 
@@ -50,8 +53,8 @@ processes and confers no device group privileges.
 | `internal/api` | HTTP handlers, embedded web assets, SSE |
 | `internal/apiclient` | Shared CLI/TUI HTTP client |
 | `internal/i18n` | Locale detection and en/zh string tables; local date/time formatting (presentation-only, never replicated) |
-| `internal/group` | Serialized group creation, confirmation, signed records and public status |
-| `internal/netx` | Local origin metadata and the engine’s transport interface |
+| `internal/group` | Serialized group creation, signed multi-member records, one-time invitations, result retention, recovery and public status |
+| `internal/netx` | Local metadata, private Tailcat identities, peer verification and transport |
 | `internal/proc` | Detached server spawning and health checks |
 | `internal/tui` | Bubble Tea terminal UI |
 | `internal/update`, `internal/buildinfo` | Self-update and build metadata |
@@ -66,25 +69,53 @@ processes and confers no device group privileges.
    sends a `group` event so other local clients can refresh the roster.
    It consumes no operation sequence number.
 
-## Replication engine in tests
+## Replication engine
 
-The running daemon does not start this engine. The HTTP integration test
-exercises the following existing behavior with two independent stores.
+The engine starts with the local API. A background cycle starts group
+listeners independently of loopback startup. Offline editing never waits for
+relay discovery. Pairing and recovery use a dedicated, time-bounded client.
 
-1. The engine's `OnLocalOp` hook pushes the op to every discovered peer.
-2. At startup, on a timer or on demand, the engine pulls the peer's vector
-   diff, applies missing ops and pushes back ops the peer lacks. It can
-   [refill gaps in its own sequence](protocol.md#vector-clocks) from its local log.
-3. [`core.ReceiveOps`](../internal/core/core.go#L268-L305) skips sequences already
-   applied for each origin. It buffers ops that arrive ahead of a gap and
-   applies them in order once the missing ops arrive.
+1. When B missed the admission of C, C contacts B using the verification
+   address in the signed directory. B checks the extension against its
+   trusted administrator. Saving the roster wakes the engine and refreshes
+   local clients. A can stay offline throughout this exchange.
+2. The engine schedules up to four member cycles concurrently. Each cycle
+   compares vector clocks and overlapping log prefixes, pulls missing pages
+   and pushes back operations the peer lacks. [Gap repair](protocol.md#vector-clocks)
+   reads the sender's log. After a successful cycle `OnLocalOp` can push
+   subsequent edits immediately.
+3. [`core.ReceiveOps`](../internal/core/core.go#L241-L357) checks the entire
+   batch for conflicting versions of a sequence before writing. Matching
+   copies are idempotent. Early arrivals wait in memory until their gap
+   closes. A detected conflict blocks the affected direct peer while other
+   members and local editing remain available.
+
+The signed member ID identifies a contact. `/group` includes idle members,
+`/sync/status` tracks direct contact by member ID and `/nodes` aggregates
+the original writers from the log. A forwarded writer has no authority
+by virtue of appearing in history.
+
+## Local sync pauses
+
+The [group store](../internal/group/pause.go) saves a signed local preference
+in `group.json`, separately from the shared roster. The global flag and the
+set of paused replica proofs survive roster updates and receipt confirmation.
+Only the member ID selected from the current roster can change a peer setting.
+A forwarded operation retains its original author regardless of the setting.
+
+The engine reserves a transfer for each outbound cycle or immediate push.
+The sync listener does the same for each authenticated inbound request before
+reading the body. Pausing closes admission, cancels matching work and waits
+for it to finish outside the membership lock. A blocked request cannot resume
+after the user lifts the pause. Periodic [roster verification](../internal/netx/verify.go)
+continues over its own tunnel, even when both replicas pause all transfers.
+See the [local API](protocol.md#sync-pauses).
 
 ## Build variants
 
-Both build tags use local mode. The full and lite names remain for the
+Both build tags use Tailcat. The full and lite names remain for the
 existing updater and packaging until T23. Neither contacts a system
-daemon, initializes tsnet or opens a sync listener. Old network flags
-cannot enable pairing or replication.
+daemon or initializes tsnet. Old peer overrides cannot select destinations.
 
 ## State layout
 
@@ -94,8 +125,9 @@ cannot enable pairing or replication.
   ops/              append-only log, one file per node
   logs/server.log   detached server output
   tsnet/            legacy state left untouched during startup and edits
-  group.json        signed roster, active membership or signed end record
+  group.json        group state, local pauses, pending delivery or retained results
   group/replica.key private proof for this original replica
+  tailcat.json      private service and per-peer client keys, PSKs, port and DERP region
   start.lock        transient spawn coordination
   server.lock       per-start routing ID and lifetime OS lock
   remove.lock/      transient exclusion during directory removal
@@ -103,12 +135,13 @@ cannot enable pairing or replication.
 
 ## Group records and permissions
 
-Only explicit creation writes group state. The daemon generates an Ed25519
+On explicit creation the daemon generates an Ed25519
 proof key and a separate member key, signs the initial version 1 roster
-and binds it to this replica's operation origin. The public status contains
-the group ID, version, role and public member identifiers. The operation
-origin, proof and local routing ID each have distinct purposes. None of
-them alone grants authority.
+and binds it to this replica's operation origin. A successful ordinary
+redemption publishes a version 2 or later roster with one public proof and
+member identity per replica. The public status contains the group ID, version,
+role and public member identifiers. The operation origin, proof and local
+routing ID each have distinct purposes. None of them alone grants authority.
 
 The [record reader](../internal/group/record.go) verifies the format,
 origin, signature and local keys before exposing membership. The first
@@ -119,8 +152,82 @@ drops the former member's signing seed. A new group gets a fresh ID and
 member key. Losing both records is indistinguishable from an old standalone
 directory. Full directory cloning and rollback are unsupported.
 
-The [loopback router](../internal/api/api.go#L51-L75) applies
-[instance binding](protocol.md#local-instance-binding). The separate
-[replication router](../internal/api/api.go#L79-L85) exposes only the
-three sync handlers in tests. It has no production listener or membership
-authorization yet.
+The [loopback router](../internal/api/api.go) applies
+[instance binding](protocol.md#local-instance-binding). The
+[transport](../internal/netx/tailcat.go) stores a distinct key pair and
+pre-shared key for each persistent service. Outbound verification and sync clients
+also get distinct keys per peer. Reusing a listener identity as a client
+can displace its registration on the same relay.
+
+The administrator signs a commitment per member to its two private
+addresses and tunnel port. [Membership verification](../internal/group/sync.go)
+checks the signed directory against the trusted administrator, local member
+key, replica proof and stored service addresses. Each request binds a
+fresh challenge, recipient and both client keys to a member signature.
+Only an exact match or an additive roster extension is supported. An older
+verified member must obtain the current roster and repeat verification.
+
+The [authorization check](../internal/netx/verify.go) compares the WireGuard
+peer key to the grant and re-reads the signed local roster on each sync
+request. Verification and pairing have no routes to the operation log.
+The [integration tests](../internal/netx/tailcat_test.go) exercise all
+three services through a private relay.
+
+## Nearby pairing
+
+The [discovery service](../internal/discovery/mdns.go) opens IPv4 mDNS sockets
+only during a scan or a window. It emits PTR, SRV and TXT records for a
+temporary Tailcat endpoint. A local browse returns opaque IDs. No API accepts
+an arbitrary LAN destination. The optional `TSDO_MDNS_INTERFACE` restricts
+discovery to one named adapter. Tests use loopback.
+
+A [disposable Tailcat service](../internal/netx/nearby.go) accepts only an
+application commitment and checks from the same WireGuard client. This
+public service uses new keys and no shared secret. It cannot serve the
+operation log or issue an ordinary invitation. Approval is local to the
+administrator. On approval the selected client learns the private pairing
+endpoint and signed public roster. The applicant checks the relay against
+its own map before sending private service addresses over the pairing tunnel.
+The permanent services keep their distinct keys and pre-shared secrets.
+
+The [group store](../internal/group/nearby.go) serializes expiry, cancellation,
+approval and the final roster write. Only a matching request may proceed.
+The [local and tunnel handlers](../internal/api/nearby.go) use the existing
+durable join and receipt protocol. Closing the window withdraws its mDNS
+record and retires the disposable service. Reconnection never reopens it.
+
+## Ordinary invitation flow
+
+The [group handlers](../internal/api/group.go) accept one JSON object with no
+extra or repeated fields. [Unused invitations](../internal/group/invite.go)
+exist as hashes in the issuing process only. Old development copies of
+`invitations.json` are ignored. Restart, cancellation or a roster change
+invalidates unused invitations.
+
+1. The [applicant](../internal/group/join.go) validates the signed invitation.
+   It saves a proof-signed standalone record (format 3) with the original
+   signed roster, issuer address, invitation ID and a fresh member seed before
+   sending any request. The invitation secret is omitted. The separate
+   replica proof survives a rejected or explicitly abandoned application.
+2. Under one mutex the issuer checks the roster version, active invitation,
+   expiry, origin and both identities. One atomic replacement of `group.json`
+   publishes the next signed roster and [receipt](../internal/group/result.go).
+   The version change consumes the invitation. Later additions retain earlier
+   unconfirmed receipts with their original timestamps and roster versions.
+3. The applicant verifies the issuer, exact roster change and application.
+   A single write installs membership (format 2) with a pending acknowledgment.
+   Only then does it confirm receipt. A restart resumes either retrieval or
+   confirmation. Neither path redeems the invitation a second time.
+4. The [delivery protocol](protocol.md#result-recovery) verifies possession of
+   both local keys on a fresh challenge. Confirmation or 24 hours from
+   redemption removes only that result. The daemon sweeps on startup and at
+   the next deadline. Delivery also checks expiry under the group lock.
+
+A sole administrator must confirm the displayed group and version before
+ending the group. A multi-member administrator cannot end it directly.
+Unresolved applications block deletion until resolved or explicitly
+discarded. Delivery does not authorize sync. T05 checks both members
+against a trusted current roster before any exchange of operations.
+
+
+`Core.Origins` reads operation records directly for historical source details.

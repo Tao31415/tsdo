@@ -61,7 +61,9 @@ func newStatusCmd() *cobra.Command {
 			fmt.Fprintf(out, "%s:  %s\n", i18n.T("cli.field.version"), h.Version)
 			fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.field.hostname"), h.Net.Hostname)
 			fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.field.tz"), time.Local.String())
-			printGroup(out, g)
+			if err := printDevices(out, cl, g); err != nil {
+				return err
+			}
 			if len(h.Warnings) > 0 {
 				fmt.Fprintf(out, "%s: %d\n", i18n.T("cli.field.warnings"), len(h.Warnings))
 				for _, w := range h.Warnings {
@@ -86,7 +88,7 @@ func newSyncCmd() *cobra.Command {
 			if err := cl.SyncNow(); err != nil {
 				return err
 			}
-			fmt.Println(i18n.T("cli.syncTriggered"))
+			fmt.Fprintln(cmd.OutOrStdout(), i18n.T("cli.syncTriggered"))
 			return nil
 		},
 	}

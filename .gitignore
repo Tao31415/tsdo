@@ -20,6 +20,10 @@
 # Group credentials may also live under a custom --state-dir.
 **/group/replica.key
 group.json
+tailcat.json
+.tsdo-tailcat-*
+.tsdo-invite-*/
+invitations.json
 .tsdo-group-*/
 *.log
 start.lock

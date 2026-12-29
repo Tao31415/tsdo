@@ -26,7 +26,7 @@ const CURRENT_KEY = 'tsdo.current';
 const state = {
   lists: [], todos: [],
   current: safeGet(CURRENT_KEY) || '',
-  info: null, sync: null, nodes: null,
+  info: null, sync: null, nodes: null, origins: null,
   theme: document.documentElement.dataset.theme || 'dark',
   query: '', filter: 'all',           // all | open | done
   focusId: null, editingId: null,
@@ -77,12 +77,61 @@ const LANG_KEY = 'tsdo.lang';
 const I18N = {
   en: {
     'web.title': 'tsdo · Local todos',
+    'near.title': 'Nearby devices', 'near.open': 'Open for 5 minutes', 'near.find': 'Find nearby devices',
+    'near.choose': 'Select the ID shown on the administrator to request pairing. Discovery alone does not grant access.',
+    'near.empty': 'No nearby devices. Open a window or use a private invitation.',
+    'near.id': 'Window {0} · until {1}', 'near.wait': 'Choose this ID on the device you want to add.',
+    'near.compare': 'Compare both screens. Cancel if the codes differ.',
+    'near.pending': 'Waiting for administrator approval. Cancel if the codes differ.',
+    'near.match': 'The codes match on both screens', 'near.approve': 'Approve pairing',
+    'near.approved': 'Approved. Waiting for the device to join.', 'near.cancel': 'Cancel nearby pairing',
+    'near.closed': 'Nearby pairing closed.', 'near.error': 'Window closed or unreachable. Search again or use a private invitation.',
+    'near.busy': 'A request is already in progress. Check both devices.',
+    'near.mismatch': 'Codes did not match. Window closed without pairing.',
+    'near.unavailable': 'Discovery unavailable. Try a private invitation.',
     'group.add': 'Add device', 'group.title': 'Device group', 'group.loading': 'Loading…',
     'group.independent': 'Independent · local edits only',
     'group.previous': 'Previous group ended. Use a separate directory to join another group.',
-    'group.pairing': 'Pairing and sync are unavailable in this build.',
+    'group.pairing': 'Tailcat sync starts after membership checks.',
+    'group.sync': 'Tailcat · {0}/{1} peers online',
+    'pause.all': 'Pause all', 'pause.lift': 'Lift global pause', 'pause.global': 'All sync paused',
+    'pause.stop': 'Pause', 'pause.resume': 'Resume', 'pause.device': '{0} device {1}',
+    'group.paused': 'Paused individually', 'group.globalOnly': 'Global pause',
+    'pause.help': 'Rosters still update. Other devices can relay edits. Lifting the global pause keeps individual pauses.',
+    'pause.held': 'Saved. Global pause is still on.', 'pause.saved': 'Sync preferences saved.',
+    'pause.error': 'Sync is paused. Resume it in Devices.',
+    'group.members': 'Current members', 'group.adminLabel': 'Admin', 'group.memberLabel': 'Member',
+    'group.online': 'Online', 'group.offline': 'Offline', 'group.disconnected': 'Not connected',
+    'group.self': 'This device', 'group.conflict': 'Source conflict',
+    'group.conflictHelp': 'Source conflict. Keep this directory. Join from an empty one.',
+    'group.waiting': 'Waiting for a verified peer. You can still edit locally.',
+    'web.err.syncUnavailable': 'No sync peer is ready. Check pairing and network access.',
+    'web.net.offline': 'local only', 'web.net.ready': 'Tailcat ready',
     'group.create': 'Create group and add a device', 'group.join': 'Join an existing group',
-    'group.admin': 'This device · Administrator · {0} member',
+    'group.invite': 'Create one-time invitation', 'group.cancelInvite': 'Cancel unused invitations',
+    'group.invitePlaceholder': 'Paste one-time invitation here',
+    'group.inviteWarning': 'Joining merges all lists, todos, deletions, transfer history, and machine information in both directions. Delivered data cannot be recalled.',
+    'group.invited': 'Invitation created. Send it through a private channel.',
+    'group.inviteCancelled': 'Unused invitations cancelled.', 'group.joined': 'Joined. Sync starts after verification.',
+    'group.err.invitation': 'The invitation is invalid or cannot be redeemed.',
+    'group.err.used': 'This invitation was already redeemed.',
+    'group.err.expired': 'This invitation has expired.',
+    'group.err.cancelled': 'This invitation was cancelled.',
+    'group.err.offline': 'Cannot reach the issuer or relay. Check the network and retry.',
+    'group.pending': 'Join interrupted. Recover the result within 24 hours of redemption.',
+    'group.ackPending': 'Joined. Receipt confirmation is pending.',
+    'group.recover': 'Recover join result', 'group.retryAck': 'Retry receipt confirmation',
+    'group.recovered': 'Join result recovered.', 'group.ackDone': 'Receipt confirmed or no longer retained.',
+    'group.discard': 'Discard pending application',
+    'group.confirmDiscard': 'Stop recovery? The issuer may still list this device. Check registration with the administrator before pairing again.',
+    'group.discarded': 'Recovery stopped. Check registration with the administrator.',
+    'group.err.pending': 'The response was interrupted. Use the recovery action to retry.',
+    'group.err.gone': 'No result available. After 24 hours, ask the administrator to check registration before pairing again.',
+    'group.err.proof': 'Cannot verify the issuer or application. Check the original issuer and retry.',
+    'group.err.grouped': 'This replica already has group history. Use an empty directory to join.',
+    'group.err.notAdmin': 'Only the current administrator can issue invitations or approve pairing.',
+    'group.admin': 'This device · Administrator · Members {0}',
+    'group.member': 'This device · Member · Members {0}',
     'group.roster': 'Group {0}\nRoster v{1} · Member {2}',
     'group.end': 'End group', 'group.confirm': 'End this group? Your local todos and history will be kept.',
     'group.accept': 'Confirm end', 'group.cancel': 'Cancel', 'group.cancelled': 'Cancelled. Group unchanged.',
@@ -113,20 +162,22 @@ const I18N = {
     'web.empty.unnamed': '(unnamed)', 'web.action.deleteList': 'Delete list',
     'web.confirm.deleteList': 'Delete list "{0}"?', 'web.err.deleteList': 'Delete list failed: {0}',
     'web.nodes.empty': '(no sync records yet)', 'web.nodes.self': ' · this device',
+    'web.nodes.sync': 'sync tunnel', 'web.nodes.verify': 'roster tunnel', 'web.nodes.candidates': 'public candidates',
     'web.list.untitled': 'Todo', 'web.empty.filtered': 'No matching todos',
     'web.empty.none': 'No todos here yet', 'web.empty.clearHint': 'Try clearing search or changing the filter',
     'web.empty.addHint': 'Press N to add one',
     'web.aria.complete': 'Complete {0}', 'web.aria.uncomplete': 'Mark incomplete {0}',
     'web.err.update': 'Update failed: {0}', 'web.empty.title': '(empty)',
     'web.prio.title': 'Set priority P0 (highest) – P3', 'web.aria.priority': 'Priority',
-    'web.err.priority': 'Set priority failed: {0}', 'web.origin.title': 'Last edited by {0}',
+    'web.err.priority': 'Set priority failed: {0}', 'web.origin.title': 'Last edited by {0} · click for history',
+    'web.origin.history': 'Operation history', 'web.origin.none': '(no changes for this item)', 'web.origin.time': 'time', 'web.origin.id': 'operation', 'web.origin.source': 'source', 'web.origin.addresses': 'addresses',
     'web.action.delete': 'Delete', 'web.aria.delete': 'Delete {0}',
     'web.err.delete': 'Delete failed: {0}',
     'web.footer.self': 'This device: ', 'web.footer.peers': 'peers: ',
     'web.footer.warnings': 'warnings: ',
     'web.footer.tz': 'Timezone', 'web.nodes.tz': 'Timezone',
     'web.aria.editTitle': 'Edit title', 'web.err.editTitle': 'Edit title failed: {0}',
-    'web.msg.synced': 'Sync triggered', 'web.err.sync': 'Sync failed: {0}',
+    'web.msg.synced': 'Sync requested', 'web.err.sync': 'Sync failed: {0}',
     'web.msg.selectFirst': 'Select a todo first (J / K)',
     'web.err.generic': '{0} failed: {1}',
     'web.err.addTodo': 'Add todo failed: {0}', 'web.err.addList': 'Create list failed: {0}',
@@ -135,11 +186,56 @@ const I18N = {
   },
   zh: {
     'web.title': 'tsdo · 本地待办',
+    'near.title': '附近设备', 'near.open': '开启配对窗口（5 分钟）', 'near.find': '查找附近设备',
+    'near.choose': '选择管理设备上显示的临时编号，发起申请。发现设备不代表已获授权。',
+    'near.empty': '未发现附近设备。请先开窗，或改用私密邀请。',
+    'near.id': '窗口 {0} · 截至 {1}', 'near.wait': '请在要加入的设备上选择这个编号。',
+    'near.compare': '请对照两屏，核对码不一致请取消。', 'near.pending': '等待管理设备批准。核对码不一致请取消。',
+    'near.match': '两屏核对码一致', 'near.approve': '批准配对', 'near.approved': '已批准，等待对方完成加入。',
+    'near.cancel': '取消附近配对', 'near.closed': '附近配对已关闭。', 'near.error': '窗口已关闭或无法连接。请重新查找，或改用私密邀请。',
+    'near.busy': '已有申请正在办理。请核对两台设备。', 'near.mismatch': '核对码不一致，已关窗，未配对。',
+    'near.unavailable': '附近发现不可用，请改用私密邀请。',
     'group.add': '添加设备', 'group.title': '个人设备组', 'group.loading': '加载中…',
     'group.independent': '独立使用 · 仅本地编辑', 'group.previous': '原组已结束。加入其他组请使用独立目录。',
-    'group.pairing': '当前版本尚未开放配对和同步。',
+    'group.pairing': '核验双方成员身份后，Tailcat 会自动同步。',
+    'group.sync': 'Tailcat · {0}/{1} 台对端在线',
+    'pause.all': '暂停全部', 'pause.lift': '解除全局暂停', 'pause.global': '已全局暂停',
+    'pause.stop': '暂停', 'pause.resume': '恢复', 'pause.device': '{0}设备 {1}',
+    'group.paused': '逐台暂停', 'group.globalOnly': '全局暂停',
+    'pause.help': '暂停不影响名单更新，其他设备仍可转交修改。解除全局暂停后，逐台暂停仍生效。',
+    'pause.held': '已保存。全局暂停仍生效。', 'pause.saved': '已保存同步设置。',
+    'pause.error': '同步已暂停。可在设备页恢复。',
+    'group.members': '当前成员', 'group.adminLabel': '管理设备', 'group.memberLabel': '普通成员',
+    'group.online': '在线', 'group.offline': '离线', 'group.disconnected': '未连接',
+    'group.self': '本机', 'group.conflict': '来源冲突',
+    'group.conflictHelp': '来源冲突。请保留原目录，另用空目录加入。',
+    'group.waiting': '等待与对端核验身份，仍可本地编辑。',
+    'web.err.syncUnavailable': '暂无可同步的设备，请检查配对和网络。仍可本地编辑。',
+    'web.net.offline': '仅本机', 'web.net.ready': 'Tailcat 已就绪',
     'group.create': '创建组并添加设备', 'group.join': '加入已有组',
-    'group.admin': '本机 · 管理设备 · {0} 名成员', 'group.roster': '组 {0}\n名单第 {1} 版 · 成员 {2}',
+    'group.invite': '创建一次性邀请', 'group.cancelInvite': '取消未使用的邀请',
+    'group.invitePlaceholder': '在此粘贴一次性邀请',
+    'group.inviteWarning': '加入会双向合并全部列表、待办、删除、转交历史和机器信息。已经交付的数据无法收回。',
+    'group.invited': '邀请已创建，请通过私密渠道发送。',
+    'group.inviteCancelled': '未使用的邀请已取消。', 'group.joined': '已入组，核验后自动同步。',
+    'group.err.invitation': '邀请无效或无法兑换。',
+    'group.err.used': '邀请已经兑换过。',
+    'group.err.expired': '邀请已过期。',
+    'group.err.cancelled': '邀请已取消。',
+    'group.err.offline': '无法连接签发设备或中继，请检查网络后重试。',
+    'group.pending': '加入中断，请在兑换成功后 24 小时内取回结果。',
+    'group.ackPending': '已加入，尚未确认收到结果。',
+    'group.recover': '取回入组结果', 'group.retryAck': '重试收件确认',
+    'group.recovered': '已取回入组结果。', 'group.ackDone': '收件已确认或结果已清理。',
+    'group.discard': '放弃本次申请',
+    'group.confirmDiscard': '停止取回？对方可能仍登记了本机，请联系管理设备核对登记后再重配。',
+    'group.discarded': '已停止取回，请联系管理设备核对登记。',
+    'group.err.pending': '响应中断，请重试取回或确认。',
+    'group.err.gone': '无可取回的结果。超过 24 小时请联系管理设备核对登记后再重配。',
+    'group.err.proof': '无法核实签发设备或本次申请，请核对原签发设备后重试。',
+    'group.err.grouped': '此副本已有组历史，请使用独立目录加入。',
+    'group.err.notAdmin': '只有现任管理设备可以签发邀请或批准配对。',
+    'group.admin': '本机 · 管理设备 · {0} 名成员', 'group.member': '本机 · 普通成员 · {0} 名成员', 'group.roster': '组 {0}\n名单第 {1} 版 · 成员 {2}',
     'group.end': '结束组', 'group.confirm': '确认结束该组？将保留本地待办和历史。',
     'group.accept': '确认结束', 'group.cancel': '取消', 'group.cancelled': '已取消，组未变更。',
     'group.created': '已创建组。', 'group.ended': '组已结束，已保留本地待办和历史。',
@@ -169,20 +265,22 @@ const I18N = {
     'web.empty.unnamed': '（未命名）', 'web.action.deleteList': '删除列表',
     'web.confirm.deleteList': '删除列表「{0}」？', 'web.err.deleteList': '删除列表失败：{0}',
     'web.nodes.empty': '（暂无同步记录）', 'web.nodes.self': ' · 本机',
+    'web.nodes.sync': '同步隧道', 'web.nodes.verify': '名单验证隧道', 'web.nodes.candidates': '公网候选地址',
     'web.list.untitled': 'Todo', 'web.empty.filtered': '没有匹配的待办',
     'web.empty.none': '这里还没有待办', 'web.empty.clearHint': '试试清除搜索或切换筛选',
     'web.empty.addHint': '按 N 新建一条',
     'web.aria.complete': '完成 {0}', 'web.aria.uncomplete': '取消完成 {0}',
     'web.err.update': '更新失败：{0}', 'web.empty.title': '（空）',
     'web.prio.title': '设置优先级 P0（最高）– P3', 'web.aria.priority': '优先级',
-    'web.err.priority': '更新优先级失败：{0}', 'web.origin.title': '最后修改来自 {0}',
+    'web.err.priority': '更新优先级失败：{0}', 'web.origin.title': '最后修改来自 {0} · 点击查看历史',
+    'web.origin.history': '操作历史', 'web.origin.none': '（该项暂无操作）', 'web.origin.time': '时间', 'web.origin.id': '操作', 'web.origin.source': '来源', 'web.origin.addresses': '地址',
     'web.action.delete': '删除', 'web.aria.delete': '删除 {0}',
     'web.err.delete': '删除失败：{0}',
-    'web.footer.self': '本机: ', 'web.footer.peers': 'peers: ',
+    'web.footer.self': '本机：', 'web.footer.peers': '对端：',
     'web.footer.warnings': 'warnings: ',
     'web.footer.tz': '时区', 'web.nodes.tz': '时区',
     'web.aria.editTitle': '编辑标题', 'web.err.editTitle': '修改标题失败：{0}',
-    'web.msg.synced': '已触发同步', 'web.err.sync': '同步失败：{0}',
+    'web.msg.synced': '已请求同步', 'web.err.sync': '同步失败：{0}',
     'web.msg.selectFirst': '请先选择一条待办（J / K）',
     'web.err.generic': '{0}失败：{1}',
     'web.err.addTodo': '添加待办失败：{0}', 'web.err.addList': '新建列表失败：{0}',
@@ -368,6 +466,7 @@ async function load() {
     state.info = h;
     state.sync = s;
     state.nodes = n;
+    if (deviceDialog.open) renderDeviceSync();
     if (state.current && !state.lists.some((x) => x.id === state.current)) state.current = '';
     if (!state.current && state.lists.length) state.current = state.lists[0].id;
     safeSet(CURRENT_KEY, state.current);
@@ -444,6 +543,49 @@ function renderLists() {
   }
 }
 
+async function openOriginHistory(target, label) {
+  const dlg = $('#origin-dialog');
+  const title = $('#origin-title');
+  const body = $('#origin-body');
+  title.textContent = tr('web.origin.history') + (label ? ' · ' + label : '');
+  body.replaceChildren();
+  const loading = document.createElement('div');
+  loading.className = 'meta';
+  loading.textContent = tr('tui.status.loading');
+  body.append(loading);
+  dlg.showModal();
+  try {
+    const page = await api('/origins?target=' + encodeURIComponent(target));
+    body.replaceChildren();
+    if (!page.entries || !page.entries.length) {
+      const empty = document.createElement('div');
+      empty.className = 'meta';
+      empty.textContent = tr('web.origin.none');
+      body.append(empty);
+      return;
+    }
+    for (const e of page.entries) {
+      const row = document.createElement('div');
+      row.className = 'origin-history-row';
+      const dt = new Date(e.wall || 0);
+      const stamp = isNaN(dt.getTime()) ? String(e.wall || '') : formatLocal(dt.toISOString());
+      const host = e.hostname || e.node || '';
+      const details = [host, e.platform, e.username && ('user:' + e.username), e.account,
+        ...(e.ips || []), e.sync_ip && (tr('web.nodes.sync') + ': ' + e.sync_ip),
+        e.verify_ip && (tr('web.nodes.verify') + ': ' + e.verify_ip),
+        e.candidates && e.candidates.length && (tr('web.nodes.candidates') + ': ' + e.candidates.join(', '))].filter(Boolean);
+      row.textContent = stamp + ' · ' + e.id + ' · ' + details.join(' · ');
+      body.append(row);
+    }
+  } catch (err) {
+    body.replaceChildren();
+    const failed = document.createElement('div');
+    failed.className = 'meta';
+    failed.textContent = err.message;
+    body.append(failed);
+  }
+}
+
 function renderNodes() {
   const nodesBox = $('#nodes');
   nodesBox.replaceChildren();
@@ -470,12 +612,15 @@ function renderNodes() {
     const selfNode = state.nodes.self && state.nodes.self.node;
     const isSelf = n.node === selfNode;
     host.className = 'host' + (isSelf ? ' self' : '');
-    host.textContent = (n.hostname || n.node.slice(0, 8)) + (isSelf ? tr('web.nodes.self') : '');
+    host.textContent = originLabel(n) + (isSelf ? tr('web.nodes.self') : '');
     const meta = document.createElement('div');
     meta.className = 'meta';
     const parts = [n.ips && n.ips[0], n.account, n.platform, n.username && ('user:' + n.username)];
+    if (n.sync_ip) parts.push(tr('web.nodes.sync') + ': ' + n.sync_ip);
+    if (n.verify_ip) parts.push(tr('web.nodes.verify') + ': ' + n.verify_ip);
+    if (n.candidates && n.candidates.length) parts.push(tr('web.nodes.candidates') + ': ' + n.candidates.join(', '));
     const peers = (state.sync && state.sync.peers) || [];
-    const peer = peers.find((p) => p.hostname === n.hostname);
+    const peer = peers.find((p) => p.node === n.node);
     const rtt = rttLabel(peer);
     if (rtt) parts.push(rtt);
     meta.textContent = parts.filter(Boolean).join(' · ');
@@ -586,11 +731,15 @@ function renderTodos() {
     const targetNode = state.nodes && state.nodes.targets ? state.nodes.targets[t.id] : null;
     if (targetNode) {
       const info = known.find((n) => n.node === targetNode);
-      const label = info ? (info.hostname || info.node.slice(0, 8)) : targetNode.slice(0, 8);
+      const label = info ? originLabel(info) : targetNode;
       const origin = document.createElement('span');
       origin.className = 'origin';
       origin.textContent = '~' + label;
       origin.title = tr('web.origin.title', label);
+      origin.tabIndex = 0;
+      origin.setAttribute('role', 'button');
+      origin.onclick = (e) => { e.stopPropagation(); openOriginHistory(t.id, label); };
+      origin.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openOriginHistory(t.id, label); } };
       meta.append(origin);
     }
 
@@ -621,25 +770,34 @@ function renderFooter() {
   if (!state.info) return;
   const net = state.info.net || {};
   const sn = state.nodes && state.nodes.self ? state.nodes.self : null;
-  const selfParts = [net.hostname, net.state];
+  const selfParts = [net.hostname, tr(net.state === 'ready' ? 'web.net.ready' : 'web.net.offline')];
   if (sn) {
     if (sn.ips && sn.ips.length) selfParts.push(sn.ips[0]);
     if (sn.account) selfParts.push(sn.account);
     if (sn.platform) selfParts.push(sn.platform);
     if (sn.username) selfParts.push('user:' + sn.username);
+    if (sn.sync_ip) selfParts.push(tr('web.nodes.sync') + ': ' + sn.sync_ip);
+    if (sn.verify_ip) selfParts.push(tr('web.nodes.verify') + ': ' + sn.verify_ip);
+    if (sn.candidates && sn.candidates.length) selfParts.push(tr('web.nodes.candidates') + ': ' + sn.candidates.join(', '));
   }
   const peers = (state.sync && state.sync.peers) || [];
   const online = peers.filter((p) => p.online).length;
   const peerDetail = peers
-    .map((p) => p.hostname + (rttLabel(p) ? ' ' + rttLabel(p) : ''))
+    .map((p) => p.node + (p.paused ? ' ' + tr('group.paused') : rttLabel(p) ? ' ' + rttLabel(p) : ''))
     .join(' · ');
   const span1 = document.createElement('span');
   span1.textContent = tr('web.footer.self') + selfParts.filter(Boolean).join(' · ');
   const span2 = document.createElement('span');
-  span2.textContent = tr('web.footer.peers') + online + '/' + peers.length + (peerDetail ? ' (' + peerDetail + ')' : '');
+  span2.textContent = state.sync?.paused_all ? tr('pause.global') : tr('web.footer.peers') + online + '/' + peers.length + (peerDetail ? ' (' + peerDetail + ')' : '');
   const spanTz = document.createElement('span');
   spanTz.textContent = tr('web.footer.tz') + ': ' + TZ;
   footer.append(span1, span2, spanTz);
+  if (peers.some((p) => p.last_error === 'source_conflict')) {
+    const warning = document.createElement('span');
+    warning.className = 'source-conflict';
+    warning.textContent = tr('group.conflictHelp');
+    footer.prepend(warning);
+  }
   if (state.info.warnings && state.info.warnings.length) {
     const span3 = document.createElement('span');
     span3.textContent = tr('web.footer.warnings') + ' ' + state.info.warnings.length;
@@ -701,7 +859,10 @@ async function syncNow() {
     showToast(tr('web.msg.synced'));
     await load();
   } catch (e) {
-    showToast(e.message === 'sync_unavailable' ? tr('group.pairing') : tr('web.err.sync', e.message), 'error');
+    const message = e.message === 'sync_paused' ? tr('pause.error') :
+      e.message === 'source_conflict' ? tr('group.conflictHelp') :
+      e.message === 'sync_unavailable' ? tr('web.err.syncUnavailable') : tr('web.err.sync', e.message);
+    showToast(message, 'error');
   } finally {
     btn.disabled = false;
     btn.classList.remove('spin');
@@ -749,42 +910,273 @@ function openHelp() {
 // a confirmation after a change made by another local client.
 const deviceDialog = $('#device-dialog');
 let deviceGroup = null;
-let endTarget = null;
+let confirmTarget = null;
 let deviceNotice = '';
 let deviceSaving = false;
 let deviceRevision = 0;
+let deviceInviteToken = '';
+let nearbyTargets = null;
+let comparedRequest = null;
+
+function renderNearby(g, admin, canApply) {
+  const w = g?.nearby;
+  const canApprove = admin && !!w?.code && !w.approved;
+  const key = canApprove ? [w.id, w.request, w.code].join('/') : null;
+  if (key !== comparedRequest) $('#nearby-match').checked = false;
+  comparedRequest = key;
+  $('#nearby').hidden = !!confirmTarget || !(admin || canApply || w);
+  $('#nearby-open').hidden = !admin || !!w;
+  $('#nearby-find').hidden = !canApply || !!w;
+  $('#nearby-cancel').hidden = !w;
+  $('#nearby-check').hidden = $('#nearby-approve').hidden = !canApprove;
+  $('#nearby-approve').disabled = !canApprove || !$('#nearby-match').checked || deviceSaving || instanceChanged;
+  $('#nearby-id').hidden = !w;
+  $('#nearby-id').textContent = w ? tr('near.id', w.id.slice(0, 12), new Date(w.expires_at).toLocaleTimeString(jsLang)) : '';
+  $('#nearby-code').hidden = !w?.code || w.approved;
+  $('#nearby-code').textContent = w?.code || '';
+  const note = w?.approved ? 'near.approved' : w?.code ? (admin ? 'near.compare' : 'near.pending') :
+    w ? 'near.wait' : nearbyTargets ? (nearbyTargets.length ? 'near.choose' : 'near.empty') : '';
+  $('#nearby-note').hidden = !note;
+  $('#nearby-note').textContent = note ? tr(note) : '';
+  const results = $('#nearby-results');
+  results.replaceChildren();
+  if (canApply && !w) for (const id of nearbyTargets || []) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.disabled = deviceSaving || instanceChanged;
+    btn.textContent = id.slice(0, 12);
+    btn.setAttribute('aria-describedby', 'device-warning nearby-note');
+    btn.onclick = () => nearbyAction('nearby/apply', { id, confirm: true });
+    results.append(btn);
+  }
+}
+
+async function nearbyAction(action, body) {
+  if (deviceSaving || instanceChanged || confirmTarget) return;
+  ++deviceRevision;
+  deviceSaving = true;
+  deviceNotice = '';
+  nearbyTargets = null;
+  renderDevices();
+  try {
+    const value = await api('/group/' + action, json('POST', body));
+    if (action === 'nearby/browse') nearbyTargets = value;
+    else acceptGroup(value);
+    if (action === 'nearby/cancel') deviceNotice = 'near.closed';
+  } catch (err) {
+    deviceNotice = groupNoticeForError(err);
+  } finally {
+    deviceSaving = false;
+    renderDevices();
+    refreshDevices();
+  }
+}
+
+$('#nearby-find').onclick = () => nearbyAction('nearby/browse', {});
+$('#nearby-open').onclick = () => nearbyAction('nearby/open', { id: deviceGroup.id, version: deviceGroup.version });
+$('#nearby-match').onchange = () => renderDevices();
+$('#nearby-approve').onclick = () => {
+  const w = deviceGroup?.nearby;
+  if (w && $('#nearby-match').checked && comparedRequest === [w.id, w.request, w.code].join('/')) {
+    nearbyAction('approve', { id: w.id, request: w.request, code: w.code, confirm: true });
+  }
+};
+$('#nearby-cancel').onclick = () => {
+  const w = deviceGroup.nearby;
+  nearbyAction('nearby/cancel', { id: w.id, request: w.request || '' });
+};
+
+
+function originLabel(n) {
+  return n.hostname ? n.node + ' · ' + n.hostname : n.node;
+}
+
+async function setPause(shown, target, paused) {
+  if (deviceSaving || instanceChanged || confirmTarget) return;
+  ++deviceRevision;
+  deviceSaving = true;
+  deviceNotice = '';
+  renderDevices();
+  try {
+    const g = await api('/group/pause', json('POST', {
+      id: shown.id, version: shown.version, target, paused,
+    }));
+    acceptGroup(g);
+    deviceNotice = target !== 'all' && g.paused_all ? 'pause.held' : 'pause.saved';
+  } catch (err) {
+    deviceNotice = groupNoticeForError(err);
+  } finally {
+    deviceSaving = false;
+    renderDevices();
+    const btn = target === 'all' ? $('#pause-all') :
+      Array.from(document.querySelectorAll('[data-pause]')).find((b) => b.dataset.pause === target);
+    btn?.focus({ preventScroll: true });
+    refreshDevices();
+    scheduleLoad();
+  }
+}
+
+function renderDeviceSync() {
+  const g = deviceGroup;
+  const members = g?.members || [];
+  const peers = new Map((state.sync?.peers || []).map((p) => [p.member_id, p]));
+  const origins = state.nodes?.nodes || [];
+  const memberList = $('#device-members ul');
+  const originList = $('#device-origins ul');
+  const focused = document.activeElement?.dataset.pause;
+  const toggleAll = $('#pause-all');
+  toggleAll.textContent = tr(g?.paused_all ? 'pause.lift' : 'pause.all');
+  toggleAll.onclick = () => setPause(g, 'all', !g.paused_all);
+  memberList.replaceChildren();
+  originList.replaceChildren();
+  let online = 0;
+  let conflict = false;
+  for (const m of members) {
+    const peer = peers.get(m.id);
+    const self = m.id === g.member_id;
+    const origin = self ? state.nodes?.self : origins.find((n) => n.node === m.node);
+    const row = document.createElement('li');
+    const id = document.createElement('span');
+    id.className = 'identity';
+    id.textContent = origin?.hostname || m.node;
+    const note = document.createElement('span');
+    note.className = 'mono';
+    const role = tr(m.role === 'admin' ? 'group.adminLabel' : 'group.memberLabel');
+    let short = m.id.slice(0, 8);
+    while (short.length < m.id.length && members.some((other) => other !== m && other.id.startsWith(short))) {
+      short = m.id.slice(0, short.length + 1);
+    }
+    note.textContent = [role, short, origin?.hostname && m.node].filter(Boolean).join(' · ');
+    id.append(note);
+    const contact = document.createElement('span');
+    const status = self ? 'self' : m.paused ? 'paused' : g.paused_all ? 'globalOnly' :
+      peer?.last_error === 'source_conflict' ? 'conflict' :
+      peer?.online ? 'online' : peer?.last_ok ? 'offline' : 'disconnected';
+    if (status === 'online') online++;
+    if (peer?.last_error === 'source_conflict') conflict = true;
+    contact.className = 'contact ' + status;
+    contact.textContent = tr('group.' + status);
+    const actions = document.createElement('span');
+    actions.className = 'device-actions';
+    actions.append(contact);
+    if (!self) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.dataset.pause = m.id;
+      btn.textContent = tr(m.paused ? 'pause.resume' : 'pause.stop');
+      btn.setAttribute('aria-label', tr('pause.device', btn.textContent, short));
+      btn.setAttribute('aria-describedby', 'pause-help');
+      btn.disabled = deviceSaving || instanceChanged;
+      btn.onclick = () => setPause(g, m.id, !m.paused);
+      actions.append(btn);
+    }
+    row.append(id, actions);
+    memberList.append(row);
+    if (focused === m.id) actions.querySelector('button')?.focus({ preventScroll: true });
+  }
+  for (const origin of origins) {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.className = 'identity';
+    label.textContent = originLabel(origin);
+    row.append(label);
+    originList.append(row);
+  }
+  $('#device-members').hidden = !members.length || !!confirmTarget;
+  $('#device-origins').hidden = !members.length || !origins.length || !!confirmTarget;
+  $('#device-conflict').hidden = !conflict;
+  const count = members.length - 1;
+  const waiting = !online && !conflict && members.some((m) => m.id !== g.member_id && !m.paused);
+  $('#device-pairing').textContent = g?.paused_all ? tr('pause.global') : count > 0
+    ? tr('group.sync', online, count) + (waiting ? ' · ' + tr('group.waiting') : '')
+    : tr('group.pairing');
+}
 
 function renderDevices() {
+  renderDeviceSync();
   const g = deviceGroup;
   const independent = g?.state === 'independent';
+  const pending = !!g?.pending_join;
+  const canStart = independent && !pending && !g.nearby;
   const active = g?.state === 'active';
+  const admin = active && g.role === 'admin';
   const canEnd = active && g.role === 'admin' && g.members?.length === 1 &&
     g.members[0].id === g.member_id;
   $('#device-title').textContent = tr(active ? 'group.title' : 'group.add');
   $('#device-state').textContent = !g ? tr('group.loading') :
     independent ? tr('group.independent') :
-    canEnd ? tr('group.admin', g.members.length) : tr('group.unavailable');
-  $('#device-roster').hidden = !canEnd;
-  $('#device-roster').textContent = canEnd ?
+    active && admin ? tr('group.admin', g.members.length) :
+    active ? tr('group.member', g.members.length) : tr('group.unavailable');
+  $('#device-roster').hidden = !active;
+  $('#device-roster').textContent = active ?
     tr('group.roster', g.id, g.version, g.member_id.slice(0, 8)) : '';
   $('#device-previous').hidden = !g?.previous_group;
-  $('#device-pairing').hidden = !(independent || canEnd) || !!endTarget;
-  $('#device-create').hidden = !independent;
-  $('#device-join').hidden = !independent;
-  $('#device-end').hidden = !canEnd || !!endTarget;
-  $('#device-confirm').hidden = !endTarget;
-  $('#device-retry').hidden = independent || canEnd || !g;
-  $('#device-notice').textContent = deviceNotice ? tr(deviceNotice) : '';
-  for (const btn of deviceDialog.querySelectorAll('button:not(#device-join)')) {
+  $('#device-pending').hidden = !pending && !g?.ack_pending;
+  $('#device-pending').textContent = tr(pending ? 'group.pending' : 'group.ackPending');
+  $('#device-recover').hidden = (!pending && !g?.ack_pending) || !!confirmTarget;
+  $('#device-recover').textContent = tr(pending ? 'group.recover' : 'group.retryAck');
+  $('#device-discard').hidden = !pending || !!confirmTarget;
+  $('#device-confirm-text').textContent = tr(pending ? 'group.confirmDiscard' : 'group.confirm');
+  $('#device-accept').textContent = tr(pending ? 'group.discard' : 'group.accept');
+  $('#device-pairing').hidden = !(independent || active) || !!confirmTarget;
+  $('#device-warning').hidden = !(canStart || admin || g?.nearby) || !!confirmTarget;
+  $('#device-invitation').readOnly = admin;
+  $('#device-invitation').hidden = !(canStart || (admin && deviceInviteToken)) || !!confirmTarget;
+  $('#device-create').hidden = !canStart;
+  $('#device-join').hidden = !canStart;
+  $('#device-invite').hidden = !admin || !!confirmTarget;
+  $('#device-cancel-invite').hidden = !admin || !!confirmTarget;
+  $('#device-end').hidden = !canEnd || !!confirmTarget;
+  $('#device-confirm').hidden = !confirmTarget;
+  $('#device-retry').hidden = canStart || canEnd || !g || !!confirmTarget;
+  const pauseNotice = deviceNotice.startsWith('pause.');
+  $('#pause-notice').textContent = pauseNotice ? tr(deviceNotice) : '';
+  $('#device-notice').textContent = deviceNotice && !pauseNotice ? tr(deviceNotice) : '';
+  for (const btn of deviceDialog.querySelectorAll('button')) {
     btn.disabled = deviceSaving || instanceChanged && btn.id !== 'device-close';
   }
+  renderNearby(g, admin, canStart && !g.previous_group);
+}
+
+function groupNoticeForError(error) {
+  if (instanceChanged) return 'web.err.replica';
+  const code = error && error.message;
+  if (code === 'group_changed' || code === 'group_exists') return 'group.changed';
+  return ({
+    group_unavailable: 'group.unavailable', nearby_closed: 'near.error', nearby_busy: 'near.busy', nearby_mismatch: 'near.mismatch',
+    nearby_unavailable: 'near.unavailable',
+    source_conflict: 'group.conflictHelp',
+    group_join_pending: 'group.err.pending',
+    group_join_changed: 'group.changed',
+    group_result_gone: 'group.err.gone',
+    group_result_proof: 'group.err.proof',
+    group_invitation: 'group.err.invitation',
+    group_invitation_used: 'group.err.used',
+    group_invitation_expired: 'group.err.expired',
+    group_invitation_cancelled: 'group.err.cancelled',
+    group_invitation_offline: 'group.err.offline',
+    group_already_grouped: 'group.err.grouped',
+    group_not_admin: 'group.err.notAdmin',
+  })[code] || 'group.retryHint';
 }
 
 function acceptGroup(g) {
-  if (endTarget && (g.id !== endTarget.id || g.version !== endTarget.version)) {
-    endTarget = null;
+  if (deviceGroup?.nearby && !g.nearby && !deviceSaving && g.state !== 'unavailable') {
+    deviceNotice = g.version > (deviceGroup.version || 0) ? 'group.joined' : 'near.closed';
+  }
+  if (g.nearby_error && !g.pending_join && !deviceNotice.startsWith('group.err.')) {
+    deviceNotice = groupNoticeForError({ message: g.nearby_error });
+  }
+  if (g.nearby || g.state !== 'independent' || g.pending_join) nearbyTargets = null;
+  if (deviceGroup && (g.id !== deviceGroup.id || g.version !== deviceGroup.version || g.pending_join !== deviceGroup.pending_join)) {
+    deviceInviteToken = '';
+    $('#device-invitation').value = '';
+  }
+  if (confirmTarget && (g.id !== confirmTarget.id || g.version !== confirmTarget.version || g.pending_join !== confirmTarget.pending_join)) {
+    confirmTarget = null;
     deviceNotice = 'group.changed';
   }
+  if (deviceNotice === 'pause.held' && !g.paused_all) deviceNotice = '';
   deviceGroup = g;
   renderDevices();
 }
@@ -797,7 +1189,7 @@ async function refreshDevices() {
     if (revision === deviceRevision) acceptGroup(g);
   } catch (_) {
     if (revision !== deviceRevision) return;
-    endTarget = null;
+    confirmTarget = null;
     deviceNotice = instanceChanged ? 'web.err.replica' : 'group.retryHint';
     acceptGroup({ state: 'unavailable' });
   }
@@ -806,59 +1198,108 @@ async function refreshDevices() {
 function openDevices() {
   if (deviceDialog.open) return;
   deviceNotice = '';
-  deviceGroup = endTarget = null;
+  deviceInviteToken = '';
+  nearbyTargets = comparedRequest = null;
+  deviceGroup = confirmTarget = null;
   renderDevices();
   deviceDialog.showModal();
   refreshDevices();
 }
 
 async function changeGroup(action) {
-  if (deviceSaving || (action === 'end' && !endTarget)) return;
-  const body = endTarget ? { id: endTarget.id, version: endTarget.version, confirm: true } : {};
+  if (deviceSaving || ((action === 'end' || action === 'join/cancel') && !confirmTarget)) return;
+  const retryAck = deviceGroup?.ack_pending;
+  let body = {};
+  if (action === 'end') body = { id: confirmTarget.id, version: confirmTarget.version, confirm: true };
+  if (action === 'join/cancel') body = { pending_join: confirmTarget.pending_join, confirm: true };
+  if (action === 'join') {
+    body = { invitation: $('#device-invitation').value.trim() };
+    if (!body.invitation) {
+      deviceNotice = 'group.inviteWarning';
+      renderDevices();
+      return;
+    }
+  }
   ++deviceRevision;
   deviceSaving = true;
   deviceNotice = '';
   renderDevices();
   try {
     deviceGroup = await api('/group/' + action, json('POST', body));
-    deviceNotice = action === 'create' ? 'group.created' : 'group.ended';
+    nearbyTargets = null;
+    deviceNotice = {
+      create: 'group.created', join: 'group.joined', end: 'group.ended', 'join/cancel': 'group.discarded',
+      recover: retryAck ? 'group.ackDone' : 'group.recovered',
+    }[action];
   } catch (err) {
     deviceGroup = { state: 'unavailable' };
-    deviceNotice = instanceChanged ? 'web.err.replica' :
-      ['group_changed', 'group_exists'].includes(err.message) ? 'group.changed' : 'group.retryHint';
+    deviceNotice = groupNoticeForError(err);
   } finally {
     deviceSaving = false;
-    endTarget = null;
+    deviceInviteToken = '';
+    $('#device-invitation').value = '';
+    confirmTarget = null;
     renderDevices();
     $('#device-close').focus();
     refreshDevices();
   }
 }
 
-function cancelEnd() {
-  endTarget = null;
+function cancelDeviceConfirmation() {
+  confirmTarget = null;
   deviceNotice = 'group.cancelled';
   renderDevices();
-  $('#device-end').focus();
+  $(deviceGroup?.pending_join ? '#device-discard' : '#device-end').focus();
 }
 
 $('#device-open').onclick = openDevices;
 $('#device-close').onclick = () => deviceDialog.close();
 $('#device-retry').onclick = () => { deviceNotice = ''; refreshDevices(); };
 $('#device-create').onclick = () => changeGroup('create');
-$('#device-end').onclick = () => {
-  endTarget = deviceGroup;
+$('#device-join').onclick = () => changeGroup('join');
+$('#device-invite').onclick = async () => {
+  if (deviceSaving) return;
+  deviceSaving = true; renderDevices();
+  try {
+    const invite = await api('/group/invite', json('POST', {}));
+    $('#device-invitation').value = invite.token || '';
+    deviceInviteToken = invite.token || '';
+    deviceNotice = 'group.invited';
+  } catch (e) {
+    deviceNotice = groupNoticeForError(e);
+  } finally { deviceSaving = false; renderDevices(); }
+};
+$('#device-cancel-invite').onclick = async () => {
+  if (deviceSaving) return;
+  deviceSaving = true; renderDevices();
+  try {
+    await api('/group/invite/cancel', json('POST', {}));
+    deviceInviteToken = '';
+    $('#device-invitation').value = '';
+    deviceNotice = 'group.inviteCancelled';
+  }
+  catch (e) { deviceNotice = groupNoticeForError(e); }
+  finally { deviceSaving = false; renderDevices(); }
+};
+$('#device-recover').onclick = () => changeGroup('recover');
+$('#device-discard').onclick = $('#device-end').onclick = () => {
+  confirmTarget = deviceGroup;
   deviceNotice = '';
   renderDevices();
   $('#device-cancel').focus();
 };
-$('#device-cancel').onclick = cancelEnd;
-$('#device-accept').onclick = () => changeGroup('end');
+$('#device-cancel').onclick = cancelDeviceConfirmation;
+$('#device-accept').onclick = () => changeGroup(confirmTarget?.pending_join ? 'join/cancel' : 'end');
 deviceDialog.oncancel = (event) => {
-  if (deviceSaving || endTarget) event.preventDefault();
-  if (!deviceSaving && endTarget) cancelEnd();
+  if (deviceSaving || confirmTarget) event.preventDefault();
+  if (!deviceSaving && confirmTarget) cancelDeviceConfirmation();
 };
-deviceDialog.onclose = () => { ++deviceRevision; $('#device-open').focus(); };
+deviceDialog.onclose = () => {
+  ++deviceRevision;
+  deviceInviteToken = '';
+  $('#device-invitation').value = '';
+  $('#device-open').focus();
+};
 
 // ---- Keyboard shortcuts ---------------------------------------------------
 const SHORTCUTS = {
@@ -985,7 +1426,9 @@ function connect() {
   es.addEventListener('snapshot', scheduleLoad);
   es.addEventListener('snapshot', refreshDevices);
   es.addEventListener('group', refreshDevices);
+  es.addEventListener('group', scheduleLoad);
   es.addEventListener('op', scheduleLoad);
+  es.addEventListener('sync', scheduleLoad);
   es.onopen = () => setConnection('ok', '');
   es.onerror = () => setConnection('degraded', tr('web.conn.degraded'));
 }

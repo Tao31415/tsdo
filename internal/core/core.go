@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -123,20 +124,22 @@ func (c *Core) NodeID() string { return c.state.NodeID }
 func (c *Core) SetNodeInfo(info model.NodeInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.nodeInfo = info
+	info.Node = c.NodeID()
+	c.nodeInfo = info.Clone()
 }
 
 func (c *Core) NodeInfo() model.NodeInfo {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.nodeInfo
+	return c.nodeInfo.Clone()
 }
 
 // NodesView is the cross-machine identity view consumed by the UIs.
 type NodesView struct {
-	Self    model.NodeInfo    `json:"self"`
-	Nodes   []model.NodeInfo  `json:"nodes"`
-	Targets map[string]string `json:"targets"` // entity ID -> last writer node ID
+	Self        model.NodeInfo    `json:"self"`
+	Nodes       []model.NodeInfo  `json:"nodes"`
+	Targets     map[string]string `json:"targets"`      // entity ID -> last writer node ID
+	TargetHosts map[string]string `json:"target_hosts"` // hostname at that write
 }
 
 // Nodes aggregates origin metadata from the op log. It is derived data; no
@@ -146,23 +149,23 @@ func (c *Core) Nodes() NodesView {
 	if self.Node == "" {
 		self.Node = c.NodeID()
 	}
-	view := NodesView{Self: self, Targets: map[string]string{}}
+	view := NodesView{Self: self, Targets: map[string]string{}, TargetHosts: map[string]string{}}
 	byNode := map[string]model.NodeInfo{}
 	latestSeq := map[string]uint64{}
 	bestHLC := map[string]model.HLC{}
 	for _, ops := range c.Log.All() {
 		for _, op := range ops {
-			info := op.Origin()
-			if s, ok := latestSeq[info.Node]; !ok || op.Seq >= s {
-				byNode[info.Node] = info
-				latestSeq[info.Node] = op.Seq
+			if s, ok := latestSeq[op.Node]; !ok || op.Seq >= s {
+				byNode[op.Node] = op.Origin()
+				latestSeq[op.Node] = op.Seq
 			}
 			if op.Target == "" {
 				continue
 			}
 			if h, ok := bestHLC[op.Target]; !ok || op.HLC.Compare(h) > 0 {
 				bestHLC[op.Target] = op.HLC
-				view.Targets[op.Target] = info.Node
+				view.Targets[op.Target] = op.Node
+				view.TargetHosts[op.Target] = op.Hostname
 			}
 		}
 	}
@@ -195,20 +198,23 @@ func (c *Core) Vector() model.VectorClock {
 func (c *Core) Mutate(kind model.OpKind, target string, fields map[string]any) (model.Op, error) {
 	c.mu.Lock()
 	seq := c.Log.LastSeq(c.state.NodeID) + 1
-	info := c.nodeInfo
+	info := c.nodeInfo.Clone()
 	op := model.Op{
-		ID:       fmt.Sprintf("%s:%d", c.state.NodeID, seq),
-		Node:     c.state.NodeID,
-		Seq:      seq,
-		HLC:      c.Clock.Now(),
-		Kind:     kind,
-		Target:   target,
-		Fields:   fields,
-		IPs:      append([]string{}, info.IPs...),
-		Hostname: info.Hostname,
-		Account:  info.Account,
-		Platform: info.Platform,
-		Username: info.Username,
+		ID:         fmt.Sprintf("%s:%d", c.state.NodeID, seq),
+		Node:       c.state.NodeID,
+		Seq:        seq,
+		HLC:        c.Clock.Now(),
+		Kind:       kind,
+		Target:     target,
+		Fields:     fields,
+		IPs:        info.IPs,
+		Hostname:   info.Hostname,
+		Account:    info.Account,
+		Platform:   info.Platform,
+		Username:   info.Username,
+		SyncIP:     info.SyncIP,
+		VerifyIP:   info.VerifyIP,
+		Candidates: info.Candidates,
 	}
 	if err := c.Log.Append(op); err != nil {
 		c.mu.Unlock()
@@ -232,8 +238,48 @@ func (c *Core) publish(op model.Op) {
 }
 
 type ReceiveResult struct {
-	Applied int
-	Gaps    map[string][2]uint64
+	Conflict bool
+	Applied  int
+	Gaps     map[string][2]uint64
+}
+
+// Never prefer one of two observed versions of a sequence, including
+// out-of-order copies and records returned to their own origin. Comparing
+// serialized values treats JSON numbers and locally built integers alike.
+func sameOp(a, b model.Op) bool {
+	if a.HLC.Node == "" {
+		a.HLC.Node = a.Node
+	}
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+func (c *Core) conflictLocked(ops []model.Op) bool {
+	type position struct {
+		node string
+		seq  uint64
+	}
+	seen := make(map[position]int, len(ops))
+	for i, op := range ops {
+		k := position{op.Node, op.Seq}
+		if prior, ok := seen[k]; ok && !sameOp(ops[prior], op) {
+			return true
+		}
+		seen[k] = i
+		if old, ok := c.pending[op.Node][op.Seq]; ok && !sameOp(old, op) {
+			return true
+		}
+		if op.Seq <= c.vc[op.Node] {
+			if old, ok := c.Log.At(op.Node, op.Seq); !ok || !sameOp(old, op) {
+				return true
+			}
+		} else if op.Node == c.state.NodeID {
+			// Another replica claims an operation we have never issued.
+			return true
+		}
+	}
+	return false
 }
 
 // ReceiveOps merges remote ops. Ops must be contiguous per node; ops that
@@ -244,8 +290,9 @@ func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 	var applied []model.Op
 	now := time.Now().UnixMilli()
 	const skew = int64(5 * 60 * 1000)
+	valid := make([]model.Op, 0, len(ops))
 	for _, op := range ops {
-		if !opstore.ValidNode(op.Node) || op.Seq == 0 || op.Node == c.state.NodeID {
+		if !opstore.ValidNode(op.Node) || op.Seq == 0 {
 			continue
 		}
 		if op.HLC.Wall > now+skew {
@@ -265,6 +312,14 @@ func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 		if op.ID == "" {
 			op.ID = fmt.Sprintf("%s:%d", op.Node, op.Seq)
 		}
+		valid = append(valid, op)
+	}
+	// Reject the whole batch before appending, publishing or draining gaps.
+	if c.conflictLocked(valid) {
+		c.mu.Unlock()
+		return ReceiveResult{Conflict: true}
+	}
+	for _, op := range valid {
 		cur := c.vc[op.Node]
 		if op.Seq <= cur {
 			continue

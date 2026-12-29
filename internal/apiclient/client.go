@@ -39,6 +39,9 @@ type Health struct {
 }
 
 type PeerStatus struct {
+	Paused   bool   `json:"paused,omitempty"`
+	MemberID string `json:"member_id,omitempty"`
+	Node     string `json:"node"`
 	Hostname string `json:"hostname"`
 	Online   bool   `json:"online"`
 	LastOK   string `json:"last_ok"`
@@ -48,24 +51,29 @@ type PeerStatus struct {
 }
 
 type SyncStatus struct {
-	Node     string       `json:"node"`
-	Interval string       `json:"interval"`
-	Peers    []PeerStatus `json:"peers"`
+	PausedAll bool         `json:"paused_all,omitempty"`
+	Node      string       `json:"node"`
+	Interval  string       `json:"interval"`
+	Peers     []PeerStatus `json:"peers"`
 }
 
-type NodeInfo struct {
-	Node     string   `json:"node"`
-	IPs      []string `json:"ips"`
-	Hostname string   `json:"hostname"`
-	Account  string   `json:"account"`
-	Platform string   `json:"platform"`
-	Username string   `json:"username"`
+func (s SyncStatus) Online() int {
+	n := 0
+	for _, p := range s.Peers {
+		if p.Online {
+			n++
+		}
+	}
+	return n
 }
+
+type NodeInfo model.NodeInfo
 
 type Nodes struct {
-	Self    NodeInfo          `json:"self"`
-	Nodes   []NodeInfo        `json:"nodes"`
-	Targets map[string]string `json:"targets"`
+	Self        NodeInfo          `json:"self"`
+	Nodes       []NodeInfo        `json:"nodes"`
+	Targets     map[string]string `json:"targets"`
+	TargetHosts map[string]string `json:"target_hosts"`
 }
 
 func (c *Client) do(method, path string, in, out any) error {
@@ -98,7 +106,10 @@ func (c *Client) do(method, path string, in, out any) error {
 		switch msg {
 		case "group_unavailable":
 			return fmt.Errorf("%s", i18n.T("cli.err.group"))
-		case "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable":
+		case "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
+			"group_invitation", "group_invitation_used", "group_invitation_expired", "group_invitation_cancelled",
+			"group_invitation_offline", "group_already_grouped", "group_not_admin",
+			"group_join_pending", "group_join_changed", "group_result_gone", "group_result_proof":
 			return fmt.Errorf("%s", i18n.T("api."+msg))
 		}
 		return fmt.Errorf("%s %s: %s", method, path, msg)
@@ -212,6 +223,19 @@ func (c *Client) GetNodes() (Nodes, error) {
 	return n, err
 }
 
+func (c *Client) GetOrigins(target, before string) (model.OriginPage, error) {
+	q := url.Values{}
+	if target != "" {
+		q.Set("target", target)
+	}
+	if before != "" {
+		q.Set("before", before)
+	}
+	var page model.OriginPage
+	err := c.do(http.MethodGet, "/origins?"+q.Encode(), nil, &page)
+	return page, err
+}
+
 func (c *Client) SyncNow() error {
 	return c.do(http.MethodPost, "/sync/now", map[string]bool{"ok": true}, nil)
 }
@@ -236,6 +260,37 @@ func (c *Client) EndGroup(shown group.Status) (group.Status, error) {
 	var g group.Status
 	err := c.do(http.MethodPost, "/group/end", map[string]any{
 		"id": shown.ID, "version": shown.Version, "confirm": true,
+	}, &g)
+	return g, err
+}
+
+func (c *Client) CreateInvitation() (group.Invitation, error) {
+	var invite group.Invitation
+	err := c.do(http.MethodPost, "/group/invite", struct{}{}, &invite)
+	return invite, err
+}
+
+func (c *Client) CancelInvitations() error {
+	return c.do(http.MethodPost, "/group/invite/cancel", struct{}{}, nil)
+}
+
+func (c *Client) JoinGroup(token string) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/join", map[string]string{"invitation": token}, &g)
+	return g, err
+}
+
+func (c *Client) RecoverJoin() (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/recover", struct{}{}, &g)
+	return g, err
+}
+
+// CancelJoin discards only the attempt the user confirmed.
+func (c *Client) CancelJoin(shown group.Status) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/join/cancel", map[string]any{
+		"pending_join": shown.PendingJoin, "confirm": true,
 	}, &g)
 	return g, err
 }

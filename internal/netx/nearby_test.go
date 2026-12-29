@@ -1,0 +1,161 @@
+package netx_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/tailscale/tailcat"
+
+	"tsdo/internal/api"
+	"tsdo/internal/apiclient"
+	"tsdo/internal/core"
+	"tsdo/internal/discovery"
+	"tsdo/internal/group"
+	"tsdo/internal/netx"
+	syncer "tsdo/internal/sync"
+	"tsdo/internal/testrelay"
+)
+
+// Inspect the actual announced keys while an existing private group is
+// active. Then lose the first private redemption reply, restart both
+// replicas and recover the single registration with the original proof.
+func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
+	ifs, _ := net.Interfaces()
+	var mdns discovery.MDNS
+	for _, i := range ifs {
+		if i.Flags&net.FlagLoopback != 0 {
+			mdns.Interface = i.Name
+			break
+		}
+	}
+	if mdns.Interface == "" {
+		t.Skip("no loopback")
+	}
+	relay := testrelay.New(t)
+	var lost atomic.Bool
+	start := func(dir string) *replica {
+		c, err := core.Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := group.New(dir, c.NodeID())
+		n := netx.NewTailcat(t.Context(), netx.TailcatConfig{StateDir: dir, Groups: g, DERPMapURL: relay, Discovery: mdns})
+		t.Cleanup(func() { n.Close() })
+		engine := syncer.New(c, n, time.Hour, nil)
+		t.Cleanup(engine.Stop)
+		h := api.New(c, engine, "test", g)
+		h.SetPairing(n)
+		private := h.PairingMux()
+		n.Bind(h.SyncMux(), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/nearby/redeem" && !lost.Swap(true) {
+				rec := httptest.NewRecorder()
+				private.ServeHTTP(rec, r)
+				w.WriteHeader(rec.Code)
+				return
+			}
+			private.ServeHTTP(w, r)
+		}))
+		local := httptest.NewServer(h.LocalMux("test"))
+		t.Cleanup(local.Close)
+		return &replica{apiclient.New(local.URL + "/local/test"), dir, c, g, n, engine}
+	}
+	a, b, c := start(t.TempDir()), start(t.TempDir()), start(t.TempDir())
+	inv := pair(t, a, c)
+	if _, err := a.CreateTodo("", "private", "", 1, ""); err != nil {
+		t.Fatal(err)
+	}
+	av, err := a.OpenNearby(a.groups.Status())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := av.Nearby
+	ids, err := b.BrowseNearby()
+	if err != nil || !slices.Contains(ids, w.ID) {
+		t.Fatal("window missing", err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	entries, err := mdns.Browse(ctx)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(entries, func(e discovery.Entry) bool { return e.ID() == w.ID })
+	if i < 0 {
+		t.Fatal("missing live announcement")
+	}
+	issuer, err := a.net.Pairing(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	private := c.groups.Network().Peers[0].Info
+	for _, addr := range []string{strings.TrimPrefix(issuer, "tailcat:"), private.SyncAddr, private.VerifyAddr} {
+		server, err := tailcat.ParseAddr(tailcat.Addr(addr))
+		if err != nil || server.ServerPublic.Raw32() == entries[i].Server || server.ServerDiscoPublic.Raw32() == entries[i].Disco {
+			t.Fatal("broadcast a persistent service identity")
+		}
+	}
+	pub, _, stop, err := b.net.NearbyClient(t.Context(), w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	for _, route := range []string{"GET /", "GET /web/", "GET /todos", "GET /group", "GET /nodes", "GET /origins", "GET /events", "GET /health", "GET /sync/status", "POST /group/pause", "POST /group/approve", "POST /group/nearby/open", "POST /group/invite", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge", "POST /nearby/redeem", "POST /verify", "POST /verify/challenge", "POST /sync/push", "POST /sync/pull", "POST /sync/range", "POST /shutdown"} {
+		request(t, pub, "http://window", route, nil, 404)
+		request(t, pub, "http://window", strings.Replace(route, " /", " /local/test/", 1), nil, 404)
+	}
+	v, err := b.ApplyNearby(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := *v.Nearby
+	if _, err := c.ApproveNearby(shown, shown.Code); err == nil {
+		t.Fatal("member approved")
+	}
+	if a.groups.Status().Version != 2 || len(b.core.Vector()) != 0 || b.net.Ready() {
+		t.Fatal("admitted prematurely")
+	}
+	q := map[string]any{"id": w.ID, "request": shown.Request, "digest": strings.Repeat("0", 64), "cancel": false}
+	request(t, pub, "http://window", "POST /nearby/check", q, 409)
+	for _, cl := range []*replica{a, b} {
+		data, _ := json.Marshal(cl.groups.Status())
+		for _, secret := range []string{private.VerifyAddr, private.SyncAddr, issuer, inv.Token} {
+			if bytes.Contains(data, []byte(secret)) {
+				t.Fatal("secret in public status")
+			}
+		}
+	}
+	if _, err := a.ApproveNearby(shown, shown.Code); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "nearby redemption interrupted", func() bool {
+		return lost.Load() && a.groups.Status().Version == 3 && b.groups.Status().PendingJoin != ""
+	})
+	if a.groups.Status().Nearby != nil || b.groups.Status().State != group.Independent || len(b.core.Vector()) != 0 {
+		t.Fatal("lost reply granted access")
+	}
+	a.net.Close()
+	b.net.Close()
+	a, b = start(a.dir), start(b.dir)
+	if a.groups.Status().Nearby != nil || b.groups.Status().Nearby != nil {
+		t.Fatal("restarted with active window")
+	}
+	// Production starts the engine at boot. This fixture deliberately
+	// has no background workers until now, so bring up the issuer first.
+	a.engine.Start(t.Context())
+	waitFor(t, "restarted administrator", func() bool { return a.net.Ready() })
+	got, err := b.RecoverJoin()
+	if err != nil || got.Version != 3 || got.AckPending || a.groups.Status().Version != 3 {
+		t.Fatal("recovery did not restore original receipt", err)
+	}
+	b.engine.Start(t.Context())
+	waitFor(t, "authorized sync after recovery", func() bool { return len(b.core.Snapshot().Todos) == 1 })
+}
