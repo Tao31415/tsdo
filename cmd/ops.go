@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"tsdo/internal/apiclient"
 	"tsdo/internal/buildinfo"
 	"tsdo/internal/config"
 	"tsdo/internal/i18n"
@@ -47,7 +47,7 @@ func newInfoCmd() *cobra.Command {
 			fmt.Printf("  state:   %s\n", filepath.Join(cfg.StateDir, "state.json"))
 			fmt.Printf("  ops:     %s\n", filepath.Join(cfg.StateDir, "ops"))
 			fmt.Printf("  logs:    %s\n", filepath.Join(cfg.StateDir, "logs"))
-			fmt.Printf("  tsnet:   %s\n", filepath.Join(cfg.StateDir, "tsnet"))
+			fmt.Printf("  group:   %s\n", filepath.Join(cfg.StateDir, "group"))
 			fmt.Printf("hostname:  %s\n", cfg.Hostname)
 			fmt.Printf("local:     %s\n", cfg.LocalURL())
 			fmt.Printf("sync:      port=%d interval=%s\n", cfg.SyncPort, cfg.SyncInterval)
@@ -60,7 +60,11 @@ func newInfoCmd() *cobra.Command {
 					fmt.Printf("node:      %s\n", st.NodeID)
 				}
 			}
-			if proc.Healthy(cfg.LocalURL()) {
+			bound, err := proc.Probe(context.Background(), cfg.StateDir, cfg.LocalURL())
+			if err != nil {
+				return err
+			}
+			if bound != "" {
 				fmt.Printf("server:    %s\n", i18n.T("cli.server.running"))
 			} else {
 				fmt.Printf("server:    %s\n", i18n.T("cli.server.notRunning"))
@@ -84,35 +88,10 @@ func newStopCmd() *cobra.Command {
 	}
 }
 
-// stopServer asks the daemon at cfg.LocalURL() to exit. When strict is false
-// it only warns on failure, for update/uninstall best-effort cleanup.
-func stopServer(cfg config.Config, strict bool, wait time.Duration) error {
-	url := cfg.LocalURL()
-	if !proc.Healthy(url) {
-		if strict {
-			return fmt.Errorf("%s", i18n.T("cli.server.notRunningAt", url))
-		}
-		return nil
-	}
-	if err := apiclient.New(url).Shutdown(); err != nil {
-		if strict {
-			return err
-		}
-		fmt.Fprintf(os.Stderr, "%s\n", i18n.T("cli.warn.stopFailed", err))
-		return nil
-	}
-	deadline := time.Now().Add(wait)
-	for time.Now().Before(deadline) {
-		if !proc.Healthy(url) {
-			return nil
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if strict {
-		return fmt.Errorf("%s", i18n.T("cli.err.stopTimeout", wait))
-	}
-	fmt.Fprintf(os.Stderr, "%s\n", i18n.T("cli.warn.stopTimeout", wait))
-	return nil
+// An absent service is acceptable for update and uninstall. An ambiguous
+// result or a failed shutdown always aborts the operation.
+func stopServer(cfg config.Config, required bool, wait time.Duration) error {
+	return proc.Stop(cfg.StateDir, cfg.LocalURL(), required, wait)
 }
 
 func newUninstallCmd() *cobra.Command {
@@ -125,7 +104,11 @@ func newUninstallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
 			if !yes {
-				fmt.Print(i18n.T("cli.uninstall.prompt", cfg.StateDir))
+				prompt := "cli.uninstall.prompt"
+				if keepData {
+					prompt = "cli.uninstall.keepPrompt"
+				}
+				fmt.Print(i18n.T(prompt, cfg.StateDir))
 				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 				switch strings.ToLower(strings.TrimSpace(answer)) {
 				case "y", "yes":
@@ -138,8 +121,8 @@ func newUninstallCmd() *cobra.Command {
 				return err
 			}
 			if !keepData {
-				if err := os.RemoveAll(cfg.StateDir); err != nil {
-					return fmt.Errorf("remove state dir: %w", err)
+				if err := proc.RemoveStopped(cfg.StateDir, cfg.LocalURL()); err != nil {
+					return err
 				}
 				fmt.Println(i18n.T("cli.uninstall.removed", cfg.StateDir))
 			} else {

@@ -1,5 +1,9 @@
 # Sync protocol
 
+The working tree serves only loopback HTTP (T02). The replication algorithm
+below is exercised by local integration tests. See the approved
+[Tailcat design](tailcat.md) for future network authorization.
+
 ## Operation log
 
 An op is the unit of replication:
@@ -13,11 +17,11 @@ An op is the unit of replication:
   "kind": "todo.update",
   "target": "019b...",
   "fields": {"done": true},
-  "ips": ["100.79.227.73"],
-  "hostname": "ubuntu24",
-  "account": "Tao31415@github",
+  "ips": ["192.0.2.1"],
+  "hostname": "device-a",
+  "account": "test@example.invalid",
   "platform": "linux",
-  "username": "tao"
+  "username": "user-a"
 }
 ```
 
@@ -31,22 +35,12 @@ An op is the unit of replication:
 
 ## Origin metadata
 
-Every op carries the identity of the machine that created it, so cross-machine
-information travels with the data instead of being stored separately:
-
-| Field | Source |
-| --- | --- |
-| `ips` | Tailscale IPs from the node's LocalAPI status |
-| `hostname` | Tailscale hostname (falls back to the configured `--hostname`) |
-| `account` | Tailscale login name (`UserProfile.LoginName` of the node's user) |
-| `platform` | Tailscale node OS (`linux`, `windows`, `macOS`, …), else `runtime.GOOS` |
-| `username` | Local OS user (`os/user.Current()`) |
-
-The server stamps these on each local `Mutate` (`core.SetNodeInfo`), and
-recipients store them verbatim in their own op log. `GET /nodes` aggregates the
-latest origin per node plus a `targets` map (entity ID → last writer node) used
-by the TUI and web UI. Older ops without these fields remain valid; all origin
-fields are optional.
+The example above represents a legacy op. Upgrades preserve the historical
+`ips`, `account`, `hostname`, `platform` and `username` values. New offline ops
+carry the configured hostname, host platform and local username. They have
+no login account or tunnel IP. `GET /nodes` aggregates the latest origin per
+node and a `targets` map from entity ID to last writer. Operations never
+contain group membership or connection credentials.
 
 ## Merge rule
 
@@ -74,14 +68,28 @@ chronological order.
 
 ## Vector clocks
 
-`vector[node] = highest contiguous seq applied from node`. A vector diff tells
-a peer exactly which ops it is missing. Ops arriving out of order are buffered;
-when the missing sequence arrives, the buffer is drained in order. Gaps are
-also reported back to the sender, which refills them with `/sync/range`.
+`vector[node]` records the highest contiguous sequence applied from that
+origin. This assumes each origin has one writer. Two copies of a state
+directory can produce different ops with the same ID and identical vectors.
+
+The [receiver](../internal/core/core.go#L268-L305) skips sequences it has
+already applied and buffers up to [10,000 ops per origin](../internal/core/core.go#L21)
+in memory. In the [out-of-order delivery test](../internal/core/core_test.go#L46-L87),
+op 3 arrives first and the receiver reports `gaps[node] = [1, 3]`. This
+inclusive range includes op 3, which is already in the buffer. Op 1 applies
+on arrival. When op 2 arrives, the receiver applies both 2 and 3, so the
+push response reports `applied: 2`. It omits `gaps` when no gaps remain.
+
+For a gap in its own sequence, the sender [reads its local log and pushes
+the range again](../internal/sync/engine.go#L199-L213). Other origins can
+catch up on later vector exchanges. The engine serves `/sync/range` but
+does not call it for this refill.
 
 ## HTTP endpoints
 
-All endpoints use POST with a JSON body. The tailnet mux exposes:
+The three [replication endpoints](../internal/sync/handler.go#L10-L60) accept
+JSON via POST on the isolated test router only. Each handler reads up to 8 MiB
+from the request body and returns HTTP 400 on a decoding error.
 
 | Endpoint | Request | Response |
 | --- | --- | --- |
@@ -89,36 +97,73 @@ All endpoints use POST with a JSON body. The tailnet mux exposes:
 | `/sync/push` | `{node, ops[]}` | `{node, vector, applied, gaps}` |
 | `/sync/range` | `{node, from, to}` | `{node, vector, ops[]}` |
 
-The local mux exposes CRUD (`/lists`, `/todos`), `GET /events` (SSE: initial
-snapshot then `op` events, 25s keepalive), `GET /health`,
-`GET /nodes` (origin metadata / cross-machine info), `GET /sync/status` (each peer includes `rtt_us` / `rtt_ms` measured on the
-last successful pull), `POST /sync/now` and `POST /shutdown`.
+Pull and range responses contain at most [500 ops](../internal/sync/engine.go#L23).
+Range reads one origin's [inclusive interval](../internal/opstore/log.go#L195-L211)
+and has no truncation flag. The push handler accepts the decoded batch
+without a separate op-count limit.
 
-## Sync cycle
+The [local routes](../internal/api/api.go#L87-L132) serve Web, lists,
+todos, health, node metadata and sync status. The event stream starts with
+a snapshot, carries `op` and `group` events and sends a keepalive every
+25 seconds. `POST /sync/now` returns 503 while the engine is unavailable.
 
-- **Immediate push**: after every local mutation, the engine fans the op out
-  to all peers discovered via `netx.Net.Peers`, trying DNS name then each IP.
-- **Anti-entropy**: every interval (default 5s, plus `POST /sync/now`), for
-  each peer: `/sync/pull` with our vector → apply returned ops → compute ops
-  the peer lacks from its returned vector → `/sync/push` in batches of up to
-  500, refilling any reported gaps. Failures per peer are recorded and shown
-  in `tsdo status`.
+## Device group
+
+All paths here require the verified instance prefix. No invitation or
+pairing endpoint is enabled. The [handlers](../internal/api/group.go)
+accept one JSON object of up to 4096 bytes with no extra or repeated fields.
+
+| Request | Result |
+| --- | --- |
+| `GET /group` | 200 with state `independent`, `active` or `unavailable`. An ended group reports `previous_group: true` without an active member. |
+| `POST /group/create` with `{}` | 201 with a new group ID, roster version 1, role `admin`, the local member ID and one roster entry. Repeated creation returns 409. |
+| `POST /group/end` with `{"id":"…","version":1,"confirm":true}` | 200 with independent status. Send the exact ID and version displayed before confirmation. Cancellation sends no request. |
+
+Malformed input returns 400. A missing match or declined confirmation
+returns 409. An unverifiable record or an unconfirmed save returns 503.
+Read status again after an uncertain outcome. A `group` event has an empty
+object as its payload. Clients fetch current state without changing the
+target of an outstanding confirmation.
+
+## Local instance binding
+
+In the working tree, `GET /local/instance` returns a fresh, non-secret
+routing ID on every server start. The CLI and TUI compare it with the ID
+in the selected directory while its writer holds the OS lock. All their
+requests use `/local/{id}` followed by the route above. Local writes,
+including `POST /local/{id}/shutdown`, require this prefix. Bare local
+writes and requests to a different instance receive HTTP 412. Unprefixed
+read probes such as `GET /health` remain available. Opening `/web/` redirects to the current
+instance. Reopen it after restart. Group reads also require the prefix.
+
+A successful shutdown requires the listener to refuse connections and the
+writer lock to be free. A timeout, redirect, unexpected reply or another
+writer aborts the operation. Deletion rechecks the port, directory and
+standalone state, then renames the directory before removing its contents.
+Only standalone directories and verified ended groups are eligible.
+Active or unverifiable group state blocks deletion even with `--yes`.
+
+## Sync cycle in the engine
+
+- **[Immediate push](../internal/sync/engine.go#L222-L259)** sends each new
+  local op to all discovered peers, trying the DNS name and then each IP by
+  default. It attempts at most one extra refill batch and ignores errors
+  from that refill.
+- **[Anti-entropy](../internal/sync/engine.go#L102-L125)** runs when the engine starts
+  and every 5 seconds by default. `SyncNow` queues a cycle. Multiple
+  requests can share one pending cycle.
+
+For each [peer address attempted](../internal/sync/engine.go#L168-L220), the
+engine pulls once, even if the response reports `truncated`. It applies the
+returned ops and uses the peer's vector to select outgoing ops. Up to 40
+iterations follow, each with a push of at most 500 ops and, if needed,
+one refill batch of up to 500 ops. A failed push or refill ends that
+address attempt. If all addresses fail, the engine records the last error.
 
 A successful contact marks a peer online if it happened within three sync
 intervals.
 
 ## Peer discovery
 
-The full build reads peers from the embedded node's LocalAPI; the lite build
-reads it from system `tailscaled`. Both filter for hostnames starting with
-`tsdo-` (`netx.HostnamePrefix`), so unrelated tailnet devices are ignored.
-Set `TSDO_PEER_PREFIX` (a comma-separated list of allowed prefixes) on all
-nodes when hostnames use a different convention, or they will not find each
-other.
-
-Every tsdo node uses the same configured sync port (default 8421). A new node
-starts with an empty log and pulls history from peers, so at least one peer
-must be online and reachable. When two instances share a network namespace,
-override the dial target with `TSDO_PEER_HOST` / `TSDO_PEER_PORT` and the
-listener with `TSDO_SYNC_BIND`. Pulls are capped at 500 ops per round; with the
-default 5s interval, a large history converges over several rounds.
+T02 does not discover peers. The v0.1.4 release used the Tailscale peer
+list. Membership in a local group never starts that discovery process.

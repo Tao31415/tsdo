@@ -59,7 +59,7 @@ func Default() Config {
 	return cfg
 }
 
-// sanitize turns an arbitrary machine hostname into a valid tsnet/DNS label.
+// sanitize turns an arbitrary machine hostname into a short device label.
 func sanitize(s string) string {
 	s = strings.ToLower(s)
 	var b strings.Builder
@@ -95,7 +95,6 @@ func (c Config) EnsureDirs() error {
 		c.StateDir,
 		filepath.Join(c.StateDir, "ops"),
 		filepath.Join(c.StateDir, "logs"),
-		filepath.Join(c.StateDir, "tsnet"),
 	} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err

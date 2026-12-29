@@ -16,8 +16,14 @@
 /ops/
 /logs/
 /tsnet/
+/group/
+# Group credentials may also live under a custom --state-dir.
+**/group/replica.key
+group.json
+.tsdo-group-*/
 *.log
 start.lock
+server.lock
 
 # Editor / tool local settings
 /.qoder/

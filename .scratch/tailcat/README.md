@@ -1,0 +1,67 @@
+# Tailcat 免登录同步 · 任务划分
+
+[首版规格](spec.md) · [53 条验收记录](acceptance.md) · [已确认设计与验收原文](../../docs/tailcat.md) · [术语表](../../GLOSSARY.md)
+
+基线为 tsdo v0.1.4（6cb6db9）。仅在本地跟踪。T01、T02 已完成，剩余 21 项。下一项为 [T03 用一次性普通邀请加入已有组](issues/03-ordinary-invitation.md)。选择一项时只看其直接前置，不必等所有较小编号完成。每项都交付可演示的行为、相应的三端双语交互和测试。
+
+## 任务与直接依赖
+
+| 编号 | 交付行为 | 直接前置 | 负责验收 |
+| --- | --- | --- | --- |
+| [T01](issues/01-local-replica.md) | **已完成**。核实本地副本。端口指向其他目录时拒绝操作，停服或组状态不明时保留数据。 | 无 | [S29](../../docs/tailcat.md#s29)、[S53](../../docs/tailcat.md#s53) |
+| [T02](issues/02-create-group.md) | **已完成**。离线启动并显式建组。升级、浏览均不建组，能创建或结束单设备组，重启保留数据和角色。 | [T01](issues/01-local-replica.md) | 单机步骤，整体验收归 [T03](issues/03-ordinary-invitation.md) |
+| [T03](issues/03-ordinary-invitation.md) | 用普通邀请加入。两端提示合并范围，一次兑换只增一人，已入组副本拒绝并组，多人组管理设备不得直接退出。 | [T02](issues/02-create-group.md) | [S01](../../docs/tailcat.md#s01)、[S11](../../docs/tailcat.md#s11)、[S28](../../docs/tailcat.md#s28)、[S32](../../docs/tailcat.md#s32) |
+| [T04](issues/04-redemption-result.md) | 取回中断的兑换结果。区分未用邀请与已成功的申请，重启和重试不重复授权。 | [T03](issues/03-ordinary-invitation.md) | [S33](../../docs/tailcat.md#s33)、[S34](../../docs/tailcat.md#s34) |
+| [T05](issues/05-authorized-sync.md) | 让两台已配对设备互传待办。独立验证名单，授权后仅开放同步协议，重启可再次同步。 | [T03](issues/03-ordinary-invitation.md) | [S37](../../docs/tailcat.md#s37)、[S38](../../docs/tailcat.md#s38) |
+| [T06](issues/06-offline-member.md) | 让新旧成员在管理设备离线时首次互联。识别来源冲突，允许正常的历史转交。 | [T05](issues/05-authorized-sync.md) | [S02](../../docs/tailcat.md#s02)、[S27](../../docs/tailcat.md#s27)、[S36](../../docs/tailcat.md#s36) |
+| [T07](issues/07-nearby-pairing.md) | 在附近设备中配对。限时发现，比对两屏核对码，管理设备批准后合并。 | [T05](issues/05-authorized-sync.md) | [S30](../../docs/tailcat.md#s30)、[S31](../../docs/tailcat.md#s31) |
+| [T08](issues/08-origin-info.md) | 查看操作来源。区分两种隧道 IP 和公网候选地址，保留旧机器信息，离线仍能写入。 | [T05](issues/05-authorized-sync.md) | [S47](../../docs/tailcat.md#s47)、[S48](../../docs/tailcat.md#s48) |
+| [T09](issues/09-pause.md) | 按设备或全局暂停同步。重启保留两层设置，暂停期间继续执行名单变更。 | [T06](issues/06-offline-member.md) | [S45](../../docs/tailcat.md#s45) |
+| [T10](issues/10-reconnect.md) | 断网后自动补齐历史。验收直连、中继、跨网重连及 10 台设备分批恢复。 | [T07](issues/07-nearby-pairing.md)、[T09](issues/09-pause.md) | [S39](../../docs/tailcat.md#s39)、[S49](../../docs/tailcat.md#s49) |
+| [T11](issues/11-revoke.md) | 移除设备。采用新名单即断开旧连接，按证据显示资格，允许转交已接收的操作。 | [T06](issues/06-offline-member.md) | [S40](../../docs/tailcat.md#s40)、[S41](../../docs/tailcat.md#s41) |
+| [T12](issues/12-roster-ack.md) | 追踪每次移除的名单确认。支持成员代转、跨版本核验和重启后追溯。 | [T11](issues/11-revoke.md) | [S42](../../docs/tailcat.md#s42)、[S43](../../docs/tailcat.md#s43)、[S44](../../docs/tailcat.md#s44) |
+| [T13](issues/13-leave-rejoin.md) | 本机退组并用原目录重配。独立编辑，已移除时取得新身份，证明不足保留原目录。 | [T04](issues/04-redemption-result.md)、[T11](issues/11-revoke.md) | [S23](../../docs/tailcat.md#s23)、[S26](../../docs/tailcat.md#s26) |
+| [T14](issues/14-replace-member.md) | 按指定旧身份替换。支持局域网和远程重配，保留原副本暂停，不继承名单确认。 | [T07](issues/07-nearby-pairing.md)、[T09](issues/09-pause.md)、[T12](issues/12-roster-ack.md)、[T13](issues/13-leave-rejoin.md) | [S24](../../docs/tailcat.md#s24)、[S25](../../docs/tailcat.md#s25)、[S46](../../docs/tailcat.md#s46) |
+| [T15](issues/15-transfer.md) | 双方确认转交管理权。冻结变更、断线续办，原签发端只读交付已生效的结果。 | [T04](issues/04-redemption-result.md)、[T07](issues/07-nearby-pairing.md)、[T11](issues/11-revoke.md) | [S03](../../docs/tailcat.md#s03)、[S04](../../docs/tailcat.md#s04)、[S05](../../docs/tailcat.md#s05)、[S35](../../docs/tailcat.md#s35) |
+| [T16](issues/16-succession.md) | 核验接任记录与连续交接。第三方可代转，缺件补齐后恢复，可信冲突保持阻塞。 | [T09](issues/09-pause.md)、[T13](issues/13-leave-rejoin.md)、[T15](issues/15-transfer.md) | [S06](../../docs/tailcat.md#s06)、[S08](../../docs/tailcat.md#s08)、[S09](../../docs/tailcat.md#s09)、[S10](../../docs/tailcat.md#s10) |
+| [T17](issues/17-rebuild.md) | 遗失管理设备或交接无法完成时显式重建。断开旧组，保留数据与必要核验记录。 | [T16](issues/16-succession.md) | [S07](../../docs/tailcat.md#s07)、[S12](../../docs/tailcat.md#s12) |
+| [T18](issues/18-previous-group.md) | 只从直接前一组迁移。补齐可验证的旧记录，双方确认，先断旧组再带入离线修改。 | [T17](issues/17-rebuild.md) | [S13](../../docs/tailcat.md#s13)、[S14](../../docs/tailcat.md#s14)、[S22](../../docs/tailcat.md#s22) |
+| [T19](issues/19-remote-migration.md) | 在异地核验并迁移。私下传递一次入口，分开计算三个时限，兑换前双方复核。 | [T18](issues/18-previous-group.md) | [S15](../../docs/tailcat.md#s15)、[S16](../../docs/tailcat.md#s16)、[S20](../../docs/tailcat.md#s20) |
+| [T20](issues/20-migration-recovery.md) | 续办或取消中断的迁移。允许离线取消，结果过期后重新核验并替换残留登记。 | [T14](issues/14-replace-member.md)、[T19](issues/19-remote-migration.md) | [S17](../../docs/tailcat.md#s17)、[S18](../../docs/tailcat.md#s18)、[S21](../../docs/tailcat.md#s21) |
+| [T21](issues/21-migration-transfer.md) | 重建后再次转交管理权。接任者能重新核验迁移，不能连接旧组。 | [T19](issues/19-remote-migration.md) | [S19](../../docs/tailcat.md#s19) |
+| [T22](issues/22-safe-uninstall.md) | 按角色安全卸载。保留目录可重装，删除前检查接任记录、组状态与停服结果。 | [T16](issues/16-succession.md) | [S51](../../docs/tailcat.md#s51)、[S52](../../docs/tailcat.md#s52) |
+| [T23](issues/23-release-candidate.md) | 验收单版本升级与发布候选。旧 full 原地升级、lite 手动重装，核对三平台产物和全部场景。 | [T08](issues/08-origin-info.md)、[T10](issues/10-reconnect.md)、[T20](issues/20-migration-recovery.md)、[T21](issues/21-migration-transfer.md)、[T22](issues/22-safe-uninstall.md) | [S50](../../docs/tailcat.md#s50)，汇总全量结果 |
+
+## 如何安排实施
+
+- **先做出双机演示。** T01 → T02 → T03 依次核实副本、建组、办妥入组。此时应能在两端看见同一成员关系。T05 完成后，再演示两台电脑各自离线写入、启用同步、重启后内容一致。T04 的丢响应重试可在 T03 后独立推进。
+- **按可验证的结果分工。** T05 完成后，T06、T07、T08 可分别验证新成员互联、局域网配对和来源展示。T06 之后，暂停与移除可分别推进。T14 做同组替换，T15 做管理权转交，二者没有相互等待关系。
+- **按场景收尾。** T16 完成后，重建迁移与卸载可以分开验收。T19 之后，迁移中断恢复还需 T14 的指定替换，接任后继续办理迁移可以单独推进。T23 汇集所有分支，检查本地候选，不执行发布。
+
+`ready-for-agent` 表示任务范围和验收条件已写清。只有直接前置均完成时才可开工。并行工作时按任务划分责任，同一行为不重复派发。若两项需要改动同一处服务或界面，先约定共用接口和合入顺序。
+
+## 共同验收要求
+
+1. 每个任务从用户可观察行为验收。涉及交互时，同步交付本机接口、CLI、TUI、Web 的中文和英文入口与反馈，包括禁止操作、取消和恢复。仅适用于命令行的进程操作以实际命令验证，三端可见的组状态和权限保持一致。
+2. 复用[已确认的主测试边界](spec.md#testing-decisions)。通过本机 API 驱动隔离副本，涉及传输时接入真实引擎、Tailcat 和本机 DERP/STUN。比较实际权限、名单版本、来源、操作向量与待办内容。否定用例还要核对两端未发生禁止的变更。
+3. 凡是表中 S 编号，都须打开对应原文执行全部分支及反例。每条场景只在一个任务中结项。T02 只负责单机准备，S01 和 S11 均由 T03 结项。模拟网络、旧版测试及设计阶段的临时程序不能替代新版验收。
+4. 已交付的路径保持可运行、可回归。尚未接入的入口不得默认授权、借用旧网络或报告成功。后续任务引入相关入口时补跑下表的交叉用例，避免早期任务等待尚未开发的功能。
+5. 验收只使用隔离目录和合成数据。保留复现步骤、环境、预期、实测差异与脱敏证据。私钥、邀请、完整连接串和真实个人信息不进入材料。只对测试创建的临时目录执行卸载。
+
+## 跨任务复验
+
+| 先验证的行为 | 何时复验 | 需要观察的结果 |
+| --- | --- | --- |
+| T01 的服务归属和停服检查 | T02、T03、T09、T11、T22 各自接入时 | 组状态损坏不能删数据。两个目录指向同一端口，不能用错误身份加入、邀请、暂停、移除、停服或删数据。 |
+| T02 和 T03 的建组选择 | T07 开启发现时 | 只浏览不建组，已发远程邀请不引起附近广播。 |
+| T04 的兑换结果 | T04、T11 均可用时，以及 T15、T19–T21 | 重取结果不恢复已移除的资格。转交不续期，迁移重试不重复登记。 |
+| T05 的远程权限与 T08 的机器信息 | T06–T08 均可用时，以及后续新增本机操作或展示时 | 对端只用本入口协议，广播无机器信息，日志与操作无连接秘密，转交不改来源。 |
+| T09 的暂停与 T11 的移除 | 两项均可用时 | 暂停全部仍执行移除，恢复不会重新授权，已接收的操作仍可转交。 |
+| T15 的冻结与取消 | T14、T15 均可用时，以及 T19、T21 | 普通、替换、迁移邀请和待批请求一并作废，取消不复活。已完成兑换仍按原期限交付。 |
+| T16 的接任证明 | T22 及 T23 | 仅在确认接任后才允许前任按普通成员删除，错误记录、仅有交出记录都不够。 |
+
+以上复验不新增开工依赖。先到的任务覆盖已存在的路径，后到的任务完成组合验证，T23 检查全部结果。
+
+## 验收记录
+
+[场景清单](acceptance.md)按设计顺序记录每条场景的负责项与实测结果。在任务文件勾选已通过的条件，在清单中注明环境、版本、结果和证据。若完整场景依赖后续入口，先核实本项已具备的行为，记录仍待组合验证的步骤，场景继续标为待验。若环境不可用，写明受阻原因和未测分支。T23 只汇总实际结果。

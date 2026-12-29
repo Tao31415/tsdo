@@ -1,12 +1,43 @@
 # tsdo
 
-Local-first todo list that syncs across your devices over Tailscale. One Go
-binary, no central server: each device keeps an append-only operation log and
-replicates it to peers on your tailnet.
+Local-first todo list with a CLI, terminal UI and embedded web UI. Each device
+keeps an append-only operation log. The released v0.1.4 syncs over Tailscale.
+The current development build runs locally while device pairing is in progress.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Features
+## Working tree · T02
+
+The development build runs offline on this machine. Before switching, stop
+the old daemon with its original binary. Use a separate loopback port for
+each state directory. The new daemon keeps your operation log, node ID and
+old `tsnet/` directory. It never opens the old login data. Both build tags
+now use the same local mode. The release instructions below cover v0.1.4.
+
+```sh
+go build -o tsdo .
+./tsdo add "Buy milk"
+./tsdo devices          # inspect without joining or creating anything
+./tsdo devices create   # this device becomes the sole administrator
+./tsdo status
+./tsdo devices end      # confirm with y, or press Enter to cancel
+```
+
+Press `v` in the TUI or select **Add device** on the Web. In the TUI use
+`c` to create, `e` then `y` to end, `n` to cancel and `r` to refresh. Ending
+keeps all local edits. Use a separate directory to join another existing
+group in the future. **Joining, discovery and device sync are unavailable**
+in this build. There is no `login` command or tailnet listener.
+
+Keep `group.json` and `group/replica.key` private and together. If either
+is damaged, local edits still work. Keep the directory and use a compatible
+version to check the records before retrying. Do not delete either file to
+reset the group. `uninstall --keep-data` only stops the service.
+`uninstall --yes` cannot end a group or bypass state and shutdown checks.
+
+## Released v0.1.4
+
+### Features
 
 - CLI, Bubble Tea TUI and embedded web UI. A background **server** owns state;
   UIs attach to its local API.
@@ -24,7 +55,7 @@ replicates it to peers on your tailnet.
   UI detects `navigator.language` and offers an in-app switch. Timestamps are
   stored in UTC and rendered in each device's local timezone.
 
-## Install
+### Install
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Tao31415/tsdo/main/install.sh | sh
@@ -35,14 +66,9 @@ Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
 and `install.sh --lite` for the smaller build. Downloads are verified with
 `checksums.txt` when available.
 
-From source (Go 1.27+):
+To build the development version from source, see [T02](#working-tree--t02).
 
-```sh
-go build -o tsdo .                  # full
-go build -tags lite -o tsdo-lite .  # lite
-```
-
-## Quick start
+### Quick start
 
 ```sh
 tsdo login                 # full build: open the printed URL
@@ -53,10 +79,12 @@ tsdo                       # TUI (alias: tsdo tui)
 tsdo web                   # print/open the web UI
 ```
 
-On a second device in the same tailnet, run `tsdo`; todos appear within one
-5-second sync cycle. No cloud account and no extra setup.
+On the second device, join the same tailnet with `tsdo login` (full) or
+the system Tailscale client (lite), then run `tsdo`. Sync runs every 5 seconds
+by default. Large histories can take several cycles. No separate tsdo account
+is required.
 
-## Commands
+### Commands
 
 | Command | Description |
 | --- | --- |
@@ -78,7 +106,7 @@ TUI keys: `j/k` move, `space` done, `a` add todo, `A` add list, `e` edit,
 `ctrl+r` sync, `q` quit. The TUI language is chosen at startup via `--lang` /
 `TSDO_LANG`; the web UI has an in-app 中/EN switch.
 
-## Configuration
+### Configuration
 
 Environment variables (CLI flags take precedence):
 
@@ -97,13 +125,13 @@ For machines sharing a host (e.g. WSL mirrored networking), override peer
 discovery with `TSDO_PEER_PREFIX`, `TSDO_PEER_HOST`, `TSDO_PEER_PORT` and
 `TSDO_SYNC_BIND`.
 
-## How sync works
+### How sync works
 
 Each mutation appends an op (`node:seq`, HLC, target, fields). Peers pull
 vector-clock diffs and push missing ops; local changes also push immediately.
 Fields merge by HLC, so concurrent edits converge. Details: [Protocol](docs/protocol.md).
 
-### First sync on a new device
+#### First sync on a new device
 
 A fresh device has an empty op log and pulls all history from peers. Before
 adding one, check:
@@ -121,7 +149,7 @@ adding one, check:
   of the receiving machine are rejected with a warning. Keep device clocks
   in sync (NTP).
 
-## Date & time
+### Date & time
 
 - `--due` accepts `YYYY-MM-DD` (treated as **midnight UTC**) or any RFC3339
   timestamp (e.g. `2026-12-20T09:30:00+08:00`). Values are normalized and
@@ -134,6 +162,11 @@ adding one, check:
   op log, so different device languages/timezones cannot cause sync conflicts.
 
 ## Development
+
+After a restart, reopen the TUI or run `tsdo web` again. Local HTTP scripts
+must use the [instance prefix](docs/protocol.md#local-instance-binding)
+for all writes and group requests. See the [architecture](docs/architecture.md),
+[protocol](docs/protocol.md) and [Tailcat design](docs/tailcat.md).
 
 ```sh
 make check          # fmt + vet + tests + both builds

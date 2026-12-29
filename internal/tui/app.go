@@ -23,6 +23,7 @@ const (
 	modeFilter
 	modeConfirmDelete
 	modeAddList
+	modeDevices
 )
 
 var (
@@ -47,6 +48,7 @@ type app struct {
 	syncSt        apiclient.SyncStatus
 	nodes         apiclient.Nodes
 	showNodes     bool
+	devices       devicePanel
 
 	listIdx       int
 	pendingListID string
@@ -167,8 +169,16 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case listCreatedMsg:
 		a.pendingListID = msg.id
 		return a, a.fetchCmd()
+	case groupMsg:
+		a.devices = devicePanel{view: msg.view, note: msg.note, err: msg.err}
+		return a, nil
 	case eventMsg:
 		a.connected = true
+		// Never substitute another group while showing a confirmation.
+		if (msg.typ == "group" || msg.typ == "snapshot") && a.mode == modeDevices && !a.devices.confirm && !a.devices.busy {
+			cmd := a.deviceCmd("refresh")
+			return a, tea.Batch(cmd, waitEvent(a.stream))
+		}
 		return a, tea.Batch(a.fetchCmd(), waitEvent(a.stream))
 	case eventErrMsg:
 		a.connected = false
@@ -189,6 +199,8 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return a, tea.Quit
 	}
 	switch a.mode {
+	case modeDevices:
+		return a.handleDeviceKey(key)
 	case modeAdd, modeEdit, modeFilter, modeAddList:
 		return a.handleInputKey(k, key)
 	case modeConfirmDelete:
@@ -283,6 +295,11 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc", "escape":
 		a.filter = ""
 		a.cursor = 0
+	case "v":
+		a.mode = modeDevices
+		a.devices = devicePanel{}
+		cmd := a.deviceCmd("refresh")
+		return a, cmd
 	case "n":
 		a.showNodes = !a.showNodes
 		return a, nil
@@ -442,6 +459,10 @@ func (a app) View() tea.View {
 	height := a.height
 	if height <= 0 {
 		height = 32
+	}
+
+	if a.mode == modeDevices {
+		return a.devices.render(width, height)
 	}
 
 	// Header and footer are fixed bands; the middle panel area takes the

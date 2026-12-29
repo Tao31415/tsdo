@@ -24,7 +24,8 @@ func (s *eventStream) Next() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.resp == nil {
-		resp, err := http.Get(s.url)
+		client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Get(s.url)
 		if err != nil {
 			return "", err
 		}

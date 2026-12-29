@@ -3,7 +3,6 @@ package e2e_test
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,28 +24,13 @@ type fakeNet struct {
 	hc       *http.Client
 }
 
-func (f *fakeNet) Mode() string                { return "fake" }
-func (f *fakeNet) Start(context.Context) error { return nil }
-func (f *fakeNet) Close() error                { return nil }
-func (f *fakeNet) Status(context.Context) (netx.Status, error) {
-	return netx.Status{BackendState: "Running"}, nil
-}
 func (f *fakeNet) Peers(context.Context) ([]netx.Peer, error) {
 	if f.peerHost == "" {
 		return nil, nil
 	}
 	return []netx.Peer{{Hostname: "tsdo-b", DNSName: f.peerHost, Online: true}}, nil
 }
-func (f *fakeNet) Dial(ctx context.Context, addr string) (net.Conn, error) {
-	return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
-}
-func (f *fakeNet) Listen(string) (net.Listener, error) {
-	return net.Listen("tcp", "127.0.0.1:0")
-}
 func (f *fakeNet) HTTPClient() *http.Client { return f.hc }
-func (f *fakeNet) WhoIs(context.Context, string) (string, error) {
-	return "", nil
-}
 
 func TestSyncBidirectional(t *testing.T) {
 	// B serves the sync protocol but has no engine of its own; its ops are
@@ -56,12 +40,13 @@ func TestSyncBidirectional(t *testing.T) {
 		t.Fatal(err)
 	}
 	bCore.SetNodeInfo(model.NodeInfo{
-		Node: bCore.NodeID(), IPs: []string{"100.90.53.47"}, Hostname: "tao",
-		Account: "Tao31415@github", Platform: "windows", Username: "zhout",
+		Node: bCore.NodeID(), IPs: []string{"192.0.2.2"}, Hostname: "device-b",
+		Account: "test@example.invalid", Platform: "windows", Username: "user-b",
 	})
 	bNet := &fakeNet{hc: &http.Client{Timeout: 5 * time.Second}}
 	bEngine := sync.New(bCore, bNet, 0, time.Second, nil)
-	bSrv := httptest.NewServer(api.New(bCore, bEngine, "test", bNet).TailnetMux())
+	bAPI := api.New(bCore, bEngine, "test", nil)
+	bSrv := httptest.NewServer(bAPI.SyncMux())
 	defer bSrv.Close()
 
 	u, err := url.Parse(bSrv.URL)
@@ -79,8 +64,8 @@ func TestSyncBidirectional(t *testing.T) {
 		t.Fatal(err)
 	}
 	aCore.SetNodeInfo(model.NodeInfo{
-		Node: aCore.NodeID(), IPs: []string{"100.79.227.73"}, Hostname: "ubuntu24",
-		Account: "Tao31415@github", Platform: "linux", Username: "tao",
+		Node: aCore.NodeID(), IPs: []string{"192.0.2.1"}, Hostname: "device-a",
+		Account: "test@example.invalid", Platform: "linux", Username: "device-b",
 	})
 	aNet := &fakeNet{peerHost: u.Hostname(), hc: &http.Client{Timeout: 5 * time.Second}}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -108,8 +93,8 @@ func TestSyncBidirectional(t *testing.T) {
 			continue
 		}
 		found = true
-		if op.Hostname != "ubuntu24" || op.Account != "Tao31415@github" ||
-			op.Platform != "linux" || op.Username != "tao" || len(op.IPs) == 0 {
+		if op.Hostname != "device-a" || op.Account != "test@example.invalid" ||
+			op.Platform != "linux" || op.Username != "device-b" || len(op.IPs) == 0 {
 			t.Fatalf("origin metadata not replicated: %+v", op)
 		}
 	}
@@ -118,7 +103,19 @@ func TestSyncBidirectional(t *testing.T) {
 	}
 
 	// /nodes exposes the aggregated cross-machine identity view.
-	resp, err := http.Get(bSrv.URL + "/nodes")
+	for _, path := range []string{"/nodes", "/group", "/todos", "/web/"} {
+		resp, err := http.Get(bSrv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("peer route %s = %d", path, resp.StatusCode)
+		}
+	}
+	local := httptest.NewServer(bAPI.LocalMux("test"))
+	defer local.Close()
+	resp, err := http.Get(local.URL + "/local/test/nodes")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +126,7 @@ func TestSyncBidirectional(t *testing.T) {
 	resp.Body.Close()
 	hasOrigin := false
 	for _, n := range view.Nodes {
-		if n.Hostname == "ubuntu24" && n.Account == "Tao31415@github" && n.Platform == "linux" {
+		if n.Hostname == "device-a" && n.Account == "test@example.invalid" && n.Platform == "linux" {
 			hasOrigin = true
 		}
 	}

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"tsdo/internal/group"
+	"tsdo/internal/i18n"
 	"tsdo/internal/model"
 )
 
@@ -20,7 +22,7 @@ type Client struct {
 }
 
 func New(base string) *Client {
-	return &Client{Base: strings.TrimRight(base, "/"), HC: &http.Client{Timeout: 10 * time.Second}}
+	return &Client{Base: strings.TrimRight(base, "/"), HC: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 type Health struct {
@@ -30,7 +32,6 @@ type Health struct {
 	Net     struct {
 		Mode     string   `json:"mode"`
 		State    string   `json:"state"`
-		AuthURL  string   `json:"auth_url"`
 		Hostname string   `json:"hostname"`
 		IPs      []string `json:"ips"`
 	} `json:"net"`
@@ -88,9 +89,19 @@ func (c *Client) do(method, path string, in, out any) error {
 		return fmt.Errorf("connect to tsdo server: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusPreconditionFailed {
+		return fmt.Errorf("%s", i18n.T("cli.err.changed"))
+	}
 	if resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("%s %s: %s", method, path, strings.TrimSpace(string(b)))
+		msg := strings.TrimSpace(string(b))
+		switch msg {
+		case "group_unavailable":
+			return fmt.Errorf("%s", i18n.T("cli.err.group"))
+		case "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable":
+			return fmt.Errorf("%s", i18n.T("api."+msg))
+		}
+		return fmt.Errorf("%s %s: %s", method, path, msg)
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
@@ -205,9 +216,26 @@ func (c *Client) SyncNow() error {
 	return c.do(http.MethodPost, "/sync/now", map[string]bool{"ok": true}, nil)
 }
 
-// Shutdown asks a local daemon to exit cleanly (stop/update/uninstall).
-func (c *Client) Shutdown() error {
-	return c.do(http.MethodPost, "/shutdown", nil, nil)
+func (c *Client) EventURL() string { return c.Base + "/events" }
+
+func (c *Client) GetGroup() (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodGet, "/group", nil, &g)
+	return g, err
 }
 
-func (c *Client) EventURL() string { return c.Base + "/events" }
+func (c *Client) CreateGroup() (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/create", struct{}{}, &g)
+	return g, err
+}
+
+// EndGroup is called only after confirmation. Use the displayed snapshot,
+// never fetch a new target for an earlier confirmation.
+func (c *Client) EndGroup(shown group.Status) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/end", map[string]any{
+		"id": shown.ID, "version": shown.Version, "confirm": true,
+	}, &g)
+	return g, err
+}

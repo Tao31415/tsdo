@@ -119,7 +119,7 @@ func NewEntityID() string {
 func (c *Core) NodeID() string { return c.state.NodeID }
 
 // SetNodeInfo updates the identity stamped on newly created ops. The server
-// calls it at startup and whenever the Tailscale status is refreshed.
+// calls it at startup and when local machine information changes.
 func (c *Core) SetNodeInfo(info model.NodeInfo) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

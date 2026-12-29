@@ -22,7 +22,7 @@ import (
 
 const maxOpsPerRound = 500
 
-// Engine replicates the op log between tailnet peers:
+// Engine replicates the op log between peers:
 //   - immediate fanout push after every local mutation
 //   - periodic anti-entropy pull (vector clock diff, both directions)
 type Engine struct {

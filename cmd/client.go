@@ -16,10 +16,11 @@ func ensureClient(cfg config.Config) (*apiclient.Client, error) {
 	logf := func(format string, args ...any) {
 		fmt.Fprintf(os.Stderr, format+"\n", args...)
 	}
-	if err := proc.EnsureServer(cfg.StateDir, cfg.LocalURL(), spawnArgs(cfg), logf); err != nil {
+	bound, err := proc.EnsureServer(cfg.StateDir, cfg.LocalURL(), spawnArgs(cfg), logf)
+	if err != nil {
 		return nil, err
 	}
-	return apiclient.New(cfg.LocalURL()), nil
+	return apiclient.New(bound), nil
 }
 
 func spawnArgs(cfg config.Config) []string {

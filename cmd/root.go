@@ -22,8 +22,8 @@ var (
 func NewRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "tsdo",
-		Short: "tailscale-based peer-to-peer todo list",
-		Long: "tsdo is a local-first todo list that syncs between your devices over the tailnet.\n" +
+		Short: "local-first todo list",
+		Long: "Manage todos offline. Use `tsdo devices` to view or create a personal device group.\n" +
 			"Run `tsdo` without arguments to open the TUI, or use subcommands for scripting.",
 		SilenceUsage:  true,
 		SilenceErrors: true,
@@ -37,16 +37,16 @@ func NewRootCmd() *cobra.Command {
 	}
 	pf := root.PersistentFlags()
 	pf.StringVar(&flagStateDir, "state-dir", "", "state directory (default: <user config dir>/tsdo)")
-	pf.StringVar(&flagHostname, "hostname", "", "tailnet hostname (default: tsdo-<machine>)")
+	pf.StringVar(&flagHostname, "hostname", "", "device hostname (default: tsdo-<machine>)")
 	pf.IntVar(&flagLocalPort, "local-port", 0, "local API port (default 8420)")
-	pf.IntVar(&flagSyncPort, "sync-port", 0, "tailnet sync port (default 8421)")
+	pf.IntVar(&flagSyncPort, "sync-port", 0, "reserved sync port (default 8421)")
 	pf.DurationVar(&flagInterval, "sync-interval", 0, "anti-entropy sync interval (default 5s)")
 	pf.BoolVarP(&flagVerbose, "verbose", "v", false, "verbose logging")
 	pf.StringVar(&flagLang, "lang", "", "output language: en or zh (default: detected from locale)")
 
 	root.AddCommand(
 		newServerCmd(),
-		newLoginCmd(),
+		newDevicesCmd(),
 		newAddCmd(),
 		newLsCmd(),
 		newDoneCmd(),

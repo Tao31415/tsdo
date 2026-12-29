@@ -1,18 +1,18 @@
 package api
 
 import (
-	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"strings"
 	"time"
 
 	"tsdo/internal/core"
+	"tsdo/internal/group"
 	"tsdo/internal/model"
-	"tsdo/internal/netx"
 )
 
 //go:embed web
@@ -32,12 +32,12 @@ type API struct {
 	core     *core.Core
 	sync     Syncer
 	version  string
-	net      netx.Net
+	groups   *group.Store
 	shutdown func()
 }
 
-func New(c *core.Core, s Syncer, version string, n netx.Net) *API {
-	return &API{core: c, sync: s, version: version, net: n}
+func New(c *core.Core, s Syncer, version string, groups *group.Store) *API {
+	return &API{core: c, sync: s, version: version, groups: groups}
 }
 
 // SetShutdown installs the callback used by POST /shutdown so that clients
@@ -46,14 +46,49 @@ func (a *API) SetShutdown(fn func()) { a.shutdown = fn }
 
 // LocalMux serves the loopback API used by CLI, TUI and the browser on this
 // machine. Sync protocol endpoints are not exposed here.
-func (a *API) LocalMux() http.Handler { return a.mux(false) }
+// The instance prefix pins requests (including EventSource reconnects) to
+// the writer selected at launch. It is a routing label, not a credential.
+func (a *API) LocalMux(instance string) http.Handler {
+	local := a.localRoutes()
+	prefix := "/local/" + instance
+	pinned := http.NewCrossOriginProtection().Handler(http.StripPrefix(prefix, local))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		switch {
+		case instance == "":
+			http.Error(w, "missing local instance", http.StatusServiceUnavailable)
+		case r.Method == http.MethodGet && r.URL.Path == "/local/instance":
+			w.Header().Set("Content-Type", "text/plain")
+			io.WriteString(w, instance)
+		case strings.HasPrefix(r.URL.Path, prefix+"/"):
+			pinned.ServeHTTP(w, r)
+		case strings.HasPrefix(r.URL.Path, "/local/") || strings.HasPrefix(r.URL.Path, "/group") || (r.Method != http.MethodGet && r.Method != http.MethodHead):
+			http.Error(w, "local instance changed", http.StatusPreconditionFailed)
+		case r.URL.Path == "/" || r.URL.Path == "/web" || strings.HasPrefix(r.URL.Path, "/web/"):
+			http.Redirect(w, r, prefix+"/web/", http.StatusFound)
+		default:
+			// Keep read-only probes such as GET /health available to local tools.
+			local.ServeHTTP(w, r)
+		}
+	})
+}
 
-// TailnetMux additionally exposes the peer sync protocol; it is only served
-// on the tailnet listener.
-func (a *API) TailnetMux() http.Handler { return a.mux(true) }
-
-func (a *API) mux(tailnet bool) http.Handler {
+// SyncMux contains only the replication protocol. It is currently used
+// only in tests. A future peer listener must authorize its caller first.
+func (a *API) SyncMux() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /sync/push", a.sync.HandlePush)
+	mux.HandleFunc("POST /sync/pull", a.sync.HandlePull)
+	mux.HandleFunc("POST /sync/range", a.sync.HandleRange)
+	return mux
+}
+
+func (a *API) localRoutes() http.Handler {
+	mux := http.NewServeMux()
+	if a.groups != nil {
+		a.groupRoutes(mux)
+	}
 	mux.HandleFunc("GET /health", a.handleHealth)
 	mux.HandleFunc("GET /nodes", a.handleNodes)
 	mux.HandleFunc("GET /lists", a.handleLists)
@@ -67,25 +102,26 @@ func (a *API) mux(tailnet bool) http.Handler {
 	mux.HandleFunc("POST /todos/{id}/restore", a.handleRestoreTodo)
 	mux.HandleFunc("GET /events", a.handleEvents)
 	mux.HandleFunc("GET /sync/status", func(w http.ResponseWriter, r *http.Request) {
+		if a.sync == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"node": a.core.NodeID(), "peers": []any{}})
+			return
+		}
 		writeJSON(w, http.StatusOK, a.sync.StatusView())
 	})
 	mux.HandleFunc("POST /sync/now", func(w http.ResponseWriter, r *http.Request) {
+		if a.sync == nil {
+			http.Error(w, "sync_unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		a.sync.SyncNow()
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
-	if !tailnet {
-		mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-			if a.shutdown != nil {
-				go a.shutdown()
-			}
-		})
-	}
-	if tailnet {
-		mux.HandleFunc("POST /sync/push", a.sync.HandlePush)
-		mux.HandleFunc("POST /sync/pull", a.sync.HandlePull)
-		mux.HandleFunc("POST /sync/range", a.sync.HandleRange)
-	}
+	mux.HandleFunc("POST /shutdown", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		if a.shutdown != nil {
+			go a.shutdown()
+		}
+	})
 	if sub, err := fs.Sub(webFS, "web"); err == nil {
 		mux.Handle("GET /web/", http.StripPrefix("/web/", http.FileServerFS(sub)))
 	}
@@ -96,46 +132,22 @@ func (a *API) mux(tailnet bool) http.Handler {
 }
 
 func (a *API) handleHealth(w http.ResponseWriter, r *http.Request) {
-	netInfo := netx.Status{BackendState: "disabled"}
-	mode := "none"
-	if a.net != nil {
-		mode = a.net.Mode()
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		if st, err := a.net.Status(ctx); err == nil {
-			netInfo = st
-		} else {
-			netInfo.BackendState = "error: " + err.Error()
-		}
-		cancel()
-	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
 		"node":    a.core.NodeID(),
 		"version": a.version,
 		"net": map[string]any{
-			"mode":     mode,
-			"state":    netInfo.BackendState,
-			"auth_url": netInfo.AuthURL,
-			"hostname": netInfo.SelfHost,
-			"ips":      netInfo.SelfIPs,
+			"mode":     "local",
+			"state":    "offline",
+			"hostname": a.core.NodeInfo().Hostname,
 		},
 		"warnings": a.core.Warnings(),
 	})
 }
 
-// handleNodes exposes the origin metadata carried by ops (IP, hostname,
-// Tailscale account, platform, local username) plus the last writer of each
-// entity. Self info is refreshed on each call so a just-logged-in node gets
-// its tailnet IP without a restart.
+// Operation origins include historical machine metadata, never membership.
 func (a *API) handleNodes(w http.ResponseWriter, r *http.Request) {
-	view := a.core.Nodes()
-	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-	defer cancel()
-	self := netx.CurrentNodeInfo(ctx, a.net, view.Self.Hostname)
-	self.Node = a.core.NodeID()
-	view.Self = self
-	a.core.SetNodeInfo(self)
-	writeJSON(w, http.StatusOK, view)
+	writeJSON(w, http.StatusOK, a.core.Nodes())
 }
 
 func (a *API) handleLists(w http.ResponseWriter, r *http.Request) {

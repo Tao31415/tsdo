@@ -38,8 +38,18 @@ let pendingReload = false;
 const mediaLight = window.matchMedia('(prefers-color-scheme: light)');
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+// Keep this page bound to the instance that served it, even across
+// reconnects. Device actions require the same instance prefix.
+const localPrefix = location.pathname.match(/^(\/local\/[0-9a-f]{32})\/web\//)?.[1] || '';
+let instanceChanged = false;
 async function api(path, opts) {
-  const res = await fetch(path, opts);
+  if (instanceChanged) throw new Error(tr('web.err.replica'));
+  const res = await fetch(localPrefix + path, { ...opts, redirect: 'error' });
+  if (localPrefix && res.status === 412) {
+    instanceChanged = true;
+    setConnection('offline', tr('web.err.replica'));
+    throw new Error(tr('web.err.replica'));
+  }
   if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
   const ct = res.headers.get('content-type') || '';
   return ct.includes('application/json') ? res.json() : null;
@@ -66,9 +76,22 @@ const rttLabel = (p) => {
 const LANG_KEY = 'tsdo.lang';
 const I18N = {
   en: {
-    'web.title': 'tsdo · tailscale todo',
+    'web.title': 'tsdo · Local todos',
+    'group.add': 'Add device', 'group.title': 'Device group', 'group.loading': 'Loading…',
+    'group.independent': 'Independent · local edits only',
+    'group.previous': 'Previous group ended. Use a separate directory to join another group.',
+    'group.pairing': 'Pairing and sync are unavailable in this build.',
+    'group.create': 'Create group and add a device', 'group.join': 'Join an existing group',
+    'group.admin': 'This device · Administrator · {0} member',
+    'group.roster': 'Group {0}\nRoster v{1} · Member {2}',
+    'group.end': 'End group', 'group.confirm': 'End this group? Your local todos and history will be kept.',
+    'group.accept': 'Confirm end', 'group.cancel': 'Cancel', 'group.cancelled': 'Cancelled. Group unchanged.',
+    'group.created': 'Group created.', 'group.ended': 'Group ended. Local todos and history kept.',
+    'group.changed': 'Group changed. Review the current roster.',
+    'group.unavailable': 'Cannot verify group records. Keep this directory and check the records with a compatible version.',
+    'group.retry': 'Refresh', 'group.retryHint': 'Check the local service and storage, then refresh.',
     'web.sidebar.lists': 'Lists',
-    'web.sidebar.nodes': 'Nodes',
+    'web.sidebar.nodes': 'Operation origins',
     'web.list.todo': 'Todo',
     'web.action.sync': 'Sync now (S)', 'web.theme.toggle': 'Toggle theme (G)',
     'web.action.help': 'Keyboard shortcuts (?)', 'web.action.close': 'Close',
@@ -100,19 +123,31 @@ const I18N = {
     'web.action.delete': 'Delete', 'web.aria.delete': 'Delete {0}',
     'web.err.delete': 'Delete failed: {0}',
     'web.footer.self': 'This device: ', 'web.footer.peers': 'peers: ',
-    'web.footer.login': 'Log in to Tailscale →', 'web.footer.warnings': 'warnings: ',
+    'web.footer.warnings': 'warnings: ',
     'web.footer.tz': 'Timezone', 'web.nodes.tz': 'Timezone',
     'web.aria.editTitle': 'Edit title', 'web.err.editTitle': 'Edit title failed: {0}',
     'web.msg.synced': 'Sync triggered', 'web.err.sync': 'Sync failed: {0}',
     'web.msg.selectFirst': 'Select a todo first (J / K)',
     'web.err.generic': '{0} failed: {1}',
     'web.err.addTodo': 'Add todo failed: {0}', 'web.err.addList': 'Create list failed: {0}',
+    'web.err.replica': 'The local server changed. Check the state directory and reopen tsdo web.',
     'web.label.update': 'Update',
   },
   zh: {
-    'web.title': 'tsdo · tailscale todo',
+    'web.title': 'tsdo · 本地待办',
+    'group.add': '添加设备', 'group.title': '个人设备组', 'group.loading': '加载中…',
+    'group.independent': '独立使用 · 仅本地编辑', 'group.previous': '原组已结束。加入其他组请使用独立目录。',
+    'group.pairing': '当前版本尚未开放配对和同步。',
+    'group.create': '创建组并添加设备', 'group.join': '加入已有组',
+    'group.admin': '本机 · 管理设备 · {0} 名成员', 'group.roster': '组 {0}\n名单第 {1} 版 · 成员 {2}',
+    'group.end': '结束组', 'group.confirm': '确认结束该组？将保留本地待办和历史。',
+    'group.accept': '确认结束', 'group.cancel': '取消', 'group.cancelled': '已取消，组未变更。',
+    'group.created': '已创建组。', 'group.ended': '组已结束，已保留本地待办和历史。',
+    'group.changed': '组已变更，请核对当前名单。',
+    'group.unavailable': '无法核实组状态，请保留目录并用兼容版本检查组记录。',
+    'group.retry': '刷新', 'group.retryHint': '请检查本机服务和存储后刷新。',
     'web.sidebar.lists': '列表',
-    'web.sidebar.nodes': '节点',
+    'web.sidebar.nodes': '操作来源',
     'web.list.todo': 'Todo',
     'web.action.sync': '立即同步 (S)', 'web.theme.toggle': '切换主题 (G)',
     'web.action.help': '快捷键帮助 (?)', 'web.action.close': '关闭',
@@ -144,13 +179,14 @@ const I18N = {
     'web.action.delete': '删除', 'web.aria.delete': '删除 {0}',
     'web.err.delete': '删除失败：{0}',
     'web.footer.self': '本机: ', 'web.footer.peers': 'peers: ',
-    'web.footer.login': '需要登录 Tailscale →', 'web.footer.warnings': 'warnings: ',
+    'web.footer.warnings': 'warnings: ',
     'web.footer.tz': '时区', 'web.nodes.tz': '时区',
     'web.aria.editTitle': '编辑标题', 'web.err.editTitle': '修改标题失败：{0}',
     'web.msg.synced': '已触发同步', 'web.err.sync': '同步失败：{0}',
     'web.msg.selectFirst': '请先选择一条待办（J / K）',
     'web.err.generic': '{0}失败：{1}',
     'web.err.addTodo': '添加待办失败：{0}', 'web.err.addList': '新建列表失败：{0}',
+    'web.err.replica': '本机服务已更换，请核对状态目录并重新运行 tsdo web。',
     'web.label.update': '更新',
   },
 };
@@ -206,6 +242,7 @@ function applyLang(lang, persist) {
   document.documentElement.lang = jsLang === 'zh' ? 'zh-CN' : 'en';
   document.documentElement.dataset.lang = jsLang;
   if (persist) safeSet(LANG_KEY, jsLang);
+  if (instanceChanged) setConnection('offline', tr('web.err.replica'));
   const btn = $('#lang-toggle');
   if (btn) btn.textContent = jsLang === 'zh' ? '中' : 'EN';
   rebuildDateFmt();
@@ -215,6 +252,7 @@ function applyLang(lang, persist) {
   if (themeUse) themeUse.setAttribute('href', currentTheme() === 'dark' ? '#i-sun' : '#i-moon');
   $('#theme-toggle').setAttribute('aria-label', tr(currentTheme() === 'dark' ? 'web.theme.light' : 'web.theme.dark'));
   render();
+  if (deviceDialog.open) renderDevices();
 }
 const WEB_LIST_INBOX = 'Inbox';
 I18N.en['list.inbox'] = 'Inbox';
@@ -240,6 +278,10 @@ if (safeGet(THEME_KEY) === null) {
 
 // ---- Feedback: connection + toasts ---------------------------------------
 function setConnection(kind, text) {
+  if (instanceChanged) {
+    kind = 'offline';
+    text = tr('web.err.replica');
+  }
   const el = $('#status');
   el.dataset.state = kind;
   el.textContent = text || '';
@@ -598,14 +640,6 @@ function renderFooter() {
   const spanTz = document.createElement('span');
   spanTz.textContent = tr('web.footer.tz') + ': ' + TZ;
   footer.append(span1, span2, spanTz);
-  if (net.auth_url) {
-    const a = document.createElement('a');
-    a.href = net.auth_url;
-    a.target = '_blank';
-    a.rel = 'noreferrer';
-    a.textContent = tr('web.footer.login');
-    footer.append(a);
-  }
   if (state.info.warnings && state.info.warnings.length) {
     const span3 = document.createElement('span');
     span3.textContent = tr('web.footer.warnings') + ' ' + state.info.warnings.length;
@@ -667,7 +701,7 @@ async function syncNow() {
     showToast(tr('web.msg.synced'));
     await load();
   } catch (e) {
-    showToast(tr('web.err.sync', e.message), 'error');
+    showToast(e.message === 'sync_unavailable' ? tr('group.pairing') : tr('web.err.sync', e.message), 'error');
   } finally {
     btn.disabled = false;
     btn.classList.remove('spin');
@@ -711,6 +745,121 @@ function openHelp() {
   if (!dlg.open) dlg.showModal();
 }
 
+// Device management is independent of the todo editor. Never retarget
+// a confirmation after a change made by another local client.
+const deviceDialog = $('#device-dialog');
+let deviceGroup = null;
+let endTarget = null;
+let deviceNotice = '';
+let deviceSaving = false;
+let deviceRevision = 0;
+
+function renderDevices() {
+  const g = deviceGroup;
+  const independent = g?.state === 'independent';
+  const active = g?.state === 'active';
+  const canEnd = active && g.role === 'admin' && g.members?.length === 1 &&
+    g.members[0].id === g.member_id;
+  $('#device-title').textContent = tr(active ? 'group.title' : 'group.add');
+  $('#device-state').textContent = !g ? tr('group.loading') :
+    independent ? tr('group.independent') :
+    canEnd ? tr('group.admin', g.members.length) : tr('group.unavailable');
+  $('#device-roster').hidden = !canEnd;
+  $('#device-roster').textContent = canEnd ?
+    tr('group.roster', g.id, g.version, g.member_id.slice(0, 8)) : '';
+  $('#device-previous').hidden = !g?.previous_group;
+  $('#device-pairing').hidden = !(independent || canEnd) || !!endTarget;
+  $('#device-create').hidden = !independent;
+  $('#device-join').hidden = !independent;
+  $('#device-end').hidden = !canEnd || !!endTarget;
+  $('#device-confirm').hidden = !endTarget;
+  $('#device-retry').hidden = independent || canEnd || !g;
+  $('#device-notice').textContent = deviceNotice ? tr(deviceNotice) : '';
+  for (const btn of deviceDialog.querySelectorAll('button:not(#device-join)')) {
+    btn.disabled = deviceSaving || instanceChanged && btn.id !== 'device-close';
+  }
+}
+
+function acceptGroup(g) {
+  if (endTarget && (g.id !== endTarget.id || g.version !== endTarget.version)) {
+    endTarget = null;
+    deviceNotice = 'group.changed';
+  }
+  deviceGroup = g;
+  renderDevices();
+}
+
+async function refreshDevices() {
+  if (deviceSaving || !deviceDialog.open) return;
+  const revision = ++deviceRevision;
+  try {
+    const g = await api('/group');
+    if (revision === deviceRevision) acceptGroup(g);
+  } catch (_) {
+    if (revision !== deviceRevision) return;
+    endTarget = null;
+    deviceNotice = instanceChanged ? 'web.err.replica' : 'group.retryHint';
+    acceptGroup({ state: 'unavailable' });
+  }
+}
+
+function openDevices() {
+  if (deviceDialog.open) return;
+  deviceNotice = '';
+  deviceGroup = endTarget = null;
+  renderDevices();
+  deviceDialog.showModal();
+  refreshDevices();
+}
+
+async function changeGroup(action) {
+  if (deviceSaving || (action === 'end' && !endTarget)) return;
+  const body = endTarget ? { id: endTarget.id, version: endTarget.version, confirm: true } : {};
+  ++deviceRevision;
+  deviceSaving = true;
+  deviceNotice = '';
+  renderDevices();
+  try {
+    deviceGroup = await api('/group/' + action, json('POST', body));
+    deviceNotice = action === 'create' ? 'group.created' : 'group.ended';
+  } catch (err) {
+    deviceGroup = { state: 'unavailable' };
+    deviceNotice = instanceChanged ? 'web.err.replica' :
+      ['group_changed', 'group_exists'].includes(err.message) ? 'group.changed' : 'group.retryHint';
+  } finally {
+    deviceSaving = false;
+    endTarget = null;
+    renderDevices();
+    $('#device-close').focus();
+    refreshDevices();
+  }
+}
+
+function cancelEnd() {
+  endTarget = null;
+  deviceNotice = 'group.cancelled';
+  renderDevices();
+  $('#device-end').focus();
+}
+
+$('#device-open').onclick = openDevices;
+$('#device-close').onclick = () => deviceDialog.close();
+$('#device-retry').onclick = () => { deviceNotice = ''; refreshDevices(); };
+$('#device-create').onclick = () => changeGroup('create');
+$('#device-end').onclick = () => {
+  endTarget = deviceGroup;
+  deviceNotice = '';
+  renderDevices();
+  $('#device-cancel').focus();
+};
+$('#device-cancel').onclick = cancelEnd;
+$('#device-accept').onclick = () => changeGroup('end');
+deviceDialog.oncancel = (event) => {
+  if (deviceSaving || endTarget) event.preventDefault();
+  if (!deviceSaving && endTarget) cancelEnd();
+};
+deviceDialog.onclose = () => { ++deviceRevision; $('#device-open').focus(); };
+
 // ---- Keyboard shortcuts ---------------------------------------------------
 const SHORTCUTS = {
   'n': () => { $('#new-title').focus(); },
@@ -718,6 +867,7 @@ const SHORTCUTS = {
   '/': () => { const s = $('#search'); s.focus(); s.select(); },
   'g': toggleTheme,
   's': syncNow,
+  'v': openDevices,
   '?': openHelp,
   'j': () => moveFocus(1),
   'k': () => moveFocus(-1),
@@ -736,7 +886,7 @@ const SHORTCUTS = {
 };
 
 function onKeydown(e) {
-  if (e.defaultPrevented) return;
+  if (e.defaultPrevented || deviceDialog.open) return;
   const key = e.key.toLowerCase();
 
   // Ctrl/Cmd+K always focuses search.
@@ -800,6 +950,7 @@ $('#add-todo').onsubmit = async (e) => {
   try {
     await api('/todos', json('POST', { title, list_id: state.current || undefined }));
   } catch (err) {
+    if (!input.value) input.value = title;
     showToast(tr('web.err.addTodo', err.message), 'error');
   } finally {
     load();
@@ -816,6 +967,7 @@ $('#add-list').onsubmit = async (e) => {
     const res = await api('/lists', json('POST', { name }));
     if (res && res.list) state.current = res.list.id;
   } catch (err) {
+    if (!input.value) input.value = name;
     showToast(tr('web.err.addList', err.message), 'error');
   }
   load();
@@ -829,8 +981,10 @@ function scheduleLoad() {
 }
 
 function connect() {
-  const es = new EventSource('/events');
+  const es = new EventSource(localPrefix + '/events');
   es.addEventListener('snapshot', scheduleLoad);
+  es.addEventListener('snapshot', refreshDevices);
+  es.addEventListener('group', refreshDevices);
   es.addEventListener('op', scheduleLoad);
   es.onopen = () => setConnection('ok', '');
   es.onerror = () => setConnection('degraded', tr('web.conn.degraded'));

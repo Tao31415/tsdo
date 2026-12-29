@@ -1,18 +1,17 @@
 package cmd
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"tsdo/internal/group"
 	"tsdo/internal/i18n"
 	"tsdo/internal/opstore"
 	"tsdo/internal/tui"
@@ -42,9 +41,10 @@ func newTUICmd() *cobra.Command {
 func newStatusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
-		Short: "show node, tailscale and sync status",
+		Short: "show local node and device group status",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
+			out := cmd.OutOrStdout()
 			cl, err := ensureClient(cfg)
 			if err != nil {
 				return err
@@ -53,48 +53,19 @@ func newStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, _ := cl.GetSyncStatus()
-			online := 0
-			for _, p := range st.Peers {
-				if p.Online {
-					online++
-				}
+			g, err := cl.GetGroup()
+			if err != nil {
+				return err
 			}
-			fmt.Printf("%s:     %s\n", i18n.T("cli.field.node"), h.Node)
-			fmt.Printf("%s:  %s\n", i18n.T("cli.field.version"), h.Version)
-			fmt.Printf("%s:      mode=%s state=%s hostname=%s ips=%v\n",
-				i18n.T("cli.field.net"), h.Net.Mode, h.Net.State, h.Net.Hostname, h.Net.IPs)
-			fmt.Printf("%s: %s\n", i18n.T("cli.field.peers"), i18n.T("cli.peersOnline", online, len(st.Peers), st.Interval))
-			fmt.Printf("%s: %s\n", i18n.T("cli.field.tz"), time.Local.String())
-			for _, p := range st.Peers {
-				status := i18n.T("cli.peer.offline")
-				if p.Online {
-					status = i18n.T("cli.peer.online")
-				}
-				line := fmt.Sprintf("  %-24s %-8s last_ok=%s", p.Hostname, status, p.LastOK)
-				if p.RTTUS > 0 || p.RTTMS > 0 {
-					rtt := fmt.Sprintf("%dµs", p.RTTUS)
-					if p.RTTMS > 0 || p.RTTUS >= 1000 {
-						ms := p.RTTMS
-						if ms == 0 {
-							ms = p.RTTUS / 1000
-						}
-						rtt = fmt.Sprintf("%dms", ms)
-					}
-					line += "  rtt=" + rtt
-				}
-				if p.LastErr != "" {
-					line += "  err=" + p.LastErr
-				}
-				fmt.Println(line)
-			}
-			if h.Net.AuthURL != "" {
-				fmt.Printf("%s:    %s\n", i18n.T("cli.field.login"), h.Net.AuthURL)
-			}
+			fmt.Fprintf(out, "%s:     %s\n", i18n.T("cli.field.node"), h.Node)
+			fmt.Fprintf(out, "%s:  %s\n", i18n.T("cli.field.version"), h.Version)
+			fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.field.hostname"), h.Net.Hostname)
+			fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.field.tz"), time.Local.String())
+			printGroup(out, g)
 			if len(h.Warnings) > 0 {
-				fmt.Printf("%s: %d\n", i18n.T("cli.field.warnings"), len(h.Warnings))
+				fmt.Fprintf(out, "%s: %d\n", i18n.T("cli.field.warnings"), len(h.Warnings))
 				for _, w := range h.Warnings {
-					fmt.Printf("  - %s\n", w)
+					fmt.Fprintf(out, "  - %s\n", w)
 				}
 			}
 			return nil
@@ -121,57 +92,18 @@ func newSyncCmd() *cobra.Command {
 	}
 }
 
-func newLoginCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "login",
-		Short: "log in this device to the tailnet (prints the auth URL)",
+func newWebCmd() *cobra.Command {
+	var noOpen bool
+	cmd := &cobra.Command{
+		Use:   "web",
+		Short: "open the local web UI in a browser",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
 			cl, err := ensureClient(cfg)
 			if err != nil {
 				return err
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			lastState, lastURL := "", ""
-			fmt.Println(i18n.T("cli.login.wait"))
-			for {
-				h, err := cl.GetHealth()
-				if err == nil {
-					if h.Net.State != lastState {
-						fmt.Printf("%s\n", i18n.T("cli.login.state", h.Net.State))
-						lastState = h.Net.State
-					}
-					if h.Net.AuthURL != "" && h.Net.AuthURL != lastURL {
-						fmt.Print(i18n.T("cli.login.open", h.Net.AuthURL))
-						lastURL = h.Net.AuthURL
-					}
-					if h.Net.State == "Running" {
-						fmt.Println(i18n.T("cli.login.ok", h.Node, h.Net.Hostname, h.Net.IPs))
-						return nil
-					}
-				}
-				select {
-				case <-ctx.Done():
-					return fmt.Errorf("%s", i18n.T("cli.login.aborted"))
-				case <-time.After(2 * time.Second):
-				}
-			}
-		},
-	}
-}
-
-func newWebCmd() *cobra.Command {
-	var noOpen bool
-	cmd := &cobra.Command{
-		Use:   "web",
-		Short: "open the web UI in a browser (also reachable from the tailnet)",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg := resolveConfig()
-			if _, err := ensureClient(cfg); err != nil {
-				return err
-			}
-			url := cfg.LocalURL() + "/web/"
+			url := cl.Base + "/web/"
 			fmt.Println(url)
 			if !noOpen {
 				if err := openBrowser(url); err != nil {
@@ -202,12 +134,22 @@ func newDoctorCmd() *cobra.Command {
 		Short: "validate the local operation log (read-only)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
-			fmt.Printf("%s: %s\n", i18n.T("cli.stateDir"), cfg.StateDir)
+			out := cmd.OutOrStdout()
+			fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.stateDir"), cfg.StateDir)
 			statePath := filepath.Join(cfg.StateDir, "state.json")
 			if data, err := os.ReadFile(statePath); err == nil {
-				fmt.Printf("state.json:\n%s\n", data)
+				var st struct {
+					NodeID string `json:"node_id"`
+				}
+				if json.Unmarshal(data, &st) != nil || !opstore.ValidNode(st.NodeID) {
+					return fmt.Errorf("%s", i18n.T("cli.err.state"))
+				}
+				fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.field.node"), st.NodeID)
+				if group.New(cfg.StateDir, st.NodeID).Status().State == group.Unavailable {
+					fmt.Fprintln(out, i18n.T("cli.err.group"))
+				}
 			} else {
-				fmt.Println(i18n.T("cli.stateMissing"))
+				fmt.Fprintln(out, i18n.T("cli.stateMissing"))
 			}
 			lg, err := opstore.Open(filepath.Join(cfg.StateDir, "ops"), false)
 			if err != nil {
@@ -218,23 +160,23 @@ func newDoctorCmd() *cobra.Command {
 			for _, n := range lg.Nodes() {
 				cnt := len(all[n])
 				total += cnt
-				fmt.Printf("node %-20s %6d ops\n", n, cnt)
+				fmt.Fprintf(out, "node %-20s %6d ops\n", n, cnt)
 			}
-			fmt.Println(i18n.T("cli.opsSummary", total, len(all)))
+			fmt.Fprintln(out, i18n.T("cli.opsSummary", total, len(all)))
 			if gaps := lg.SeqGaps(); len(gaps) > 0 {
-				fmt.Println(i18n.T("cli.seqGaps"))
+				fmt.Fprintln(out, i18n.T("cli.seqGaps"))
 				for n, gs := range gaps {
-					fmt.Printf("  %s: %v\n", n, gs)
+					fmt.Fprintf(out, "  %s: %v\n", n, gs)
 				}
 			}
 			warnings := lg.Warnings()
 			if len(warnings) > 0 {
-				fmt.Printf("%s\n", i18n.T("cli.warningsN", len(warnings)))
+				fmt.Fprintf(out, "%s\n", i18n.T("cli.warningsN", len(warnings)))
 				for _, w := range warnings {
-					fmt.Printf("  - %s\n", w)
+					fmt.Fprintf(out, "  - %s\n", w)
 				}
 			} else {
-				fmt.Println(i18n.T("cli.logOk"))
+				fmt.Fprintln(out, i18n.T("cli.logOk"))
 			}
 			return nil
 		},

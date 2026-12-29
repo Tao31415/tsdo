@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
-<title data-i18n="web.title">tsdo · tailscale todo</title>
+<title data-i18n="web.title">tsdo · Local todos</title>
 <script>
   // Resolve theme and language before paint to avoid a flash of the wrong UI.
   try {
@@ -345,6 +345,29 @@
     background: var(--inset); border: 1px solid var(--border-strong); color: var(--fg);
   }
 
+  #device-open { color: var(--accent); background: var(--accent-soft); white-space: nowrap; }
+  #device-open:hover { color: var(--fg); }
+  #device-dialog { position: fixed; }
+  .device-body { padding: var(--sp-5); }
+  .device-body p { margin: var(--sp-2) 0 var(--sp-4); color: var(--fg-muted); }
+  #device-roster { white-space: pre-line; font-size: 12px; overflow-wrap: anywhere; }
+  .device-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+  .device-actions button {
+    background: var(--panel); color: var(--fg); font: inherit; font-weight: 500;
+    border: 1px solid var(--border-strong); border-radius: var(--r-2);
+    cursor: pointer; padding: 8px 12px;
+  }
+  .device-actions button:enabled:hover { border-color: currentColor; }
+  .device-actions button:disabled { color: var(--dim); cursor: default; }
+  #device-create { background: var(--accent); color: var(--accent-ink); }
+  #device-end, #device-accept { background: var(--danger-soft); color: var(--danger); }
+  #device-notice:not(:empty) { margin-top: var(--sp-4); color: var(--accent); }
+  @media (max-width: 480px) {
+    #sync-now { display: none; }
+    .topbar { gap: var(--sp-1); }
+    .topbar-actions { align-items: center; gap: 0; }
+  }
+
   /* ---- Responsive ---- */
   @media (max-width: 720px) {
     :root { --sidebar-w: 100%; }
@@ -405,6 +428,7 @@
   </div>
   <span id="status" class="conn" data-state="ok" role="status" aria-live="polite"></span>
   <div class="topbar-actions">
+    <button id="device-open" class="lang-btn" type="button" data-i18n="group.add" aria-keyshortcuts="V" aria-haspopup="dialog">Add device</button>
     <button id="lang-toggle" class="lang-btn" type="button" data-i18n-aria="web.lang.switch" data-i18n-title="web.lang.switch">EN</button>
     <button id="sync-now" class="icon-btn" type="button" data-i18n-aria="web.action.sync" data-i18n-title="web.action.sync" aria-keyshortcuts="S">
       <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
@@ -473,6 +497,35 @@
   </div>
 </template>
 
+<dialog id="device-dialog" aria-labelledby="device-title">
+  <div class="dialog-head">
+    <h2 id="device-title"></h2>
+    <button id="device-close" class="icon-btn" type="button" data-i18n-aria="web.action.close" autofocus>
+      <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+    </button>
+  </div>
+  <div class="device-body">
+    <strong id="device-state"></strong>
+    <p id="device-roster" class="mono"></p>
+    <p id="device-previous" data-i18n="group.previous"></p>
+    <p id="device-pairing" data-i18n="group.pairing"></p>
+    <div class="device-actions">
+      <button id="device-create" type="button" data-i18n="group.create"></button>
+      <button id="device-join" type="button" data-i18n="group.join" aria-describedby="device-pairing" disabled></button>
+      <button id="device-retry" type="button" data-i18n="group.retry"></button>
+      <button id="device-end" type="button" data-i18n="group.end"></button>
+    </div>
+    <div id="device-confirm" hidden>
+      <p data-i18n="group.confirm"></p>
+      <div class="device-actions">
+        <button id="device-cancel" type="button" data-i18n="group.cancel"></button>
+        <button id="device-accept" type="button" data-i18n="group.accept"></button>
+      </div>
+    </div>
+    <div id="device-notice" role="status" aria-live="polite"></div>
+  </div>
+</dialog>
+
 <dialog id="help-dialog" aria-labelledby="help-title">
   <div class="dialog-head">
     <h2 id="help-title" data-i18n="web.help.title">Keyboard shortcuts</h2>
@@ -485,6 +538,7 @@
       <tr><td data-i18n="web.help.newTodo">New todo</td><td><kbd>N</kbd></td></tr>
       <tr><td data-i18n="web.help.newList">New list</td><td><kbd>L</kbd></td></tr>
       <tr><td data-i18n="web.help.search">Search</td><td><kbd>/</kbd> <kbd>Ctrl</kbd>+<kbd>K</kbd></td></tr>
+      <tr><td data-i18n="group.add"></td><td><kbd>V</kbd></td></tr>
       <tr><td data-i18n="web.help.theme">Toggle theme</td><td><kbd>G</kbd></td></tr>
       <tr><td data-i18n="web.help.sync">Sync now</td><td><kbd>S</kbd></td></tr>
       <tr><td data-i18n="web.help.move">Move up / down</td><td><kbd>K</kbd> <kbd>J</kbd></td></tr>
