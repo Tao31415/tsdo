@@ -1,6 +1,6 @@
 # Sync protocol
 
-T13 exposes local UI and management routes on loopback. Paired devices
+T15 exposes local UI and management routes on loopback. Paired devices
 use [Tailcat](tailcat.md) with separate pairing, roster verification and
 replication services.
 
@@ -149,6 +149,39 @@ Read `GET /sync/status` for `member_id`, `node`, recent contact and
 `last_error`. The legacy `hostname` field still carries the source node ID.
 `/nodes` lists the latest metadata per origin, including indirect origins. `/origins` lists the selected operations with their historical metadata.
 
+## Administrator transfer
+
+The instance-bound loopback API accepts `POST /group/transfer` with the
+displayed `id`, `version`, full peer ID `target`, `confirm: true`, `action`
+and `request`. Use `start` with an empty request. Use `accept`, `decline`
+or `cancel` with the displayed `transfer.id`. Start and acceptance require
+a fresh peer verification even when todo exchanges are paused.
+The local `transfer` view has `id`, `peer` and `phase`. A can cancel only
+during `preparing`. B can accept or decline only during `offered`. The
+states `accepted`, `declined` and `released` wait for the next exchange.
+A stale selection returns HTTP 409. A live check that cannot confirm the
+peer returns `group_transfer_offline`.
+
+The two selected members exchange signed offers, decisions and releases
+inside the existing verification presentations. Each step binds the group,
+old roster digest, next version, identities, request and prior signatures.
+Preparation closes nearby windows and invalidates all unused invitations.
+The administrator signs a per-recipient `transfer_seq` in each presentation.
+The initial value is zero and omitted. Starting increments it to an odd
+value, cancellation or decline increments it to an even value. A release
+keeps the offer’s sequence. Each side retains the last value until the
+roster changes, ignoring older messages even after restart.
+The previous administrator persists the release before sending it. It
+cannot cancel or leave while awaiting the receipt. The successor persists
+its signed receipt and the new roster together before serving as administrator.
+Each transfer occupies one version and leaves admission order unchanged.
+An offline peer verifies the succession from its trusted administrator.
+
+A former issuer retains the original redemption seals and deadline.
+The recovery challenge stays bound to the original issuer. A signed removal
+can carry public handoff evidence to a replica that missed the role change.
+All peers must understand the new roster format before transferring.
+
 ## Device removal
 
 Only the instance-bound loopback API accepts these requests. Each field is
@@ -195,7 +228,8 @@ version order. Each event has the removal `version`, the removed
 `member_id` and an array of `confirmations`. Each entry names a peer
 by `member_id`. Its optional `version` is the roster the peer confirmed.
 An absent version means no verified response has arrived. The array
-excludes the administrator, later admissions and members who have since
+excludes the current administrator, the issuer of that removal, later
+admissions and members who have since
 been removed. An empty array means there is nobody to wait for. The
 ordinary member view omits this history. The local API never returns the
 signed evidence, keys for proving replica identity or endpoint directory.
@@ -214,7 +248,8 @@ for the session. A relay preserves the member's original signature.
    replica proof. Each removal contributes the administrator's signature
    over that exact event. A replacement contributes both the old member's
    removal signature and the successor's admission in the `replacement`
-   domain at one version. The SHA-256 prefix through the applied version
+   domain at one version. A transfer contributes its signed receipt in the
+   `succession` domain. The SHA-256 prefix through the applied version
    commits to these changes even after later departures.
 3. Check the original member signature over the group ID, signer,
    administrator's event signature, applied version and history prefix
@@ -331,7 +366,7 @@ refresh hint. An asynchronous failure may set a local `nearby_error`.
 
 Both `POST /group/join` and approved nearby applications accept a locally
 departed or verifiably removed replica. The applicant verifies the original
-group ID and administrator. The proposal must match the last trusted
+group ID and any change of administrator. The proposal must match the last trusted
 roster or verifiably extend it. An ordinary return needs an explicit
 removal of the previous member ID. A locally held removal must match the
 one in that history. The check runs before sending a redemption.
@@ -364,9 +399,18 @@ remain bound to the replica proof.
 | --- | --- |
 | Matching current registration with ordinary invitation or approval | `group_replace_required`. No automatic replacement or second registration. |
 | Wrong applicant or obsolete replacement target | `group_replace_target`. Check the original directory and current roster. A stale or consumed invitation can also fail earlier. |
-| Different group or administrator | `group_wrong_group`. The original affiliation stays intact. |
+| Different group or unverifiable administrator change | `group_wrong_group`. The original affiliation stays intact. |
 | Missing or invalid return signature, or unverifiable affiliation | `group_replica_proof`. No registration. Missing local key material gives `group_unavailable` and preserves the directory. |
 | Conflicting node and proof bindings or a known history fork | `source_conflict`. The local conflict record names the peer proof and stays out of invitations and rosters. A blocked returning device reports `rejoin_blocked: true`. |
+
+If the first result never reached the applicant and it explicitly discards
+the application, the local record keeps a proof-signed public reference to
+the group, issuer, roster version, requested member ID and any prior target.
+It discards the callback and the application key. A new administrator may
+issue a replacement for the exact residual registration after checking the
+pending member ID. The original replica checks the issuer at that version,
+the admission and the target, then signs a new application. A known removal
+cannot be undone by fetching a receipt.
 
 An uncertain rejoin keeps `previous_group: true` alongside `pending_join`.
 A definitive rejection or local cancellation restores the earlier

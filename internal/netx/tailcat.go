@@ -205,8 +205,8 @@ func (n *TailcatNet) refreshInfoLocked() {
 }
 
 func (n *TailcatNet) ensureIssuer(ctx context.Context, d *diskState) error {
-	if n.pairService == nil && n.cfg.Groups.Status().CanInvite() {
-		pairService, err := n.listen(ctx, d, d.Pair, pairingPort, func(key.NodePublic) bool { return n.cfg.Groups.Status().CanInvite() }, func(*tailcat.Server) http.Handler { return n.pairHandler })
+	if n.pairService == nil && n.cfg.Groups.CanServePairing() {
+		pairService, err := n.listen(ctx, d, d.Pair, pairingPort, func(key.NodePublic) bool { return n.cfg.Groups.CanServePairing() }, func(*tailcat.Server) http.Handler { return n.pairHandler })
 		if err != nil {
 			return err
 		}
@@ -385,6 +385,27 @@ func (n *TailcatNet) VerifyPeer(ctx context.Context, p Peer) bool {
 		return c.authorize(ctx, n.cfg.Groups, true)
 	}
 	return false
+}
+
+// VerifyMember bypasses cached sync grants. It uses the signed verification
+// exchange even when application data is paused.
+func (n *TailcatNet) VerifyMember(ctx context.Context, id string) bool {
+	if _, err := n.Peers(ctx); err != nil {
+		return false
+	}
+	n.mu.Lock()
+	current := n.clients["peer-"+id]
+	n.mu.Unlock()
+	if current == nil {
+		return false
+	}
+	// Long-lived connections may still be waiting for a peer that restarted.
+	// Use a fresh verification transport for a human decision, retaining the
+	// existing sync key so its grant is unaffected.
+	p := current.peer
+	probe := &link{peer: p, verify: newTunnel(p.Info.VerifyAddr, key.NewNode(), p.Info.Port), sync: current.sync}
+	defer probe.verify.close()
+	return probe.authorize(ctx, n.cfg.Groups, true)
 }
 
 func (n *TailcatNet) SyncGroup() *group.Store { return n.cfg.Groups }

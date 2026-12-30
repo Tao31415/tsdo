@@ -12,9 +12,9 @@
 | --- | --- | --- | --- | --- |
 | <a id="record-s01"></a>[S01](spec.md#story-s01) | [两台设备都未入组](../../docs/tailcat.md#s01) | [T03](issues/03-ordinary-invitation.md) | 通过 | `TestOrdinaryInvitation` 以两个独立本机服务完成创建、专用邀请加入和成员角色核对。T05 在独立目录通过真实 Tailcat 复验。[T07 实测](issues/07-nearby-pairing.md#本次验证结果)确认浏览不建组、不写入组或隧道身份。 |
 | <a id="record-s02"></a>[S02](spec.md#story-s02) | [A 离线，B 和 C 都有最新名单和连接信息](../../docs/tailcat.md#s02) | [T06](issues/06-offline-member.md) | 通过 | [T06 真实回环与三端双语](issues/06-offline-member.md#本次验证结果) A 停服，B 和 C 持第 3 版名单，各自离线编辑，重启后自动收敛为 3 条待办。普通成员不能变更名单，T07 已复验普通成员不能开窗或批准。[T11 实测](issues/11-revoke.md#本次验证结果)已复验普通成员无移除权。 |
-| <a id="record-s03"></a>[S03](spec.md#story-s03) | [A 与 B 双方确认转交，C 当时离线](../../docs/tailcat.md#s03) | [T15](issues/15-transfer.md) | 待验 | — |
-| <a id="record-s04"></a>[S04](spec.md#story-s04) | [A 开始转交时仍有未兑换邀请、待批准请求与已入组成员](../../docs/tailcat.md#s04) | [T15](issues/15-transfer.md) | 待验 | — |
-| <a id="record-s05"></a>[S05](spec.md#story-s05) | [A 交出管理权后断网，两端分别重启](../../docs/tailcat.md#s05) | [T15](issues/15-transfer.md) | 待验 | — |
+| <a id="record-s03"></a>[S03](spec.md#story-s03) | [A 与 B 双方确认转交，C 当时离线](../../docs/tailcat.md#s03) | [T15](issues/15-transfer.md) | 通过 | [T15 双方确认与离线跟进](issues/15-transfer.md#s03-双方确认与离线跟进) A、B 转交后由 B 邀请、附近批准和移除，A 仍同步。C 回来沿用原组和身份。A 退组后由 B 指定替换，来源序号连续。 |
+| <a id="record-s04"></a>[S04](spec.md#story-s04) | [A 开始转交时仍有未兑换邀请、待批准请求与已入组成员](../../docs/tailcat.md#s04) | [T15](issues/15-transfer.md) | 通过 | [T15 冻结与取消](issues/15-transfer.md#s04-冻结与取消) 普通和替换待批、未用邀请随准备失效。取消、拒绝和重启都不复活旧请求，延迟消息不能清掉新同意。迁移入口由 T19、T21 补验。 |
+| <a id="record-s05"></a>[S05](spec.md#story-s05) | [A 交出管理权后断网，两端分别重启](../../docs/tailcat.md#s05) | [T15](issues/15-transfer.md) | 通过 | [T15 交出后重启续办](issues/15-transfer.md#s05-交出后重启续办) 两端重启，交出间隙无管理权限。C 与双方同步 3 个来源。B 落盘时中断回包，再次重启后仅 B 管理，A 收到接任记录才可离开。 |
 | <a id="record-s06"></a>[S06](spec.md#story-s06) | [B 已接任，A 只联系得到 C（Q64）](../../docs/tailcat.md#s06) | [T16](issues/16-succession.md) | 待验 | — |
 | <a id="record-s07"></a>[S07](spec.md#story-s07) | [交接不可取消后 B 永久损坏（Q44）](../../docs/tailcat.md#s07) | [T17](issues/17-rebuild.md) | 待验 | — |
 | <a id="record-s08"></a>[S08](spec.md#story-s08) | [C 离线期间 A → B → D，两位前任均离线（Q48）](../../docs/tailcat.md#s08) | [T16](issues/16-succession.md) | 待验 | — |
@@ -54,7 +54,7 @@
 | <a id="record-s32"></a>[S32](spec.md#story-s32) | [只打开远程邀请，两台设备尝试兑换同一邀请](../../docs/tailcat.md#s32) | [T03](issues/03-ordinary-invitation.md) | 通过 | 两个并发本机 API 兑换只有一个成功，取消、过期检查入口和签发端离线错误保持名单不变。重启作废和结果恢复见 [T04 实测](issues/04-redemption-result.md#本次验证结果)。T05 已切换真实配对隧道，[T07 实测](issues/07-nearby-pairing.md#本次验证结果)确认单独签发邀请不广播。 |
 | <a id="record-s33"></a>[S33](spec.md#story-s33) | [邀请成功兑换后丢失响应，或兑换前签发端重启](../../docs/tailcat.md#s33) | [T04](issues/04-redemption-result.md) | 通过 | [T04 实测](issues/04-redemption-result.md#本次验证结果) 两个独立服务丢弃首次成功响应和首次重取响应。重开原目录后仅原申请可取回，错误设备、另一次申请、旧邀请和重复证明均不能取回，名单仅升一次。未用邀请随签发服务重启作废。 |
 | <a id="record-s34"></a>[S34](spec.md#story-s34) | [兑换成功后签发服务重启，原邀请已过 5 分钟](../../docs/tailcat.md#s34) | [T04](issues/04-redemption-result.md) | 通过 | [T04 实测](issues/04-redemption-result.md#本次验证结果) 超过 5 分钟可取回，确认后、成功满 24 小时和重启后均按原期限清理，登记保留。中英文三端已实测。T05 核实在第 3 版生效后取回旧版仍需重验。[T11 实测](issues/11-revoke.md#本次验证结果)验证重启后取回旧回执及仅重试确认均不能恢复资格。 |
-| <a id="record-s35"></a>[S35](spec.md#story-s35) | [C 的兑换响应丢失，A 已把管理权交给 B（Q45）](../../docs/tailcat.md#s35) | [T15](issues/15-transfer.md) | 待验 | — |
+| <a id="record-s35"></a>[S35](spec.md#story-s35) | [C 的兑换响应丢失，A 已把管理权交给 B（Q45）](../../docs/tailcat.md#s35) | [T15](issues/15-transfer.md) | 通过 | [T15 旧结果与核对重配](issues/15-transfer.md#s35-旧结果与核对重配) A 在原 24 小时内交付，同一申请补确认可重启，已移除者不恢复资格。A 离线或退组后，B 核对原登记并指定替换。 |
 
 ## 同步、名单确认和机器信息
 

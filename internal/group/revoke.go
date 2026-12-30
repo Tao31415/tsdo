@@ -11,17 +11,19 @@ import (
 // Removal is signed by the current administrator and names the exact member
 // identity that stopped being authorized. The proof contains no endpoint.
 type Removal struct {
-	Replaced  bool   `json:"replaced,omitempty"`
-	Version   uint64 `json:"version"`
-	MemberID  string `json:"member_id"`
-	Node      string `json:"node"`
-	Proof     string `json:"proof"`
-	Joined    uint64 `json:"joined"`
-	Signature []byte `json:"signature"`
+	Witness   []succession `json:"witness,omitempty"`
+	Replaced  bool         `json:"replaced,omitempty"`
+	Version   uint64       `json:"version"`
+	MemberID  string       `json:"member_id"`
+	Node      string       `json:"node"`
+	Proof     string       `json:"proof"`
+	Joined    uint64       `json:"joined"`
+	Signature []byte       `json:"signature"`
 }
 
 func (x Removal) message(groupID string) []byte {
 	x.Signature = nil
+	x.Witness = nil
 	return signedMessage("member-removal", struct {
 		Group   string
 		Removal Removal
@@ -29,8 +31,41 @@ func (x Removal) message(groupID string) []byte {
 }
 
 func (x Removal) valid(v Roster) bool {
-	return x.Joined > 1 && x.Version > x.Joined && validPublic(x.MemberID) && validPublic(x.Proof) &&
-		x.MemberID != v.Admin && opstore.ValidNode(x.Node) && verify(v.Admin, x.message(v.ID), x.Signature)
+	admin := v.adminAt(x.Version)
+	if len(x.Witness) > 0 {
+		if x.Version <= v.Version || len(x.Witness) < len(v.Transfers) {
+			return false
+		}
+		for i, step := range v.Transfers {
+			if !bytes.Equal(step.Receipt, x.Witness[i].Receipt) {
+				return false
+			}
+		}
+		last := v.Version
+		for _, step := range x.Witness[len(v.Transfers):] {
+			if step.Version <= last || step.Version >= x.Version || step.From != admin || !step.valid(v.ID) || len(step.Receipt) == 0 {
+				return false
+			}
+			admin, last = step.To, step.Version
+		}
+	}
+	return x.Joined > 0 && x.Version > x.Joined && validPublic(x.MemberID) && validPublic(x.Proof) &&
+		x.MemberID != admin && opstore.ValidNode(x.Node) && verify(admin, x.message(v.ID), x.Signature)
+}
+
+// An offline member, or a recipient of an old receipt, may still trust
+// the earlier issuer. Supply only the public succession chain up to removal.
+func (v Roster) removalProof(x *Removal) *Removal {
+	if x == nil {
+		return nil
+	}
+	out := *x
+	for _, step := range v.Transfers {
+		if step.Version < x.Version {
+			out.Witness = append(out.Witness, step)
+		}
+	}
+	return &out
 }
 
 func (v Roster) removal(id string) *Removal {
@@ -46,7 +81,7 @@ func (v Roster) removal(id string) *Removal {
 // removal leaves an empty slot. A replacement must admit exactly one fresh
 // identity for the same replica in that slot, even if later removed itself.
 func (v Roster) admissions() map[string]uint64 {
-	if len(v.Members) == 0 || v.Members[0].ID != v.Admin || v.Version > uint64(len(v.Members)+2*len(v.Removals)) {
+	if len(v.Members) == 0 || v.Version > uint64(len(v.Members)+2*len(v.Removals)+len(v.Transfers)) {
 		return nil
 	}
 	type replica struct{ node, proof string }
@@ -55,7 +90,7 @@ func (v Roster) admissions() map[string]uint64 {
 	added := make(map[string]uint64, len(v.Members)+len(v.Removals))
 	var last uint64
 	for _, x := range v.Removals {
-		if x.Version <= last || x.Version > v.Version || !x.valid(v) || added[x.MemberID] != 0 || slots[x.Joined].proof != "" {
+		if len(x.Witness) != 0 || x.Version <= last || x.Version > v.Version || !x.valid(v) || added[x.MemberID] != 0 || slots[x.Joined].proof != "" {
 			return nil
 		}
 		last = x.Version
@@ -64,9 +99,16 @@ func (v Roster) admissions() map[string]uint64 {
 		added[x.MemberID] = x.Joined
 	}
 	// Survivors are always listed in order of admission.
-	i := 0
+	i, change := 0, 0
 	for version := uint64(1); version <= v.Version; version++ {
 		x, removed := retired[version]
+		if change < len(v.Transfers) && v.Transfers[change].Version == version {
+			if removed || slots[version].proof != "" {
+				return nil
+			}
+			change++
+			continue
+		}
 		if removed && !x.Replaced {
 			if slots[version].proof != "" {
 				return nil
@@ -89,7 +131,7 @@ func (v Roster) admissions() map[string]uint64 {
 			return nil
 		}
 	}
-	if i != len(v.Members) {
+	if i != len(v.Members) || !v.validTransfers(added) {
 		return nil
 	}
 	return added
@@ -98,7 +140,7 @@ func (v Roster) admissions() map[string]uint64 {
 // extends accepts a newer signed roster when every identity still known to
 // the caller keeps its admission version or has an explicit later removal.
 func (hi Roster) extends(lo Roster) bool {
-	if hi.ID != lo.ID || hi.Admin != lo.Admin || hi.Node != lo.Node || hi.Proof != lo.Proof ||
+	if hi.ID != lo.ID || !hi.continues(lo) || hi.Node != lo.Node || hi.Proof != lo.Proof ||
 		hi.Version <= lo.Version || len(hi.Removals) < len(lo.Removals) {
 		return false
 	}
@@ -128,7 +170,10 @@ func (hi Roster) extends(lo Roster) bool {
 		}
 	}
 	for _, m := range hi.Members {
-		if after[m.ID] <= lo.Version && !slices.Contains(lo.Members, m) {
+		if after[m.ID] <= lo.Version && !slices.ContainsFunc(lo.Members, func(old RosterMember) bool {
+			old.Role = m.Role
+			return old == m
+		}) {
 			return false
 		}
 	}
@@ -177,6 +222,7 @@ func (s *Store) Remove(id string, version uint64, target string, confirm bool) (
 	r.retire(target, false)
 	signer := ed25519.NewKeyFromSeed(r.MemberSeed)
 	r.Signature = ed25519.Sign(signer, r.Roster.message())
+	r.preserveIssuer(r.Roster.Admin, s.node)
 	if !r.valid(s.node) {
 		s.mu.Unlock()
 		return Status{}, ErrUnavailable
@@ -196,6 +242,7 @@ func (s *Store) Remove(id string, version uint64, target string, confirm bool) (
 // retire stages the exact removal. For replacement, the new member is
 // appended at this same version before signing or writing anything.
 func (r *record) retire(target string, replaced bool) {
+	r.TransferSeq = nil
 	var member RosterMember
 	for _, m := range r.Roster.Members {
 		if m.ID == target {
@@ -259,6 +306,13 @@ func (s *Store) AcceptRemoval(x Removal) error {
 		}
 		return ErrResultProof
 	}
+	if r.Transfer != nil && len(r.Transfer.Release) > 0 && !r.acceptsSuccession(Roster{Transfers: x.Witness}) {
+		s.mu.Unlock()
+		return ErrResultProof
+	}
+	r.Results = nil
+	r.Transfer = nil
+	r.TransferSeq = nil
 	r.Revocation = &x
 	r.Sync = nil
 	if !r.valid(s.node) {
@@ -284,7 +338,7 @@ func (s *Store) AcceptRemoval(x Removal) error {
 }
 
 func (v Status) CanLeave() bool {
-	return v.State == Removed || v.State == Active && v.Role == "member"
+	return v.State == Removed || v.Transfer == nil && v.State == Active && v.Role == "member"
 }
 
 func (r *record) leaveMessage() []byte {
@@ -316,6 +370,8 @@ func (s *Store) Leave(id string, version uint64, member string, confirm bool) (S
 	if !v.CanLeave() || v.ID != id || v.Version != version || v.MemberID != member || s.joining != nil {
 		return Status{}, ErrChanged
 	}
+	r.Results = nil
+	r.TransferSeq = nil
 	r.LeaveSignature = ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), r.leaveMessage())
 	r.MemberSeed, r.Sync, r.Delivery, r.LocalSignature = nil, nil, nil, nil
 	if !r.valid(s.node) {

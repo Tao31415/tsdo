@@ -14,7 +14,29 @@ import (
 // record replacement without rewriting the separate replica proof.
 const standalone = 3
 
+// A first redemption can commit remotely without ever returning a roster.
+// After explicit cancellation retain only the public identifiers needed to
+// recognize a later, targeted replacement. No callback or signing seed survives.
+type registration struct {
+	Group   string `json:"group"`
+	Admin   string `json:"admin"`
+	Version uint64 `json:"version"`
+	Member  string `json:"member"`
+	Replace string `json:"replace,omitempty"`
+}
+
+func (a *registration) matches(v Roster, target string) bool {
+	if a == nil || target == "" || v.ID != a.Group || v.Version < a.Version || v.adminAt(a.Version) != a.Admin {
+		return false
+	}
+	joined := v.admissions()
+	// A second abandoned replacement might never have reached the issuer.
+	return joined != nil && (target == a.Member && joined[target] == a.Version+1 ||
+		target == a.Replace && joined[target] != 0 && joined[target] <= a.Version)
+}
+
 type delivery struct {
+	IssuerID     string    `json:"issuer_id,omitempty"`
 	Replace      string    `json:"replace,omitempty"`
 	InvitationID string    `json:"invitation_id"`
 	Issuer       string    `json:"issuer"`
@@ -34,8 +56,20 @@ func (r *record) localMessage(node string) []byte {
 		Node, MemberID string
 		Roster         Roster
 		Delivery       *delivery
-		Previous       *record `json:",omitempty"`
-	}{r.Format, node, keyID(r.MemberSeed), r.Roster, r.Delivery, r.Previous})
+		Previous       *record       `json:",omitempty"`
+		Abandoned      *registration `json:",omitempty"`
+	}{r.Format, node, keyID(r.MemberSeed), r.Roster, r.Delivery, r.Previous, r.Abandoned})
+}
+
+// The original issuer remains responsible for an outstanding acknowledgement
+// even when the local roster has already adopted a different administrator.
+func (r *record) preserveIssuer(previous, node string) {
+	if d := r.Delivery; d != nil {
+		if d.IssuerID == "" && previous != r.Roster.Admin {
+			d.IssuerID = previous
+		}
+		r.signLocal(node)
+	}
 }
 
 func (r *record) signLocal(node string) {
@@ -43,10 +77,13 @@ func (r *record) signLocal(node string) {
 }
 
 func (r *record) validLocal(node string) bool {
+	if r.Abandoned != nil && (r.Format != standalone || r.Previous != nil) {
+		return false
+	}
 	if r.Format != standalone && r.Delivery == nil {
 		return len(r.LocalSignature) == 0
 	}
-	if !verify(keyID(r.proofSeed), r.localMessage(node), r.LocalSignature) || len(r.EndSignature) != 0 || len(r.Results) != 0 {
+	if !verify(keyID(r.proofSeed), r.localMessage(node), r.LocalSignature) || len(r.EndSignature) != 0 || r.Format == standalone && len(r.Results) != 0 {
 		return false
 	}
 	if r.Delivery == nil {
@@ -72,8 +109,8 @@ func (a *JoinAttempt) Request() JoinRequest {
 		syncInfo = &copy
 	}
 	req := JoinRequest{Node: a.node, MemberID: keyID(a.local.MemberSeed), Proof: keyID(a.local.proofSeed), Sync: syncInfo}
-	if a.local.Previous != nil && a.RequestID() != "" {
-		req.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(a.local.proofSeed), req.returnMessage(a.local.Roster, a.RequestID(), a.local.Delivery.Replace))
+	if d := a.local.Delivery; d != nil && d.InvitationID != "" && (a.local.Previous != nil || d.Replace != "") {
+		req.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(a.local.proofSeed), req.returnMessage(a.local.Roster, d.InvitationID, d.Replace))
 	}
 	return req
 }
@@ -108,7 +145,11 @@ func (a *JoinAttempt) query(clientNonce string) ResultQuery {
 }
 
 func (a *JoinAttempt) Prove(q ResultQuery, c ResultChallenge) (ResultProof, error) {
-	if q != a.query(q.ClientNonce) || !validID(c.Nonce) || !verify(a.local.Roster.Admin, q.message(c), c.Signature) {
+	issuer := a.local.Delivery.IssuerID
+	if issuer == "" {
+		issuer = a.local.Roster.Admin
+	}
+	if q != a.query(q.ClientNonce) || !validID(c.Nonce) || !verify(issuer, q.message(c), c.Signature) {
 		return ResultProof{}, ErrResultProof
 	}
 	if !c.Available {
@@ -163,6 +204,7 @@ func (s *Store) newAttempt(old *record) *record {
 		rand.Read(r.proofSeed)
 	} else {
 		r.proofSeed = old.proofSeed
+		r.Abandoned = old.Abandoned
 		if old.returning() {
 			r.Previous = old
 		}
@@ -225,16 +267,29 @@ func (s *Store) checkAttempt(a *JoinAttempt, pending bool) (*record, error) {
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	if r == nil || r.Delivery == nil || !bytes.Equal(r.LocalSignature, a.local.LocalSignature) {
+	if r == nil || r.Delivery == nil {
 		return nil, ErrJoinChanged
+	}
+	if !bytes.Equal(r.LocalSignature, a.local.LocalSignature) {
+		// Accept may have adopted a newer roster while the original issuer
+		// was acknowledging. Only finish that very same application.
+		if pending || r.Format != 2 || !r.Roster.extends(a.local.Roster) ||
+			keyID(r.MemberSeed) != keyID(a.local.MemberSeed) || r.Delivery.InvitationID != a.local.Delivery.InvitationID ||
+			r.Delivery.Issuer != a.local.Delivery.Issuer {
+			return nil, ErrJoinChanged
+		}
 	}
 	return r, nil
 }
 
-func (s *Store) clearJoin(r *record) (Status, error) {
+func (s *Store) clearJoin(r *record, uncertain bool) (Status, error) {
 	next := r.Previous
 	if next == nil {
-		next = &record{Format: standalone, Roster: roster{Node: s.node}, proofSeed: r.proofSeed}
+		next = &record{Format: standalone, Roster: roster{Node: s.node}, proofSeed: r.proofSeed, Abandoned: r.Abandoned}
+		if uncertain {
+			next.Abandoned = &registration{Group: r.Roster.ID, Admin: r.Roster.Admin, Version: r.Roster.Version,
+				Member: keyID(r.MemberSeed), Replace: r.Delivery.Replace}
+		}
 		next.signLocal(s.node)
 	}
 	if s.write(next, false) != nil {
@@ -250,7 +305,7 @@ func (s *Store) RejectJoin(a *JoinAttempt) error {
 	if _, err := s.checkAttempt(a, true); err != nil {
 		return err
 	}
-	_, err := s.clearJoin(a.local)
+	_, err := s.clearJoin(a.local, false)
 	return err
 }
 
@@ -264,7 +319,7 @@ func (s *Store) CancelJoin(id string, confirm bool) (Status, error) {
 	if !confirm || id == "" || s.joining != nil || r.status().PendingJoin != id {
 		return Status{}, ErrJoinChanged
 	}
-	return s.clearJoin(r)
+	return s.clearJoin(r, true)
 }
 
 // CommitJoin verifies the exact change before publishing membership. Keep
@@ -316,6 +371,7 @@ func (s *Store) CommitJoin(a *JoinAttempt, result JoinResult) (Status, error) {
 		return Status{}, ErrResultProof
 	}
 	next := *a.local
+	next.Abandoned = nil
 	if next.Previous != nil {
 		next.Pause = next.Previous.Pause
 		next.Previous = nil

@@ -94,6 +94,7 @@ type SyncPeer struct {
 // A roster signature identifies the exact authorization snapshot, including
 // the group, issuer, version, identities and all endpoint commitments.
 type Network struct {
+	HandoffPeer    string
 	Paused         map[string]bool
 	Self, Revision string
 	Peers          []SyncPeer
@@ -107,6 +108,9 @@ func (s *Store) Network() Network {
 		return Network{}
 	}
 	n := Network{Self: keyID(r.MemberSeed), Revision: hex.EncodeToString(r.Signature)}
+	if x := r.transferView(n.Self); x != nil {
+		n.HandoffPeer = x.Peer
+	}
 	for _, m := range r.Roster.Members {
 		if m.ID != n.Self {
 			n.Peers = append(n.Peers, SyncPeer{m.ID, m.Node, r.Sync[m.ID]})
@@ -128,17 +132,19 @@ func (s *Store) connected(r *record) bool {
 // Presentation binds both client keys to the exact member, recipient,
 // challenge and administrator-signed directory, separately for each direction.
 type Presentation struct {
-	Acks      []removalAck        `json:"removal_acks,omitempty"`
-	Roster    Roster              `json:"roster"`
-	Signature []byte              `json:"signature"`
-	Sync      map[string]SyncInfo `json:"sync"`
-	From      string              `json:"from"`
-	To        string              `json:"to"`
-	VerifyKey string              `json:"verify_key"`
-	SyncKey   string              `json:"sync_key"`
-	Challenge string              `json:"challenge"`
-	Nonce     string              `json:"nonce"`
-	Proof     []byte              `json:"proof"`
+	TransferSeq uint64              `json:"transfer_seq,omitempty"`
+	Transfer    *succession         `json:"transfer,omitempty"`
+	Acks        []removalAck        `json:"removal_acks,omitempty"`
+	Roster      Roster              `json:"roster"`
+	Signature   []byte              `json:"signature"`
+	Sync        map[string]SyncInfo `json:"sync"`
+	From        string              `json:"from"`
+	To          string              `json:"to"`
+	VerifyKey   string              `json:"verify_key"`
+	SyncKey     string              `json:"sync_key"`
+	Challenge   string              `json:"challenge"`
+	Nonce       string              `json:"nonce"`
+	Proof       []byte              `json:"proof"`
 }
 
 func (p Presentation) message() []byte {
@@ -159,6 +165,17 @@ func (s *Store) Present(remote, verifyKey, syncKey, challenge string) (Presentat
 	}
 	p := Presentation{Acks: r.Acks, Roster: r.Roster, Signature: r.Signature, Sync: r.Sync, From: self, To: remote,
 		VerifyKey: verifyKey, SyncKey: syncKey, Challenge: challenge, Nonce: nonce()}
+	if self == r.Roster.Admin {
+		p.TransferSeq = r.TransferSeq[remote]
+	}
+	if x := r.transferView(self); x != nil && remote == x.Peer {
+		// A previous rename may have completed just before an unsuccessful
+		// directory sync. Confirm durability before sending the release.
+		if x.Phase == "released" && syncDir(s.dir) != nil {
+			return Presentation{}, ErrSave
+		}
+		p.Transfer = r.Transfer
+	}
 	p.Proof = ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), p.message())
 	return p, nil
 }
@@ -194,7 +211,7 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 		}
 	}()
 	r, err := s.read()
-	if err != nil || !s.connected(r) || p.Roster.ID != r.Roster.ID || p.Roster.Admin != r.Roster.Admin ||
+	if err != nil || !s.connected(r) || p.Roster.ID != r.Roster.ID ||
 		p.To != keyID(r.MemberSeed) || p.From == p.To || p.VerifyKey != verifyKey || !validPublic(verifyKey) ||
 		!validPublic(p.SyncKey) || p.SyncKey == verifyKey || p.Challenge != challenge || !validID(challenge) || !validID(p.Nonce) ||
 		!verify(p.From, p.message(), p.Proof) || p.Sync[p.From].Port == 0 {
@@ -204,10 +221,10 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 	// Local delivery receipts may be newer than a stale peer's presentation.
 	// Validate the offered roster independently, retaining our own receipts
 	// on every durable advance.
-	next.Results, next.Acks = nil, nil
+	next.Results, next.Acks, next.Transfer, next.TransferSeq = nil, nil, nil, nil
 	next.Roster, next.Signature, next.Sync = p.Roster, p.Signature, p.Sync
 	if next.Delivery != nil {
-		next.signLocal(s.node)
+		next.preserveIssuer(r.Roster.Admin, s.node)
 	}
 	if !next.valid(s.node) || !s.connected(&next) {
 		return "", ErrResultProof
@@ -223,9 +240,12 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 		}
 		if p.Roster.Version < r.Roster.Version {
 			if x := r.Roster.removal(p.From); x != nil {
-				return "", x
+				return "", r.Roster.removalProof(x)
 			}
 			return "", nil
+		}
+		if !r.acceptsSuccession(hi) {
+			return "", ErrResultProof
 		}
 		removed = hi.Removals[len(lo.Removals):]
 	}
@@ -233,7 +253,20 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 	for _, x := range removed {
 		next.dropAcks(x.MemberID)
 	}
-	if next.mergeAcks(p.Acks) || advance {
+	if !advance {
+		next.Transfer, next.TransferSeq = r.Transfer, r.TransferSeq
+	}
+	changed, err := next.receiveHandoff(p)
+	if err != nil {
+		return "", err
+	}
+	if next.Roster.Admin != p.Roster.Admin {
+		next.preserveIssuer(p.Roster.Admin, s.node)
+	}
+	if next.mergeAcks(p.Acks) || advance || changed {
+		if !next.valid(s.node) {
+			return "", ErrResultProof
+		}
 		err = s.write(&next, false)
 		if len(removed) > 0 && s.onDisconnect != nil {
 			disconnect = s.onDisconnect
@@ -250,6 +283,9 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 			return "", ErrSave
 		}
 		notify = s.onAdvance
+	}
+	if !bytes.Equal(next.Signature, p.Signature) {
+		return "", nil
 	}
 	return hex.EncodeToString(p.Signature), nil
 }

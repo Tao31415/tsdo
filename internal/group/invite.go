@@ -367,6 +367,7 @@ func (s *Store) addMember(r *record, req JoinRequest, id, target string, expires
 		r.retire(target, true)
 	} else {
 		r.Roster.Version++
+		r.TransferSeq = nil
 	}
 	v := normalizedRoster(r)
 	v.Members = append(v.Members, RosterMember{ID: req.MemberID, Node: req.Node, Role: "member", Proof: req.Proof})
@@ -401,6 +402,7 @@ func (s *Store) addMember(r *record, req JoinRequest, id, target string, expires
 	r.prune(now)
 	r.Format, r.Roster, r.Signature = 2, v, out.Signature
 	r.Results = append(r.Results, out)
+	r.preserveIssuer(r.Roster.Admin, s.node)
 	if !r.valid(s.node) {
 		return JoinResult{}, nil, ErrUnavailable
 	}

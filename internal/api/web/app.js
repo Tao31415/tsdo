@@ -90,6 +90,20 @@ const I18N = {
     'near.mismatch': 'Codes did not match. Window closed without pairing.',
     'near.unavailable': 'Discovery unavailable. Try a private invitation.',
     'group.remove': 'Remove', 'group.removeTarget': 'Remove device {0}',
+    'transfer.start': 'Transfer admin',
+    'transfer.accept': 'Accept',
+    'transfer.cancel': 'Cancel transfer',
+    'transfer.decline': 'Decline',
+    'transfer.preparing': 'Waiting for {0}. Membership changes are frozen.',
+    'transfer.offered': '{0} wants this device to manage the group.',
+    'transfer.released': 'Released to {0}. Waiting for confirmation. Reconnect to finish. Keep this directory.',
+    'transfer.accepted': 'Accepted. Reconnect to {0} to finish the transfer.',
+    'transfer.declined': 'Declined. Waiting for {0} to reconnect.',
+    'transfer.confirm.start': 'Transfer management to {0}? This closes pairing, voids unused invitations and freezes changes. Once handed over, this device cannot take control back.',
+    'transfer.confirm.accept': 'Take over from {0}? Only this device will manage members. Both devices keep syncing.',
+    'transfer.confirm.cancel': 'Cancel the transfer to {0}? Old invitations and requests will stay invalid.',
+    'transfer.confirm.decline': 'Decline the transfer from {0}?',
+    'group.err.transfer_offline': 'Could not verify the other device. Bring both devices online and retry.',
     'group.replace': 'Replace', 'group.replaceTarget': 'Issue replacement invitation for {0}',
     'group.confirmReplace': 'Issue a private invitation to replace {0}? Redemption retires this identity without further approval.',
     'group.issueReplacement': 'Issue replacement invitation', 'group.replacementIssued': 'Replacement invitation created. Send it privately to the original device.',
@@ -144,7 +158,7 @@ const I18N = {
     'group.err.expired': 'This invitation has expired.',
     'group.err.cancelled': 'This invitation was cancelled.',
     'group.err.offline': 'Cannot reach the issuer or relay. Check the network and retry.',
-    'group.pending': 'Join interrupted. Recover the result within 24 hours of redemption.',
+    'group.pending': 'Join interrupted. Recover within 24 hours of redemption. If the issuer is unavailable, ask the administrator to check member {0} before pairing again.',
     'group.ackPending': 'Joined. Receipt confirmation is pending.',
     'group.recover': 'Recover join result', 'group.retryAck': 'Retry receipt confirmation',
     'group.recovered': 'Join result recovered.', 'group.ackDone': 'Receipt confirmed or no longer retained.',
@@ -222,6 +236,20 @@ const I18N = {
     'near.busy': '已有申请正在办理。请核对两台设备。', 'near.mismatch': '核对码不一致，已关窗，未配对。',
     'near.unavailable': '附近发现不可用，请改用私密邀请。',
     'group.remove': '移除', 'group.removeTarget': '移除设备 {0}',
+    'transfer.start': '转交管理权',
+    'transfer.accept': '接任',
+    'transfer.cancel': '取消转交',
+    'transfer.decline': '拒绝接任',
+    'transfer.preparing': '正在等待 {0} 接任。已暂停增删成员。',
+    'transfer.offered': '{0} 希望把管理权交给本机。',
+    'transfer.released': '已交出管理权，正在等待 {0} 的接任记录。请保留目录，重连后自动续办。',
+    'transfer.accepted': '已同意接任，重新连接 {0} 后自动续办。',
+    'transfer.declined': '已拒绝，正在等待 {0} 重连。',
+    'transfer.confirm.start': '确认把管理权转交给 {0}？将关闭配对、作废未用邀请并冻结增删。交出后本机不能自行收回管理权。',
+    'transfer.confirm.accept': '确认接替 {0}？接任后只有本机可管理成员，双方继续同步。',
+    'transfer.confirm.cancel': '确认取消向 {0} 转交管理权？旧邀请和请求仍然失效。',
+    'transfer.confirm.decline': '确认拒绝 {0} 的转交请求？',
+    'group.err.transfer_offline': '未能核实对方在线。请让双方联网后重试。',
     'group.replace': '替换', 'group.replaceTarget': '签发替换 {0} 的邀请',
     'group.confirmReplace': '确认签发替换 {0} 的私密邀请？兑换时旧身份失效，无需再次批准。',
     'group.issueReplacement': '签发替换邀请', 'group.replacementIssued': '已创建替换邀请，请私下发送给原设备。',
@@ -275,7 +303,7 @@ const I18N = {
     'group.err.expired': '邀请已过期。',
     'group.err.cancelled': '邀请已取消。',
     'group.err.offline': '无法连接签发设备或中继，请检查网络后重试。',
-    'group.pending': '加入中断，请在兑换成功后 24 小时内取回结果。',
+    'group.pending': '加入中断，请在兑换成功后 24 小时内取回结果。签发端不可达时，请管理设备核对成员 {0} 后再重配。',
     'group.ackPending': '已加入，尚未确认收到结果。',
     'group.recover': '取回入组结果', 'group.retryAck': '重试收件确认',
     'group.recovered': '已取回入组结果。', 'group.ackDone': '收件已确认或结果已清理。',
@@ -1197,7 +1225,14 @@ function renderDeviceSync() {
       btn.disabled = deviceSaving || instanceChanged;
       btn.onclick = () => setPause(g, m.id, !m.paused);
       actions.append(btn);
-      if (g.role === 'admin' && m.role === 'member') {
+      if (g.role === 'admin' && !g.transfer && m.role === 'member') {
+        const transfer = document.createElement('button');
+        transfer.type = 'button';
+        transfer.dataset.transfer = m.id;
+        transfer.textContent = tr('transfer.start');
+        transfer.setAttribute('aria-label', transfer.textContent + ' · ' + short);
+        transfer.onclick = () => confirmDevice(g, 'transfer.start', m.id, short);
+        actions.append(transfer);
         const replace = document.createElement('button');
         replace.type = 'button';
         replace.dataset.replace = m.id;
@@ -1219,6 +1254,7 @@ function renderDeviceSync() {
     row.append(id, actions);
     memberList.append(row);
     if (focused?.pause === m.id) actions.querySelector('[data-pause]')?.focus({ preventScroll: true });
+    if (focused?.transfer === m.id) actions.querySelector('[data-transfer]')?.focus({ preventScroll: true });
     if (focused?.replace === m.id) actions.querySelector('[data-replace]')?.focus({ preventScroll: true });
     if (focused?.remove === m.id) actions.querySelector('[data-remove]')?.focus({ preventScroll: true });
   }
@@ -1254,15 +1290,27 @@ function renderDevices() {
   const canStart = independent && !pending && !g.nearby;
   const pair = canPair(g);
   const active = g?.state === 'active';
-  const admin = active && g.role === 'admin';
+  const transfer = g?.transfer;
+  const admin = active && !transfer && g.role === 'admin';
+  const panel = $('#device-transfer');
+  panel.hidden = !transfer || !!confirmTarget;
+  if (transfer) {
+    const label = memberLabel(g, transfer.peer);
+    $('#transfer-state').textContent = tr('transfer.' + transfer.phase, label);
+    for (const button of panel.querySelectorAll('button')) {
+      const step = button.dataset.step;
+      button.hidden = transfer.phase !== (step === 'cancel' ? 'preparing' : 'offered');
+      button.onclick = () => confirmDevice(g, 'transfer.' + step, transfer.peer, label);
+    }
+  }
   const removed = g?.state === 'removed';
-  const canLeave = removed || (active && g.role === 'member');
+  const canLeave = removed || (active && !transfer && g.role === 'member');
   const canEnd = active && g.role === 'admin' && g.members?.length === 1 &&
     g.members[0].id === g.member_id;
   $('#device-title').textContent = tr(active || removed ? 'group.title' : 'group.add');
   $('#device-state').textContent = !g ? tr('group.loading') :
     removed ? tr('group.removedState') : independent ? tr('group.independent') :
-    active && admin ? tr('group.admin', g.members.length) :
+    active && g.role === 'admin' && transfer?.phase !== 'released' ? tr('group.admin', g.members.length) :
     active ? tr('group.member', g.members.length) : tr('group.unavailable');
   $('#device-roster').hidden = !active;
   $('#device-roster').textContent = active ?
@@ -1270,16 +1318,18 @@ function renderDevices() {
   $('#device-previous').hidden = pending || !(g?.previous_group || g?.rejoin_blocked);
   $('#device-previous').textContent = tr(g?.rejoin_blocked ? 'group.conflictHelp' : g?.left ? 'group.leftHelp' : 'group.previous');
   $('#device-pending').hidden = !pending && !g?.ack_pending;
-  $('#device-pending').textContent = tr(pending ? 'group.pending' : removed ? 'group.removedAck' : 'group.ackPending');
+  $('#device-pending').textContent = pending ? tr('group.pending', g.pending_join.slice(0, 8)) : tr(removed ? 'group.removedAck' : 'group.ackPending');
   $('#device-recover').hidden = (!pending && !g?.ack_pending) || !!confirmTarget;
   $('#device-recover').textContent = tr(pending ? 'group.recover' : 'group.retryAck');
   $('#device-discard').hidden = !pending || !!confirmTarget;
   const action = confirmTarget?.action;
-  $('#device-confirm-text').textContent = action === 'replace' ? tr('group.confirmReplace', confirmTarget.label) :
+  const transferStep = action?.startsWith('transfer.') ? action.slice('transfer.'.length) : '';
+  $('#device-confirm-text').textContent = transferStep ? tr('transfer.confirm.' + transferStep, confirmTarget.label) :
+    action === 'replace' ? tr('group.confirmReplace', confirmTarget.label) :
     action === 'approve-replacement' ? tr('near.confirmReplace', confirmTarget.nearby.code, confirmTarget.label) :
     action === 'remove' ? tr('group.confirmRemove', confirmTarget.label) :
     tr(action === 'leave' ? 'group.confirmLeave' : pending ? 'group.confirmDiscard' : 'group.confirm');
-  $('#device-accept').textContent = tr(action === 'replace' ? 'group.issueReplacement' :
+  $('#device-accept').textContent = tr(transferStep ? action : action === 'replace' ? 'group.issueReplacement' :
     action === 'approve-replacement' ? 'near.replace' : action === 'remove' ? 'group.remove' :
     action === 'leave' ? 'group.leave' : pending ? 'group.discard' : 'group.accept');
   $('#device-leave').hidden = !canLeave || !!g?.nearby || !!confirmTarget;
@@ -1325,6 +1375,7 @@ function groupNoticeForError(error) {
     group_already_grouped: 'group.err.grouped',
     group_wrong_group: 'group.err.wrong_group',
     group_replica_proof: 'group.err.replica_proof',
+    group_transfer_offline: 'group.err.transfer_offline',
     group_replace_required: 'group.err.replace_required',
     group_replace_target: 'group.err.replace_target',
     group_not_admin: 'group.err.notAdmin',
@@ -1339,14 +1390,15 @@ function acceptGroup(g) {
     deviceNotice = groupNoticeForError({ message: g.nearby_error });
   }
   if (!canPair(g)) nearbyTargets = null;
-  if (deviceGroup && (g.id !== deviceGroup.id || g.version !== deviceGroup.version || g.pending_join !== deviceGroup.pending_join)) {
+  const transferChanged = (a, b) => a?.transfer?.id !== b?.transfer?.id || a?.transfer?.phase !== b?.transfer?.phase;
+  if (deviceGroup && (transferChanged(g, deviceGroup) || g.id !== deviceGroup.id || g.version !== deviceGroup.version || g.pending_join !== deviceGroup.pending_join)) {
     deviceInviteToken = '';
     $('#device-invitation').value = '';
   }
   const staleApproval = confirmTarget?.action === 'approve-replacement' &&
     (!g.nearby || g.nearby.approved || g.nearby.id !== confirmTarget.nearby.id ||
       g.nearby.request !== confirmTarget.nearby.request || g.nearby.code !== confirmTarget.nearby.code);
-  if (confirmTarget && (staleApproval || g.state !== confirmTarget.state || g.member_id !== confirmTarget.member_id || g.id !== confirmTarget.id || g.version !== confirmTarget.version || g.pending_join !== confirmTarget.pending_join)) {
+  if (confirmTarget && (transferChanged(g, confirmTarget) || staleApproval || g.state !== confirmTarget.state || g.member_id !== confirmTarget.member_id || g.id !== confirmTarget.id || g.version !== confirmTarget.version || g.pending_join !== confirmTarget.pending_join)) {
     confirmTarget = null;
     deviceNotice = 'group.changed';
   }
@@ -1393,6 +1445,12 @@ async function changeGroup(action) {
   }
   const retryAck = deviceGroup?.ack_pending;
   let body = {};
+  if (action.startsWith('transfer.')) {
+    if (confirmTarget?.action !== action) return;
+    const { id, version, target, transfer } = confirmTarget;
+    body = { id, version, target, request: transfer?.id || '', action: action.slice('transfer.'.length), confirm: true };
+    action = 'transfer';
+  }
   if (action === 'remove' || action === 'leave') {
     body = { id: confirmTarget.id, version: confirmTarget.version, confirm: true };
     if (action === 'remove') body.target = confirmTarget.target;
@@ -1417,7 +1475,7 @@ async function changeGroup(action) {
     nearbyTargets = null;
     deviceNotice = {
       create: 'group.created', join: 'group.joined', end: 'group.ended', 'join/cancel': 'group.discarded',
-      remove: 'group.removed', leave: 'group.left',
+      remove: 'group.removed', leave: 'group.left', transfer: '',
       recover: retryAck ? 'group.ackDone' : 'group.recovered',
     }[action];
     if (deviceGroup.state === 'removed') deviceNotice = '';
@@ -1440,7 +1498,11 @@ function cancelDeviceConfirmation() {
   confirmTarget = null;
   deviceNotice = 'group.cancelled';
   renderDevices();
-  if (previous?.action === 'approve-replacement') {
+  if (previous?.action === 'transfer.start') {
+    [...deviceDialog.querySelectorAll('[data-transfer]')].find((b) => b.dataset.transfer === previous.target)?.focus();
+  } else if (previous?.action.startsWith('transfer.')) {
+    $('#device-transfer button:not([hidden])')?.focus();
+  } else if (previous?.action === 'approve-replacement') {
     $('#nearby-approve').focus();
   } else if (previous?.action === 'replace') {
     [...deviceDialog.querySelectorAll('[data-replace]')].find((b) => b.dataset.replace === previous.target)?.focus();

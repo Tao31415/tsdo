@@ -107,7 +107,7 @@ func (c *Client) do(method, path string, in, out any) error {
 		switch msg {
 		case "group_unavailable":
 			return fmt.Errorf("%s", i18n.T("cli.err.group"))
-		case "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
+		case "group_transfer_offline", "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
 			"group_invitation", "group_invitation_used", "group_invitation_expired", "group_invitation_cancelled",
 			"group_wrong_group", "group_replace_required", "group_replace_target", "group_replica_proof",
 			"group_invitation_offline", "group_already_grouped", "group_not_admin",
@@ -272,6 +272,16 @@ func (c *Client) LeaveGroup(shown group.Status) (group.Status, error) {
 		"id": shown.ID, "version": shown.Version, "member_id": shown.MemberID, "confirm": true,
 	}, &g)
 	return g, err
+}
+
+func (c *Client) ChangeAdmin(shown group.Status, action, target string) (group.Status, error) {
+	request := ""
+	if shown.Transfer != nil {
+		request = shown.Transfer.ID
+	}
+	var v group.Status
+	err := c.do("POST", "/group/transfer", map[string]any{"id": shown.ID, "version": shown.Version, "action": action, "target": target, "request": request, "confirm": true}, &v)
+	return v, err
 }
 
 func (c *Client) RemoveMember(shown group.Status, target string) (group.Status, error) {

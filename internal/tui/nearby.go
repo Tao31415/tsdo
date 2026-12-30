@@ -42,10 +42,15 @@ func (a app) nearbyKey(key string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "up", "k", "down", "j":
 		if canApprove && len(d.view.Members) > 1 {
+			step := 1
 			if key == "up" || key == "k" {
-				d.memberLine = max(1, d.memberLine-1)
-			} else {
-				d.memberLine = min(len(d.view.Members)-1, d.memberLine+1)
+				step = -1
+			}
+			for i := d.memberLine + step; i >= 0 && i < len(d.view.Members); i += step {
+				if d.view.CanRemoveAt(i) {
+					d.memberLine = i
+					break
+				}
 			}
 		}
 	case "b":
@@ -121,7 +126,13 @@ func (d devicePanel) nearbyView(width, height int) tea.View {
 					lines = append(lines, i18n.T("near.chooseMember"))
 					if d.view.CanRemoveAt(d.memberLine) {
 						m := d.view.Members[d.memberLine]
-						row := fmt.Sprintf("› %d/%d  %s · %s", d.memberLine, len(d.view.Members)-1, apiclient.MemberLabel(d.view, m.ID), m.Node)
+						index := 1
+						for i := 0; i < d.memberLine; i++ {
+							if d.view.CanRemoveAt(i) {
+								index++
+							}
+						}
+						row := fmt.Sprintf("› %d/%d  %s · %s", index, len(d.view.Members)-1, apiclient.MemberLabel(d.view, m.ID), m.Node)
 						lines = append(lines, accentStyle.Render(truncate(row, width-4)))
 					}
 				}

@@ -15,23 +15,24 @@ import (
 const maxJoinInput = 16 * 1024
 
 type devicePanel struct {
-	targets          []string
-	selected         int
-	approving        bool
-	view             group.Status
-	confirm          bool
-	removeTarget     string
-	replaceTarget    string
-	joining          bool
-	joinInput        []rune
-	invitation       string
-	inviteLine       int
-	memberLine       int
-	removalIndex     int // one-based, zero for the member list
-	confirmationLine int
-	busy             bool
-	note             string
-	err              error
+	transferAction, transferTarget string
+	targets                        []string
+	selected                       int
+	approving                      bool
+	view                           group.Status
+	confirm                        bool
+	removeTarget                   string
+	replaceTarget                  string
+	joining                        bool
+	joinInput                      []rune
+	invitation                     string
+	inviteLine                     int
+	memberLine                     int
+	removalIndex                   int // one-based, zero for the member list
+	confirmationLine               int
+	busy                           bool
+	note                           string
+	err                            error
 }
 
 type groupMsg struct {
@@ -66,6 +67,7 @@ func invitationLines(token string, width int) []string {
 
 func (a *app) deviceCmd(action string) tea.Cmd {
 	a.devices.busy = true
+	step, peer := a.devices.transferAction, a.devices.transferTarget
 	cl, shown, token := a.client, a.devices.view, string(a.devices.joinInput)
 	var target string
 	var pause bool
@@ -88,6 +90,8 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 	return func() tea.Msg {
 		var m groupMsg
 		switch action {
+		case "transfer":
+			m.view, m.err = cl.ChangeAdmin(shown, step, peer)
 		case "pause", "pause-all":
 			m.view, m.err = cl.SetPause(shown, target, pause)
 			m.note = apiclient.PauseNotice(m.view, target)
@@ -163,6 +167,16 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	d := &a.devices
 	if d.busy {
 		return a, nil
+	}
+	if d.transferAction != "" {
+		var cmd tea.Cmd
+		if key == "y" || key == "Y" {
+			cmd = a.deviceCmd("transfer")
+		} else {
+			d.note = i18n.T("group.cancelled")
+		}
+		d.transferAction, d.transferTarget, d.confirm = "", "", false
+		return a, cmd
 	}
 	if d.targets != nil || (d.view.Nearby != nil && d.invitation == "") {
 		return a.nearbyKey(key)
@@ -313,6 +327,25 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 			d.confirm = true
 			d.note = ""
 		}
+	case "t", "f":
+		if d.err != nil || d.invitation != "" {
+			return a, nil
+		}
+		if x := d.view.Transfer; x != nil {
+			step := "accept"
+			if key == "f" {
+				step = "decline"
+			} else if x.Phase == "preparing" {
+				step = "cancel"
+			}
+			if d.view.CanTransfer(step, x.Peer, x.ID) {
+				d.transferAction, d.transferTarget = step, x.Peer
+			}
+		} else if key == "t" && d.view.CanRemoveAt(d.memberLine) {
+			d.transferAction, d.transferTarget = "start", d.view.Members[d.memberLine].ID
+		}
+		d.confirm = d.transferAction != ""
+		d.note = ""
 	case "d", "b":
 		if d.invitation == "" && d.err == nil && d.view.CanRemoveAt(d.memberLine) {
 			if key == "b" {
@@ -355,7 +388,7 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		lines = append(lines, apiclient.JoinLabel(g), i18n.T("group.pairing"), "", i18n.T("group.mergeWarning"), "",
 			i18n.T("group.invitePrompt"), i18n.T("tui.devices.input", len(d.joinInput)))
 	case g.PendingJoin != "":
-		lines = append(lines, i18n.T("group.pending"), "")
+		lines = append(lines, i18n.T("group.pending", shortMemberID(g.PendingJoin)), "")
 		if d.confirm {
 			lines = append(lines, accentStyle.Render(i18n.T("group.confirmCancelJoin")))
 		} else {
@@ -371,7 +404,17 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		lines = append(lines, "", "[c] "+i18n.T("group.create"))
 	case g.State == group.Active:
 		lines = append(lines, i18n.T("group.roster", g.ID, g.Version))
-		if g.Role == group.Admin {
+		if x := g.Transfer; x != nil {
+			lines = append(lines, i18n.T("transfer."+x.Phase, apiclient.MemberLabel(g, x.Peer)))
+			if !d.confirm {
+				switch x.Phase {
+				case "preparing":
+					lines = append(lines, "[t] "+i18n.T("transfer.cancel"))
+				case "offered":
+					lines = append(lines, "[t] "+i18n.T("transfer.accept")+" · [f] "+i18n.T("transfer.decline"))
+				}
+			}
+		} else if g.Role == group.Admin {
 			lines = append(lines, i18n.T("group.role.admin", len(g.Members), shortMemberID(g.MemberID)), "[i] "+i18n.T("group.inviteAction")+" · [x] "+i18n.T("group.cancelInviteAction"))
 			if d.invitation == "" && !d.confirm {
 				lines = append(lines, "[n] "+i18n.T("near.open"))
@@ -467,7 +510,7 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 			controls += " · [p] " + i18n.T(action)
 		}
 		if g.CanRemoveAt(d.memberLine) {
-			controls += " · [b] " + i18n.T("group.replace") + " · [d] " + i18n.T("group.remove")
+			controls += " · [t] " + i18n.T("transfer.start") + " · [b] " + i18n.T("group.replace") + " · [d] " + i18n.T("group.remove")
 		}
 		lines = append(lines, controls)
 		help = i18n.T("tui.devices.pauseHelp")
@@ -500,6 +543,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		help = i18n.T("tui.devices.inviteHelp")
 	}
 	if d.confirm {
+		if d.transferAction != "" {
+			lines = append(lines, accentStyle.Render(i18n.T("transfer.confirm."+d.transferAction, apiclient.MemberLabel(g, d.transferTarget))))
+		}
 		if d.replaceTarget != "" {
 			lines = append(lines, i18n.T("group.mergeWarning"), accentStyle.Render(i18n.T("group.confirmReplace", apiclient.MemberLabel(g, d.replaceTarget))))
 		}

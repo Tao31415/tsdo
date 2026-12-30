@@ -246,7 +246,7 @@ func (l *link) authorize(ctx context.Context, groups *group.Store, verifyOnly bo
 	if !found || (!verifyOnly && n.Paused[l.peer.MemberID]) {
 		return false
 	}
-	if !verifyOnly && n.Revision == l.revision && time.Now().Before(l.until) {
+	if !verifyOnly && n.HandoffPeer != l.peer.MemberID && n.Revision == l.revision && time.Now().Before(l.until) {
 		return true
 	}
 	// A peer with a newer signed roster can return it on the first
@@ -292,7 +292,7 @@ func (l *link) exchange(ctx context.Context, groups *group.Store) (string, error
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusGone {
 		var x group.Removal
-		if decodeCanonical(resp.Body, &x, 2048) {
+		if decodeCanonical(resp.Body, &x, 1<<20) {
 			if err := groups.AcceptRemoval(x); err != nil {
 				return "", err
 			}

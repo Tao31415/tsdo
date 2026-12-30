@@ -1,61 +1,39 @@
-# tsdo 免登录同步交接 · T14 保留，T07 双机同名与进程隔离通过
+# tsdo 免登录同步交接 · T15 管理权转交
 
 ## 1. 当前总目标与验收标准
 
-本轮按用户指定使用 Mac 和另一台电脑的 WSL 完成 [T07 的 S30 双机复验](.scratch/tailcat/issues/07-nearby-pairing.md#s30-双机复验)。同名目标两端核对、取消、批准、撤回和双向同步均通过。按用户选择只限制验收进程的组播范围，空列表和私密邀请回退通过。**Wi-Fi 接入点隔离保留待验**，S30 仍为部分通过。未开启 T15。
-
-上轮已完成 [T14 指定替换](.scratch/tailcat/issues/14-replace-member.md)。[S24](docs/tailcat.md#s24)、[S25](docs/tailcat.md#s25)、[S46](docs/tailcat.md#s46) 要求远程与附近路径都能由管理端明确选择旧成员，核实原副本后在一版名单中撤旧增新。误用、目标变化、并发和丢响应均不能重复登记。保留历史来源与暂停，旧名单确认不转给新身份。
-
-基线 `main` 的 `61d5f71` 已含 T11–T13。T14 本次在工作区完成，未提交、推送、开 PR、打标签或发布。T01–T09、T11–T14 已交付当前范围，余 10 项。T07 的 S30 仅余 Wi-Fi 接入点隔离实测。工作区包含两轮改动，均未提交。
+T14 已经由 [PR #2](https://github.com/Tao31415/tsdo/pull/2) squash 合并至 `7fa1f9a`，本地 main 已更新。T15 在 `feat/t15-transfer-administration` 实现并通过 [S03、S04、S05、S35](.scratch/tailcat/issues/15-transfer.md#本次验证结果)。A 发起并冻结增删，B 在线确认，正式交出后 A 不能恢复管理。B 持久接任前允许无人管理，既有同步继续。离线 C 自动跟进，原签发端只在原 24 小时剩余期限内交付同一申请的结果。
 
 ## 2. 已完成改动清单
 
-### 本轮 T07
+T15 共涉及 38 个文件，33 个已跟踪、5 个新增。分支上 `6c22654` 实现可续办的交接与原结果交付，`6c70ca5` 接入本机 API 和三端操作并补齐真实回环测试。文档和验收记录单独提交。用户已授权提交、推送并创建指向 `main` 的草稿 PR，未授权转为就绪或合并。
 
-- `cmd/s30_test.go` 新增按 `s30` 标签启用的 `TestS30`、`s30Admin`、`s30Peer`。默认双进程回环，显式指定可信 SSH 对端和两块网卡后可运行 `shared`、`host-only`、`isolated`。仅靠 SSH 协调和私传邀请，后台各自走本机 API、真实 mDNS 和 Tailcat。
-- `internal/discovery/s30.go` 新增 `ObserveS30`、`LimitS30ToHost` 和 `SeparateS30Loopback`，仅测试构建启用。`internal/discovery/mdns.go` 的 `listen`、`read` 沿用标准组播 TTL 255、UDP 5353，便于验收进程单独限制发送范围和回环端口。
-- `internal/netx/nearby.go` 的 `OpenNearby` 在请求取消时回收本次窗口和临时服务。`internal/netx/nearby_test.go` 添加 `TestTailcatNearbyCanceledOpen`，覆盖启动中取消、重新开窗、正常结束 HTTP 请求。保留本文件原有 T14 变更。
-- `.scratch/tailcat/issues/07-nearby-pairing.md` 记录双机命令和证据。更新 `.scratch/tailcat/{README,spec,acceptance}.md`、`docs/{tailcat,protocol}.md` 和 `HANDOFF.md`。
-
-### 上轮 T14
-
-- `internal/group/invite.go` 的 `IssueReplacement`、`RedeemInvitation`、`addMember` 和 `internal/group/nearby.go` 的 `ApproveReplacement`、`CheckWindow`、`RedeemWindow` 把远程邀请或附近批准绑定到指定旧身份。两条路径共享登记和结果保留。
-- `internal/group/rejoin.go` 的 `checkTarget`、`matchReplica`、`checkProposal`、`checkApplicant` 及 `returnMessage` 核验组、名单、原副本证明和完整目标。`internal/group/join.go` 的 `delivery.Replace`、`Request` 和 `CommitJoin` 持久化待取回目标并核实准确变化。
-- `internal/group/revoke.go` 的 `Removal.Replaced`、`admissions`、`retire` 和 `publish` 同版撤旧增新，一次落盘。旧身份的私有目录项和确认在发布前清除，传输在锁内取消，网络回调在锁外执行。`internal/group/ack.go` 的 `ackHistory` 对替换版本同时核对移除签名和新登记，旧记录的编码保持不变。
-- `internal/api/group.go`、`internal/api/nearby.go`、`internal/api/delivery.go` 及 `internal/apiclient/{client,nearby}.go` 增加本机 `POST /group/replace` 与 `POST /group/approve-replacement`，识别 `group_replace_target`，明确拒绝后恢复原先的断开状态。
-- `cmd/{devices,nearby}.go`、`internal/tui/{devices,nearby}.go`、`internal/i18n/i18n.go`、`internal/api/web/{app.js,index.html}` 提供中英文操作、确认与取消。CLI 使用 `devices replace <成员短号>` 或 `devices approve-replacement <成员短号>`。TUI 管理端选中旧成员后按 `b`、`y`。网页从成员行发替换邀请，或在附近请求中选中旧成员并核对两屏。
-- 新增 `cmd/replace_test.go` 和 `internal/group/replace_test.go`。更新 `cmd/{pause,revoke}_test.go`、`internal/group/rejoin_test.go`、`internal/api/delivery_test.go`、`internal/netx/{nearby,tailcat}_test.go` 和 `internal/tui/nearby_test.go`。
-- 文档与本地记录更新 `README.md`、`CHANGELOG.md`、`docs/{README.zh-CN,architecture,protocol,tailcat}.md`、`.scratch/tailcat/{README,spec,acceptance}.md`、`.scratch/tailcat/issues/{09-pause,13-leave-rejoin,14-replace-member}.md` 和本文件。前序证据见 [T11](.scratch/tailcat/issues/11-revoke.md#本次验证结果)、[T12](.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)、[T13](.scratch/tailcat/issues/13-leave-rejoin.md#本次验证结果)。
+- 新增 `internal/group/handoff.go`。AdminTransfer、succession、ChangeAdmin、receiveHandoff、succeed、adminAt、validTransfers、continues、acceptsSuccession 负责阶段、旧名单摘要、签名、授权交出与接任。validTransferState 和 setTransferSeq 按名单和对端保存请求顺序。
+- `internal/group/{group,record,sync}.go` 的 Status、record、Roster、Present、Accept 保存和验证阶段，交出落盘后才发送，只向指定对端传递未完成的请求。非交接成员只接收已完成的签名历史。
+- `internal/group/{invite,join,rejoin,revoke,ack,result}.go` 的 preserveIssuer、checkAttempt、registration.matches、clearJoin、checkProposal、admissions、extends、removalProof、ackHistory、deliveryRecord、CanServePairing 保持签发者、移除证据、原副本和期限。首次结果未知时明确放弃，保留经签名的公开登记标识供指定替换，丢弃本次申请密钥和回调。
+- `internal/netx/{tailcat,verify}.go` 的 VerifyMember、ensureIssuer、authorize 独立核验在线对端、沿用同步身份，允许原签发端答复取回及最后一条确认。管理操作仍须核验权限。
+- `internal/api/group.go` 的 changeAdmin 和 `internal/apiclient/client.go` 的 ChangeAdmin 接入本机 `POST /group/transfer`，校验组、版本、完整目标、请求号和确认。操作为 start、accept、decline、cancel。
+- `cmd/devices.go`、`internal/i18n/i18n.go`、`internal/tui/{devices,nearby}.go`、`internal/api/web/{app.js,index.html}` 提供中英文操作、阶段提示与待取回短号。用法见[中文说明](docs/README.zh-CN.md#transfer-admin)。
+- 新增 `cmd/handoff_test.go`、`internal/{group,netx,tui}/handoff_test.go`，共 15 个交接测试。另更新 `cmd/revoke_test.go`、`internal/netx/{nearby,tailcat}_test.go` 的本机归属、路由隔离和重开目录夹具。
+- `README.md`、`CHANGELOG.md`、`docs/{README.zh-CN,architecture,protocol,tailcat}.md`、`.scratch/tailcat/{README,spec,acceptance,issues/15-transfer}.md` 及本文件同步更新。
 
 ## 3. 已运行验证与真实结果
 
-### 本轮 T07
+2026-12-30，macOS arm64、Go 1.27.5、Tailcat v0.8.0。隔离目录、合成身份和待办、回环 mDNS、本机 DERP/STUN，全程使用 `GOPROXY=off GOFLAGS=-mod=readonly` 运行 Go 验证。
 
-2026-12-30，macOS arm64 + Ubuntu 24.04 WSL 镜像网络，Go 1.27.5，Tailcat v0.8.0。临时目录和合成数据，已清理两端测试程序及临时诊断。见 [T07 双机复现与结果](.scratch/tailcat/issues/07-nearby-pairing.md#s30-双机复验)。
-
-- `TestS30` 双机 `shared` 41.65 秒，`host-only` 38.72 秒。两次均为同一组第 2 版两名成员、两个来源、两条待办，向量和内容相同。仅通过 API 自动比对两端核对码。未验证接入点隔离，未判定最终传输路径。
-- `make check`、`go test -tags lite -count=1 -timeout=300s ./...`、`go test -race -count=1 -timeout=300s ./...` 及 lite 竞态均通过，每轮 13 个测试包。`s30` 竞态、`lite s30` 回环和两组标签的 `go vet` 通过。`go mod tidy -diff`、`go mod verify`、`git diff --check` 通过。
-- 首轮偶发 `S30 peer did not complete opening the other administrator`。程序改为先等常驻隧道就绪，未延长用户窗口。另单独复现 `canceled opening left a live nearby window`，修复前 3 次失败，修复后 `go test -race -count=5 -run '^TestTailcatNearbyCanceledOpen$' ./internal/netx` 通过。远端测试正则引号问题也已修复。未遗留已知失败。
-
-### 上轮 T14
-
-2026-12-30，macOS arm64、Go 1.27.5、Tailcat v0.8.0。使用隔离目录、合成资料、回环 mDNS 和本机 DERP/STUN。详见 [T14 实测](.scratch/tailcat/issues/14-replace-member.md#本次验证结果)和[复现命令](.scratch/tailcat/issues/14-replace-member.md#复现命令与结果)。
-
-- `make check`、`go mod tidy -diff`、`go mod verify`、`node --check internal/api/web/app.js` 和 `git diff --check` 通过。full、lite、full 竞态、lite 竞态均关闭缓存，每轮 13 个测试包、126 个顶层测试、118 个子测试通过。五轮重点竞态合计 90 个顶层测试、210 个子测试通过。均无跳过的测试用例，无遗留测试失败。
-- 两条路径各并发 8 次，仅一次成功。另让两份独立申请竞争，重启后只有一个新身份。真实附近私有通道丢响应、HTTP 两次丢响应、跨版确认、四副本暂停和同名同 IP 新目录分支均通过。临时 overlay 用基线实现生成旧目录，新版取回待交付结果后完成第 7 版替换，第 5 版留组确认和暂停仍有效。
-- 真实中英文 CLI、60×18 伪终端、Chromium 验证远程与附近路径。网页覆盖 320、375、720、1200 像素和双窗口过期确认。三平台 full、lite 共 6 个主程序与 78 个测试程序编译通过，校验主程序摘要和所有程序的架构、标签及 CGO 设置。仅 macOS 实际运行。
-- `TestRedemptionWriteFault` 一度报 `group_invitation`。已修复暂存写入失败时过早清除未使用邀请的问题，回归通过。
+- `make check`、`go test -count=1 -timeout=360s ./...` 及其 `-tags lite` 版本、`go test -race -count=1 -timeout=480s ./...` 及其 `-tags lite` 版本各 13 个测试包通过。另有 `go mod tidy -diff`、`go mod verify`、`gofmt -l .`、`node --check internal/api/web/app.js`、`git diff --check` 通过。Linux、Windows amd64 各自 full、lite 交叉编译通过，未在这些平台运行。
+- `go test -race -count=8 -timeout=160s -run 'TestHandoffCancelRacesConsent|TestTailcatHandoffGap' ./internal/group ./internal/netx` 通过。真实回环在准备、已交出、接任未回执三处重开目录。交出间隙三端待办与来源向量一致，B 接任后独占管理权。旧结果截止前 1 秒仍可取，满 24 小时不可取，最后一次确认丢回包可重试。
+- 临时 Go overlay 启动三个真实后台。Chromium 四窗口和 60×18 伪终端均完成中英文验证。网页覆盖 320、375、720、1200 像素。另从 `7fa1f9a` 导出旧组包写入含移除、暂停和未确认回执的旧目录，full、lite 在竞态检测下通过升级、转交、重启和补确认。临时目录已回收。
+- 已修复本轮发现的 `delayed presentation erased accepted transfer`、`retired offer revived` 和 `could not replace residual registration`。完整步骤见 [T15 验收](.scratch/tailcat/issues/15-transfer.md#本次验证结果)。本轮 T15 没有未解决的失败。
 
 ## 4. 未完成事项与下一步第一条指令
 
-1. 先执行 `git status --short --branch && git log -2 --oneline`。保留 T14 和本轮 T07 的全部改动，特别是未跟踪的 `cmd/{replace,s30}_test.go`、`internal/group/replace_test.go` 和 `internal/discovery/s30.go`。未经指示不提交、推送、建外部工单或发布。
-2. 双机同名与进程级隔离已经通过，不重复做。用户已明确保留接入点待验。只有在用户提供实际隔离组播的 Wi-Fi 条件后，才按 [T07 双机复现](.scratch/tailcat/issues/07-nearby-pairing.md#双机复现) 使用 `-s30-mode isolated` 测试正常 TTL。两端应可访问 DERP，并保留 SSH 控制通道。不要擅改路由器、防火墙或系统网络。没有该环境且用户未另指定任务时，保留 S30 部分通过，报告现状。
-3. 若用户指定 [T15 管理权转交](.scratch/tailcat/issues/15-transfer.md)，先读 [S03](docs/tailcat.md#s03)、[S04](docs/tailcat.md#s04)、[S05](docs/tailcat.md#s05)、[S35](docs/tailcat.md#s35) 和 T15 所列 ADR。冻结要覆盖普通及替换邀请、附近批准。取消转交不能复活旧请求，也不能改写已生效结果的原始期限。T15 尚未开始。
+1. 首先执行 `git status --short --branch && git log -3 --oneline`，再用 `gh pr view feat/t15-transfer-administration --json url,state,isDraft,baseRefName,headRefOid,statusCheckRollup` 核对 T15 的远端状态。保留草稿，等待用户明确授权后再转为就绪或合并。不要重复提交或创建 PR。
+2. 若单独要求继续 T16，先读 [T16](.scratch/tailcat/issues/16-succession.md) 和 [ADR 0005](docs/adr/0005-transfer-or-rebuild-device-group.md)，按 S06、S08–S10 独立验收代转、连续交接、缺件与可信冲突。
+3. T07 的 [S30](.scratch/tailcat/issues/07-nearby-pairing.md#s30-双机复验) 已通过双机同名与进程隔离。仅在具备真实 Wi-Fi 接入点组播隔离环境时补验。迁移入口接入后的冻结与取消留给 T19、T21。
 
 ## 5. 关键约束与已排雷结论
 
-- 双机模式必须明确指定两端网卡与可信 SSH 目标。用临时测试程序和合成资料，不在记录中留下主机名、私有地址、码、邀请、密钥或原始报文。`host-only` 的 IPv4 组播 TTL 为 0，`isolated` 保持 255。两者与 DNS-SD 撤回记录的 TTL 0 含义不同。
-
-- 普通邀请和普通附近批准不能覆盖现有登记。用完整旧成员 ID 固定目标，不能按机器名、IP、来源节点或短号自动跟随新身份。暂停绑定原副本证明，名单确认绑定具体成员身份和移除版本。保留同版加入与移除历史，后继身份再次被换掉后也须可验证。
-- 合并和传输撤权由组锁排序，网络断开在组锁外执行。沿用 T11 的关闭次序，底层路由延迟 250 毫秒退场。HTTP 状态、联网或待办收敛均不能替代签名证明。
-- 未用邀请限 5 分钟，原结果回执限 24 小时。当前邀请上限 16 KiB，长期反复增删的容量未专门验收。新替换记录要求各端支持该格式。只能使用隔离目录和合成资料，不能记录邀请、密钥、完整连接串或个人信息。不要删除运行中服务的锁。遵守用户的 78–80 轮交接要求。
+- 交出凭证和接任记录分开。不得因重启、缺失回执或超时恢复管理。组锁内不做网络回调，角色切换保留原成员顺序。旧的空核验回应不能视作撤销新请求。转交前组内各端都须升级。
+- 旧结果的签发权与交付权分开，取回不授予当前同步资格。待取回时先核对短号，再决定是否放弃和指定替换。旧成员签名不能计作新身份的确认。
+- 不记录邀请、密钥、完整连接串或真实个人资料，不删除服务锁，不更改路由、防火墙或系统网络。不发版、不打标签、不建立外部工单。遵守用户的 78–80 轮交接规则。
