@@ -75,11 +75,11 @@ func TestRejoinProof(t *testing.T) {
 			case "public-only":
 				bad.ReturnProof = nil
 			case "wrong-signer":
-				bad.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(apply.local.MemberSeed), req.returnMessage(apply.local.Roster, apply.RequestID()))
+				bad.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(apply.local.MemberSeed), req.returnMessage(apply.local.Roster, apply.RequestID(), ""))
 			case "new-member":
 				bad.MemberID = keyID(make([]byte, ed25519.SeedSize))
 			case "other-application":
-				bad.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(apply.local.proofSeed), req.returnMessage(apply.local.Roster, nonce()))
+				bad.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(apply.local.proofSeed), req.returnMessage(apply.local.Roster, nonce(), ""))
 			case "origin":
 				bad.Node = "another-origin"
 			case "proof":

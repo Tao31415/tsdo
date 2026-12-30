@@ -96,6 +96,7 @@ func (j *JoinRequest) UnmarshalJSON(data []byte) error {
 }
 
 type invitationPayload struct {
+	Replace   string    `json:"replace,omitempty"`
 	Format    int       `json:"format"`
 	ID        string    `json:"id"`
 	GroupID   string    `json:"group_id"`
@@ -114,7 +115,7 @@ func (p invitationPayload) message() []byte {
 	return append([]byte("tsdo/invitation/v1\x00"), b...)
 }
 
-// Ordinary invitations are valid only within the issuing daemon's lifetime.
+// Unused invitations are valid only within the issuing daemon's lifetime.
 type invitationRecord struct {
 	expires   time.Time
 	cancelled bool
@@ -202,6 +203,20 @@ func (s *Store) IssueInvitation(issuerURL string) (Invitation, error) {
 }
 
 func (s *Store) IssueInvitationAt(issuerURL string, now time.Time) (Invitation, error) {
+	return s.issue(issuerURL, now, "", 0, "")
+}
+
+func (s *Store) IssueReplacement(issuerURL, groupID string, version uint64, target string, confirm bool) (Invitation, error) {
+	if !confirm {
+		return Invitation{}, ErrConfirm
+	}
+	if target == "" {
+		return Invitation{}, ErrReplaceTarget
+	}
+	return s.issue(issuerURL, s.now(), groupID, version, target)
+}
+
+func (s *Store) issue(issuerURL string, now time.Time, groupID string, version uint64, target string) (Invitation, error) {
 	var out Invitation
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -211,6 +226,14 @@ func (s *Store) IssueInvitationAt(issuerURL string, now time.Time) (Invitation, 
 	}
 	if r == nil || !r.status().CanInvite() {
 		return out, ErrNotAdmin
+	}
+	if target != "" {
+		if r.Roster.ID != groupID || r.Roster.Version != version {
+			return out, ErrChanged
+		}
+		if err := r.checkTarget(target); err != nil {
+			return out, err
+		}
 	}
 	if !validIssuer(issuerURL) || strings.HasPrefix(issuerURL, "tailcat:") != (s.syncInfo != nil) {
 		return out, ErrInvite
@@ -224,6 +247,7 @@ func (s *Store) IssueInvitationAt(issuerURL string, now time.Time) (Invitation, 
 		return out, ErrSave
 	}
 	p := invitationPayload{
+		Replace:   target,
 		Format:    invitationFormat,
 		ID:        hex.EncodeToString(idBytes),
 		GroupID:   r.Roster.ID,
@@ -257,7 +281,7 @@ func (s *Store) IssueInvitationAt(issuerURL string, now time.Time) (Invitation, 
 	return Invitation{Token: token, ExpiresAt: p.ExpiresAt, Warning: invitationWarning()}, nil
 }
 
-// CancelInvitations invalidates every still-unused ordinary invitation for
+// CancelInvitations invalidates every still-unused invitation for
 // the current group. It never changes the roster.
 func (s *Store) CancelInvitations() error {
 	s.mu.Lock()
@@ -281,7 +305,13 @@ func (s *Store) CancelInvitations() error {
 func (s *Store) RedeemInvitation(token string, req JoinRequest) (JoinResult, error) {
 	var out JoinResult
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var notify func()
+	defer func() {
+		s.mu.Unlock()
+		if notify != nil {
+			notify()
+		}
+	}()
 	p, err := decodeInvitation(token)
 	if err != nil {
 		return out, ErrInvite
@@ -299,12 +329,17 @@ func (s *Store) RedeemInvitation(token string, req JoinRequest) (JoinResult, err
 	if err != nil {
 		return out, ErrUnavailable
 	}
-	if r == nil || !r.status().CanInvite() || r.Roster.ID != p.GroupID {
+	if r == nil || !r.status().CanInvite() || r.Roster.ID != p.GroupID || r.Roster.Admin != p.Roster.Admin {
 		return out, ErrInvite
 	}
 	for _, result := range r.Results {
 		if result.InvitationID == p.ID {
 			return out, ErrInviteUsed
+		}
+	}
+	if p.Replace != "" {
+		if err := r.checkTarget(p.Replace); err != nil {
+			return out, err
 		}
 	}
 	if r.Roster.Version != p.Version {
@@ -317,21 +352,24 @@ func (s *Store) RedeemInvitation(token string, req JoinRequest) (JoinResult, err
 	if item.cancelled {
 		return out, ErrInviteCancelled
 	}
-	return s.addMember(r, req, p.ID, item.expires)
+	out, notify, err = s.addMember(r, req, p.ID, p.Replace, item.expires)
+	return out, err
 }
 
 // Both admission paths serialize the same signed roster and receipt in
 // one replacement. Authorization is specific to the calling path.
-func (s *Store) addMember(r *record, req JoinRequest, id string, expires time.Time) (JoinResult, error) {
+func (s *Store) addMember(r *record, req JoinRequest, id, target string, expires time.Time) (JoinResult, func(), error) {
 	var out JoinResult
-	if err := r.checkApplicant(req, id); err != nil {
-		return out, err
+	if err := r.checkApplicant(req, id, target); err != nil {
+		return out, nil, err
 	}
-	members := r.members()
-	members = append(members, RosterMember{ID: req.MemberID, Node: req.Node, Role: "member", Proof: req.Proof})
+	if target != "" {
+		r.retire(target, true)
+	} else {
+		r.Roster.Version++
+	}
 	v := normalizedRoster(r)
-	v.Version++
-	v.Members = members
+	v.Members = append(v.Members, RosterMember{ID: req.MemberID, Node: req.Node, Role: "member", Proof: req.Proof})
 	if req.Sync != nil {
 		if r.Sync == nil {
 			r.Sync = make(map[string]SyncInfo)
@@ -342,16 +380,16 @@ func (s *Store) addMember(r *record, req JoinRequest, id string, expires time.Ti
 			v.Members[i].Connection = r.Sync[m.ID].digest()
 		}
 		if !validDirectory(v, r.Sync) {
-			return out, ErrInvite
+			return out, nil, ErrInvite
 		}
 	}
 	adminSeed := r.MemberSeed
 	if len(adminSeed) != ed25519.SeedSize {
-		return out, ErrNotAdmin
+		return out, nil, ErrNotAdmin
 	}
 	now := s.now()
 	if !now.Before(expires) {
-		return out, ErrInviteExpired
+		return out, nil, ErrInviteExpired
 	}
 	signer := ed25519.NewKeyFromSeed(adminSeed)
 	out = JoinResult{Roster: v, Signature: ed25519.Sign(signer, v.message()), MemberID: req.MemberID,
@@ -363,15 +401,15 @@ func (s *Store) addMember(r *record, req JoinRequest, id string, expires time.Ti
 	r.prune(now)
 	r.Format, r.Roster, r.Signature = 2, v, out.Signature
 	r.Results = append(r.Results, out)
-	if err := s.write(r, false); err != nil {
-		// A directory sync error can follow a successful rename.
-		s.wakeExpiry()
-		return JoinResult{}, ErrSave
+	if !r.valid(s.node) {
+		return JoinResult{}, nil, ErrUnavailable
 	}
-	s.closeWindow()
-	clear(s.invites)
+	notify, err := s.publish(r, target)
 	s.wakeExpiry()
-	return out, nil
+	if err != nil {
+		return JoinResult{}, notify, err
+	}
+	return out, notify, nil
 }
 
 func validPublic(raw string) bool {

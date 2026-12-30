@@ -17,7 +17,7 @@ import (
 
 func newDevicesCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "devices [create|nearby|approve|cancel-nearby|invite|join|recover|cancel-join|cancel-invite|pause|resume|remove|leave|end] [member-id|all]",
+		Use:   "devices [create|nearby|approve|approve-replacement|cancel-nearby|invite|replace|join|recover|cancel-join|cancel-invite|pause|resume|remove|leave|end] [member-id|all]",
 		Short: "add a device or manage the local device group",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			action := ""
@@ -25,6 +25,13 @@ func newDevicesCmd() *cobra.Command {
 				action = args[0]
 			}
 			switch action {
+			case "replace", "approve-replacement":
+				if len(args) != 2 {
+					if action == "replace" {
+						return errors.New(i18n.T("group.replaceUsage"))
+					}
+					return errors.New(i18n.T("near.replaceUsage"))
+				}
 			case "remove":
 				if len(args) != 2 {
 					return errors.New(i18n.T("group.removeUsage"))
@@ -54,24 +61,6 @@ func newDevicesCmd() *cobra.Command {
 				printGroup(out, g)
 				return nil
 			}
-			if action == "invite" {
-				g, err := cl.GetGroup()
-				if err != nil {
-					return err
-				}
-				if !g.CanInvite() {
-					return errors.New(i18n.T("api.group_not_admin"))
-				}
-				fmt.Fprintln(out, i18n.T("group.mergeWarning"))
-				invite, err := cl.CreateInvitation()
-				if err != nil {
-					return err
-				}
-				fmt.Fprintln(out, i18n.T("group.invited"))
-				fmt.Fprintln(out, invite.Token)
-				fmt.Fprintln(out, i18n.T("group.inviteExpiry", invite.ExpiresAt.Local().Format(time.RFC3339)))
-				return nil
-			}
 			if action == "cancel-invite" {
 				if err := cl.CancelInvitations(); err != nil {
 					return err
@@ -87,6 +76,40 @@ func newDevicesCmd() *cobra.Command {
 				return errors.New(i18n.T("cli.err.group"))
 			}
 			switch action {
+			case "invite", "replace", "approve-replacement":
+				if !g.CanInvite() {
+					return errors.New(i18n.T("api.group_not_admin"))
+				}
+				var target string
+				if action != "invite" {
+					target = pauseTarget(g, args[1])
+					if !g.CanRemove(target) {
+						return errors.New(i18n.T("group.removeTarget"))
+					}
+				}
+				if action == "approve-replacement" {
+					return runNearby(cl, g, action, target, cmd.InOrStdin(), out)
+				}
+				fmt.Fprintln(out, i18n.T("group.mergeWarning"))
+				var invite group.Invitation
+				note := i18n.T("group.invited")
+				if action == "replace" {
+					label := apiclient.MemberLabel(g, target)
+					if !confirmDevice(cmd, i18n.T("group.confirmReplace", label)) {
+						return nil
+					}
+					fmt.Fprintln(out)
+					invite, err = cl.CreateReplacement(g, target)
+					note = i18n.T("group.replacementIssued", label)
+				} else {
+					invite, err = cl.CreateInvitation()
+				}
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(out, note)
+				fmt.Fprintln(out, invite.Token)
+				fmt.Fprintln(out, i18n.T("group.inviteExpiry", invite.ExpiresAt.Local().Format(time.RFC3339)))
 			case "pause", "resume":
 				target := pauseTarget(g, args[1])
 				if target == "" {
@@ -130,7 +153,7 @@ func newDevicesCmd() *cobra.Command {
 				fmt.Fprintln(out, i18n.T("group.removed"))
 				return printDevices(out, cl, view)
 			case "nearby", "approve", "cancel-nearby":
-				return runNearby(cl, g, action, cmd.InOrStdin(), out)
+				return runNearby(cl, g, action, "", cmd.InOrStdin(), out)
 			case "recover":
 				view, err := cl.RecoverJoin()
 				if err != nil {
@@ -306,6 +329,7 @@ func printGroup(w io.Writer, g group.Status) {
 	if g.State == group.Active {
 		if g.CanInvite() && len(g.Members) > 1 {
 			fmt.Fprintln(w, i18n.T("group.removeUsage"))
+			fmt.Fprintln(w, i18n.T("group.replaceUsage"))
 		}
 		if g.PausedAll {
 			fmt.Fprintln(w, i18n.T("group.pausedAll"))

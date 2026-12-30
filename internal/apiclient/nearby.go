@@ -31,6 +31,12 @@ func (c *Client) ApproveNearby(shown group.Nearby, code string) (group.Status, e
 	return c.nearby("approve", map[string]any{"id": shown.ID, "request": shown.Request, "code": code, "confirm": true})
 }
 
+func (c *Client) ApproveReplacement(shown group.Nearby, code, target string) (group.Status, error) {
+	return c.nearby("approve-replacement", map[string]any{
+		"id": shown.ID, "request": shown.Request, "code": code, "target": target, "confirm": true,
+	})
+}
+
 func (c *Client) CancelNearby(shown group.Nearby) (group.Status, error) {
 	return c.nearby("nearby/cancel", map[string]string{"id": shown.ID, "request": shown.Request})
 }

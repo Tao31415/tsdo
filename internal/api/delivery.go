@@ -103,7 +103,7 @@ func (a *API) exchange(ctx context.Context, attempt *group.JoinAttempt, token st
 			// discard this attempt. A truncated 200 can follow a commit.
 			switch err {
 			case nil:
-			case group.ErrWindow, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteCancelled, group.ErrInviteUsed, group.ErrInviteExpired, group.ErrInviteOffline:
+			case group.ErrWindow, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplaceTarget, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteCancelled, group.ErrInviteUsed, group.ErrInviteExpired, group.ErrInviteOffline:
 				if saveErr := a.groups.RejectJoin(attempt); saveErr != nil {
 					return view, saveErr
 				}
@@ -222,7 +222,7 @@ func callback(ctx context.Context, client *http.Client, url string, body, out an
 	}
 	if resp.StatusCode == http.StatusConflict {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 128))
-		for _, known := range []error{group.ErrWindow, group.ErrWindowBusy, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteUsed, group.ErrInviteExpired,
+		for _, known := range []error{group.ErrWindow, group.ErrWindowBusy, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplaceTarget, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteUsed, group.ErrInviteExpired,
 			group.ErrInviteCancelled, group.ErrResultGone, group.ErrResultProof} {
 			if strings.TrimSpace(string(b)) == known.Error() {
 				return known

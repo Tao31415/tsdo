@@ -15,6 +15,7 @@ import (
 const standalone = 3
 
 type delivery struct {
+	Replace      string    `json:"replace,omitempty"`
 	InvitationID string    `json:"invitation_id"`
 	Issuer       string    `json:"issuer"`
 	Sync         *SyncInfo `json:"sync,omitempty"`
@@ -72,7 +73,7 @@ func (a *JoinAttempt) Request() JoinRequest {
 	}
 	req := JoinRequest{Node: a.node, MemberID: keyID(a.local.MemberSeed), Proof: keyID(a.local.proofSeed), Sync: syncInfo}
 	if a.local.Previous != nil && a.RequestID() != "" {
-		req.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(a.local.proofSeed), req.returnMessage(a.local.Roster, a.RequestID()))
+		req.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(a.local.proofSeed), req.returnMessage(a.local.Roster, a.RequestID(), a.local.Delivery.Replace))
 	}
 	return req
 }
@@ -150,7 +151,7 @@ func (s *Store) checkInvitation(token string, tunnel bool) (*record, invitationP
 	if !s.now().Before(p.ExpiresAt) {
 		return nil, empty, ErrInviteExpired
 	}
-	return r, p, r.checkProposal(s.node, p.Roster)
+	return r, p, r.checkProposal(s.node, p.Roster, p.Replace)
 }
 
 // Both pairing paths rotate the authorization key, never the replica proof.
@@ -178,7 +179,7 @@ func (s *Store) PrepareJoin(token string) (*JoinAttempt, error) {
 	}
 	r := s.newAttempt(old)
 	r.Roster, r.Signature = p.Roster, p.RosterSig
-	r.Delivery.InvitationID, r.Delivery.Issuer = p.ID, p.Issuer
+	r.Delivery.InvitationID, r.Delivery.Issuer, r.Delivery.Replace = p.ID, p.Issuer, p.Replace
 	r.signLocal(s.node)
 	if s.write(r, old == nil) != nil {
 		return nil, ErrSave
@@ -297,9 +298,21 @@ func (s *Store) CommitJoin(a *JoinAttempt, result JoinResult) (Status, error) {
 	if result.MemberID != req.MemberID || result.InvitationID != a.local.Delivery.InvitationID ||
 		!v.extends(old) ||
 		v.ID != old.ID || v.Version != old.Version+1 || v.Node != old.Node || v.Proof != old.Proof ||
-		!result.valid(old.Admin) || len(v.Members) != len(old.Members)+1 ||
-		!slices.Equal(v.Members[:len(old.Members)], old.Members) ||
-		v.Members[len(old.Members)] != expected {
+		!result.valid(old.Admin) {
+		return Status{}, ErrResultProof
+	}
+	retained := old.Members
+	if target := a.local.Delivery.Replace; target != "" {
+		x := v.removal(target)
+		if x == nil || !x.Replaced || x.Version != v.Version || x.Node != req.Node || x.Proof != req.Proof {
+			return Status{}, ErrResultProof
+		}
+		retained = slices.DeleteFunc(slices.Clone(retained), func(m RosterMember) bool { return m.ID == target })
+	} else if len(v.Removals) != len(old.Removals) {
+		return Status{}, ErrResultProof
+	}
+	if len(v.Members) != len(retained)+1 || !slices.Equal(v.Members[:len(retained)], retained) ||
+		v.Members[len(retained)] != expected {
 		return Status{}, ErrResultProof
 	}
 	next := *a.local

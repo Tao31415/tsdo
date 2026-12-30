@@ -21,6 +21,7 @@ type devicePanel struct {
 	view             group.Status
 	confirm          bool
 	removeTarget     string
+	replaceTarget    string
 	joining          bool
 	joinInput        []rune
 	invitation       string
@@ -78,6 +79,9 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 	if action == "apply-nearby" {
 		target = a.devices.targets[a.devices.selected]
 	}
+	if action == "replace" || action == "approve-replacement" {
+		target = a.devices.replaceTarget
+	}
 	if action == "remove" {
 		target = a.devices.removeTarget
 	}
@@ -104,6 +108,8 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 			m.view, m.err = cl.OpenNearby(shown)
 		case "apply-nearby":
 			m.view, m.err = cl.ApplyNearby(target)
+		case "approve-replacement":
+			m.view, m.err = cl.ApproveReplacement(*shown.Nearby, shown.Nearby.Code, target)
 		case "approve":
 			m.view, m.err = cl.ApproveNearby(*shown.Nearby, shown.Nearby.Code)
 		case "cancel-nearby":
@@ -124,9 +130,14 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 		case "cancel-join":
 			m.view, m.err = cl.CancelJoin(shown)
 			m.note = i18n.T("group.joinCancelled")
-		case "invite":
-			m.invitation, m.err = cl.CreateInvitation()
-			m.note = i18n.T("group.invited")
+		case "invite", "replace":
+			if action == "replace" {
+				m.invitation, m.err = cl.CreateReplacement(shown, target)
+				m.note = i18n.T("group.replacementIssued", apiclient.MemberLabel(shown, target))
+			} else {
+				m.invitation, m.err = cl.CreateInvitation()
+				m.note = i18n.T("group.invited")
+			}
 			m.view, _ = cl.GetGroup()
 		case "cancel-invite":
 			m.err = cl.CancelInvitations()
@@ -229,16 +240,18 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 			action := "end"
 			if d.view.PendingJoin != "" {
 				action = "cancel-join"
+			} else if d.replaceTarget != "" {
+				action = "replace"
 			} else if d.removeTarget != "" {
 				action = "remove"
 			} else if d.view.CanLeave() {
 				action = "leave"
 			}
 			cmd := a.deviceCmd(action)
-			d.removeTarget = ""
+			d.removeTarget, d.replaceTarget = "", ""
 			return a, cmd
 		}
-		d.removeTarget = ""
+		d.removeTarget, d.replaceTarget = "", ""
 		d.note = i18n.T("group.cancelled")
 		return a, nil
 	}
@@ -300,9 +313,13 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 			d.confirm = true
 			d.note = ""
 		}
-	case "d":
+	case "d", "b":
 		if d.invitation == "" && d.err == nil && d.view.CanRemoveAt(d.memberLine) {
-			d.removeTarget = d.view.Members[d.memberLine].ID
+			if key == "b" {
+				d.replaceTarget = d.view.Members[d.memberLine].ID
+			} else {
+				d.removeTarget = d.view.Members[d.memberLine].ID
+			}
 			d.confirm = true
 			d.note = ""
 		}
@@ -450,7 +467,7 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 			controls += " · [p] " + i18n.T(action)
 		}
 		if g.CanRemoveAt(d.memberLine) {
-			controls += " · [d] " + i18n.T("group.remove")
+			controls += " · [b] " + i18n.T("group.replace") + " · [d] " + i18n.T("group.remove")
 		}
 		lines = append(lines, controls)
 		help = i18n.T("tui.devices.pauseHelp")
@@ -483,6 +500,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		help = i18n.T("tui.devices.inviteHelp")
 	}
 	if d.confirm {
+		if d.replaceTarget != "" {
+			lines = append(lines, i18n.T("group.mergeWarning"), accentStyle.Render(i18n.T("group.confirmReplace", apiclient.MemberLabel(g, d.replaceTarget))))
+		}
 		if d.removeTarget != "" {
 			lines = append(lines, accentStyle.Render(i18n.T("group.confirmRemove", apiclient.MemberLabel(g, d.removeTarget))))
 		}

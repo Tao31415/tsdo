@@ -29,6 +29,9 @@ func printNearby(out io.Writer, g group.Status) {
 		fmt.Fprintln(out, i18n.T("near.compare"))
 		if g.CanInvite() {
 			fmt.Fprintln(out, "  tsdo devices approve  "+i18n.T("near.approve"))
+			if len(g.Members) > 1 {
+				fmt.Fprintln(out, i18n.T("near.replaceUsage"))
+			}
 		} else {
 			fmt.Fprintln(out, i18n.T("near.pending"))
 		}
@@ -36,7 +39,7 @@ func printNearby(out io.Writer, g group.Status) {
 	fmt.Fprintln(out, "  tsdo devices cancel-nearby  "+i18n.T("near.cancel"))
 }
 
-func runNearby(cl *apiclient.Client, g group.Status, action string, in io.Reader, out io.Writer) error {
+func runNearby(cl *apiclient.Client, g group.Status, action, target string, in io.Reader, out io.Writer) error {
 	w := g.Nearby
 	answer := func() string {
 		line, _ := bufio.NewReader(io.LimitReader(in, 64)).ReadString('\n')
@@ -56,7 +59,7 @@ func runNearby(cl *apiclient.Client, g group.Status, action string, in io.Reader
 	switch {
 	case action == "cancel-nearby":
 		return cancel()
-	case action == "approve":
+	case action == "approve" || action == "approve-replacement":
 		if !g.CanInvite() {
 			return errors.New(i18n.T("api.group_not_admin"))
 		}
@@ -65,10 +68,18 @@ func runNearby(cl *apiclient.Client, g group.Status, action string, in io.Reader
 		}
 		fmt.Fprintln(out, i18n.T("group.mergeWarning"))
 		printNearby(out, g)
-		fmt.Fprint(out, i18n.T("near.confirm"))
+		if action == "approve-replacement" {
+			fmt.Fprint(out, i18n.T("near.confirmReplace", apiclient.MemberLabel(g, target)))
+		} else {
+			fmt.Fprint(out, i18n.T("near.confirm"))
+		}
 		switch answer() {
 		case "y", "yes", "是":
-			g, err = cl.ApproveNearby(*w, w.Code)
+			if action == "approve-replacement" {
+				g, err = cl.ApproveReplacement(*w, w.Code, target)
+			} else {
+				g, err = cl.ApproveNearby(*w, w.Code)
+			}
 		default:
 			return cancel()
 		}

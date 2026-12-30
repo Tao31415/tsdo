@@ -11,6 +11,7 @@ import (
 // Removal is signed by the current administrator and names the exact member
 // identity that stopped being authorized. The proof contains no endpoint.
 type Removal struct {
+	Replaced  bool   `json:"replaced,omitempty"`
 	Version   uint64 `json:"version"`
 	MemberID  string `json:"member_id"`
 	Node      string `json:"node"`
@@ -41,34 +42,55 @@ func (v Roster) removal(id string) *Removal {
 	return nil
 }
 
-// Admissions reconstructs the version in which each currently retained
-// identity was added. A removal occupies its version and its original join
-// version, which makes the relation stable across skipped roster versions.
+// Admissions reconstructs the signed history in version order. An ordinary
+// removal leaves an empty slot. A replacement must admit exactly one fresh
+// identity for the same replica in that slot, even if later removed itself.
 func (v Roster) admissions() map[string]uint64 {
-	if len(v.Members) == 0 || v.Members[0].ID != v.Admin || v.Version != uint64(len(v.Members)+2*len(v.Removals)) {
+	if len(v.Members) == 0 || v.Members[0].ID != v.Admin || v.Version > uint64(len(v.Members)+2*len(v.Removals)) {
 		return nil
 	}
+	type replica struct{ node, proof string }
+	slots := make([]replica, v.Version+1)
+	retired := make(map[uint64]Removal, len(v.Removals))
 	added := make(map[string]uint64, len(v.Members)+len(v.Removals))
-	occupied := make(map[uint64]bool)
 	var last uint64
 	for _, x := range v.Removals {
-		if x.Version <= last || x.Version > v.Version || x.Joined <= 1 || x.Joined >= x.Version || occupied[x.Version] || occupied[x.Joined] || added[x.MemberID] != 0 || !x.valid(v) {
+		if x.Version <= last || x.Version > v.Version || !x.valid(v) || added[x.MemberID] != 0 || slots[x.Joined].proof != "" {
 			return nil
 		}
 		last = x.Version
-		occupied[x.Version], occupied[x.Joined] = true, true
+		retired[x.Version] = x
+		slots[x.Joined] = replica{x.Node, x.Proof}
 		added[x.MemberID] = x.Joined
 	}
-	version := uint64(1)
-	for _, m := range v.Members {
-		if added[m.ID] != 0 {
+	// Survivors are always listed in order of admission.
+	i := 0
+	for version := uint64(1); version <= v.Version; version++ {
+		x, removed := retired[version]
+		if removed && !x.Replaced {
+			if slots[version].proof != "" {
+				return nil
+			}
+			continue
+		}
+		if slots[version].proof == "" {
+			if i >= len(v.Members) {
+				return nil
+			}
+			m := v.Members[i]
+			if added[m.ID] != 0 {
+				return nil
+			}
+			i++
+			slots[version] = replica{m.Node, m.Proof}
+			added[m.ID] = version
+		}
+		if removed && slots[version] != (replica{x.Node, x.Proof}) {
 			return nil
 		}
-		for occupied[version] {
-			version++
-		}
-		added[m.ID] = version
-		version++
+	}
+	if i != len(v.Members) {
+		return nil
 	}
 	return added
 }
@@ -152,6 +174,28 @@ func (s *Store) Remove(id string, version uint64, target string, confirm bool) (
 		s.mu.Unlock()
 		return Status{}, ErrChanged
 	}
+	r.retire(target, false)
+	signer := ed25519.NewKeyFromSeed(r.MemberSeed)
+	r.Signature = ed25519.Sign(signer, r.Roster.message())
+	if !r.valid(s.node) {
+		s.mu.Unlock()
+		return Status{}, ErrUnavailable
+	}
+	notify, err := s.publish(r, target)
+	view := r.status()
+	s.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
+	if err != nil {
+		return Status{}, err
+	}
+	return view, nil
+}
+
+// retire stages the exact removal. For replacement, the new member is
+// appended at this same version before signing or writing anything.
+func (r *record) retire(target string, replaced bool) {
 	var member RosterMember
 	for _, m := range r.Roster.Members {
 		if m.ID == target {
@@ -160,41 +204,42 @@ func (s *Store) Remove(id string, version uint64, target string, confirm bool) (
 		}
 	}
 	joined := r.Roster.admissions()[target]
-	x := Removal{Version: version + 1, MemberID: target, Node: member.Node, Proof: member.Proof, Joined: joined}
+	x := Removal{Replaced: replaced, Version: r.Roster.Version + 1, MemberID: target, Node: member.Node, Proof: member.Proof, Joined: joined}
 	signer := ed25519.NewKeyFromSeed(r.MemberSeed)
-	x.Signature = ed25519.Sign(signer, x.message(id))
-	next := r.Roster
-	next.Version = x.Version
-	next.Removals = append(slices.Clone(next.Removals), x)
-	next.Members = slices.DeleteFunc(slices.Clone(next.Members), func(m RosterMember) bool { return m.ID == target })
+	x.Signature = ed25519.Sign(signer, x.message(r.Roster.ID))
+	r.Roster.Version = x.Version
+	r.Roster.Removals = append(r.Roster.Removals, x)
+	r.Roster.Members = slices.DeleteFunc(r.Roster.Members, func(m RosterMember) bool { return m.ID == target })
 	delete(r.Sync, target)
 	r.dropAcks(target)
-	r.Roster = next
-	r.Signature = ed25519.Sign(signer, next.message())
-	if !r.valid(s.node) {
-		s.mu.Unlock()
-		return Status{}, ErrUnavailable
+}
+
+// publish runs under mu. A directory sync error can follow a successful
+// rename, so revoke outstanding leases even on an uncertain write. Network
+// callbacks must run after releasing mu.
+func (s *Store) publish(r *record, target string) (func(), error) {
+	err := s.write(r, false)
+	// A failed staging write must not consume unused invitations. A rename
+	// followed by a sync failure still invalidates them via the roster version.
+	if err == nil {
+		s.closeWindow()
+		clear(s.invites)
 	}
-	// A directory sync error can follow a successful atomic replacement.
-	// Invalidate the old connection even when publication is uncertain.
-	err = s.write(r, false)
-	for transfer := range s.transfers {
-		if transfer.member == target {
-			transfer.cancel()
+	var notify func()
+	if target != "" {
+		for t := range s.transfers {
+			if t.member == target {
+				t.cancel()
+			}
+		}
+		if disconnect := s.onDisconnect; disconnect != nil {
+			notify = func() { disconnect(target) }
 		}
 	}
-	notify := s.onDisconnect
-	view := r.status()
-	s.closeWindow()
-	clear(s.invites)
-	s.mu.Unlock()
-	if notify != nil {
-		notify(target)
-	}
 	if err != nil {
-		return Status{}, ErrSave
+		return notify, ErrSave
 	}
-	return view, nil
+	return notify, nil
 }
 
 // A verified former member may receive only its own signed removal.
