@@ -1,6 +1,6 @@
 # Sync protocol
 
-T15 exposes local UI and management routes on loopback. Paired devices
+T16 exposes local UI and management routes on loopback. Paired devices
 use [Tailcat](tailcat.md) with separate pairing, roster verification and
 replication services.
 
@@ -181,6 +181,35 @@ A former issuer retains the original redemption seals and deadline.
 The recovery challenge stays bound to the original issuer. A signed removal
 can carry public handoff evidence to a replica that missed the role change.
 All peers must understand the new roster format before transferring.
+
+### Handoff history
+
+A complete signed roster carries the ordered releases and receipts. Any
+member may present it. The receiver checks the trusted prefix, group, prior
+administrator, eligibility, release and receipt at each step. A pending
+release is retired only by its own matching receipt. Membership, endpoint
+commitments and the live challenge are checked separately before granting
+access. A former administrator cannot supersede a known transfer by signing
+a higher version.
+
+| Local `GET /group` flag | Effect on synchronization |
+| --- | --- |
+| `succession_pending` and `members[].succession_pending` | A known peer presented a signed suffix without a verifiable path to its issuer. Retain the trusted roster, cancel this peer's transfers and continue verification. The exact receipt in a continuous history clears the hold. A partial advance keeps it. |
+| `succession_conflict` | Two verified receipts name different successors for the same group, outgoing administrator, base digest and version. Keep the last trusted roster, cancel all data transfers and block membership changes. A restart, a higher version or another presenter cannot select a branch. |
+
+A missing prefix can later establish a conflict. Compare the stored receipt
+with the candidate history before adoption. Only verified conflict evidence
+is relayed in the signed presentation's optional `succession_conflict`
+field. This field holds a competing signed step and, if necessary, a signed
+public roster connecting it to earlier trust. A peer's claim alone has no
+effect. No private endpoint is added to the evidence. The UI flags are
+omitted when false. User pauses survive repair.
+
+`POST /sync/now` returns HTTP 409 with `group_succession_conflict` on a
+fork. While records are missing it requests a verification cycle and
+returns `group_succession_pending` unless user pauses already prevent
+all sync, in which case it returns `sync_paused`. Background verification
+continues during user pauses. Local todo editing remains available.
 
 ## Device removal
 

@@ -2,7 +2,7 @@
 
 [首版规格](spec.md) · [53 条验收记录](acceptance.md) · [已确认设计与验收原文](../../docs/tailcat.md) · [术语表](../../GLOSSARY.md)
 
-基线为 tsdo v0.1.4（6cb6db9）。仅在本地跟踪。T01–T09、T11–T15 已交付当前实现，余 9 项。T07 的 S30 已通过双机同名与进程级隔离，仍须 Wi-Fi 接入点隔离实测。T08 已通过本机及合成地址验证。T09 的 S45 已通过真实回环验收。T11 已通过 S40、S41 真实回环验收。T12 的 S42–S44、T13 的 S23、S26 和 T14 的 S24、S25、S46 已通过本机验收。T15 的 S03–S05、S35 已通过本机回环验收。T10、T14、T15 的直接前置均含 T07，仍需补齐 S30 真机证据。选择一项时只看其直接前置，不必等所有较小编号完成。每项都交付可演示的行为、相应的三端双语交互和测试。
+基线为 tsdo v0.1.4（6cb6db9）。仅在本地跟踪。T01–T09、T11–T16 已交付当前实现，余 8 项。T07 的 S30 已通过双机同名与进程级隔离，仍须 Wi-Fi 接入点隔离实测。T08 已通过本机及合成地址验证。T09 的 S45 已通过真实回环验收。T11 已通过 S40、S41 真实回环验收。T12 的 S42–S44、T13 的 S23、S26 和 T14 的 S24、S25、S46 已通过本机验收。T15 的 S03–S05、S35 已通过本机回环验收。T16 的 S06、S08–S10 已通过本机回环验收。T10、T14、T15 的直接前置均含 T07，仍需补齐 S30 真机证据。选择一项时只看其直接前置，不必等所有较小编号完成。每项都交付可演示的行为、相应的三端双语交互和测试。
 
 ## 任务与直接依赖
 
@@ -23,7 +23,7 @@
 | [T13](issues/13-leave-rejoin.md) | **已完成（真实隧道回环）**。退组或被移除后用原目录重配，新身份双向合并离组修改，证明不足或已知冲突时保留原目录。 | [T04](issues/04-redemption-result.md)、[T11](issues/11-revoke.md) | [S23](../../docs/tailcat.md#s23)、[S26](../../docs/tailcat.md#s26) |
 | [T14](issues/14-replace-member.md) | **已完成（真实隧道回环）**。按指定旧身份替换。支持局域网和远程重配，保留原副本暂停，不继承名单确认。 | [T07](issues/07-nearby-pairing.md)、[T09](issues/09-pause.md)、[T12](issues/12-roster-ack.md)、[T13](issues/13-leave-rejoin.md) | [S24](../../docs/tailcat.md#s24)、[S25](../../docs/tailcat.md#s25)、[S46](../../docs/tailcat.md#s46) |
 | [T15](issues/15-transfer.md) | **已完成（真实隧道回环）**。双方确认转交管理权。冻结变更、断线续办，原签发端只读交付已生效的结果。 | [T04](issues/04-redemption-result.md)、[T07](issues/07-nearby-pairing.md)、[T11](issues/11-revoke.md) | [S03](../../docs/tailcat.md#s03)、[S04](../../docs/tailcat.md#s04)、[S05](../../docs/tailcat.md#s05)、[S35](../../docs/tailcat.md#s35) |
-| [T16](issues/16-succession.md) | 核验接任记录与连续交接。第三方可代转，缺件补齐后恢复，可信冲突保持阻塞。 | [T09](issues/09-pause.md)、[T13](issues/13-leave-rejoin.md)、[T15](issues/15-transfer.md) | [S06](../../docs/tailcat.md#s06)、[S08](../../docs/tailcat.md#s08)、[S09](../../docs/tailcat.md#s09)、[S10](../../docs/tailcat.md#s10) |
+| [T16](issues/16-succession.md) | **已完成（真实隧道回环）**。核验接任记录与连续交接。第三方可代转，缺件补齐后恢复，可信冲突保持阻塞。 | [T09](issues/09-pause.md)、[T13](issues/13-leave-rejoin.md)、[T15](issues/15-transfer.md) | [S06](../../docs/tailcat.md#s06)、[S08](../../docs/tailcat.md#s08)、[S09](../../docs/tailcat.md#s09)、[S10](../../docs/tailcat.md#s10) |
 | [T17](issues/17-rebuild.md) | 遗失管理设备或交接无法完成时显式重建。断开旧组，保留数据与必要核验记录。 | [T16](issues/16-succession.md) | [S07](../../docs/tailcat.md#s07)、[S12](../../docs/tailcat.md#s12) |
 | [T18](issues/18-previous-group.md) | 只从直接前一组迁移。补齐可验证的旧记录，双方确认，先断旧组再带入离线修改。 | [T17](issues/17-rebuild.md) | [S13](../../docs/tailcat.md#s13)、[S14](../../docs/tailcat.md#s14)、[S22](../../docs/tailcat.md#s22) |
 | [T19](issues/19-remote-migration.md) | 在异地核验并迁移。私下传递一次入口，分开计算三个时限，兑换前双方复核。 | [T18](issues/18-previous-group.md) | [S15](../../docs/tailcat.md#s15)、[S16](../../docs/tailcat.md#s16)、[S20](../../docs/tailcat.md#s20) |

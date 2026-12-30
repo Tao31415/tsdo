@@ -1,6 +1,6 @@
 # Architecture
 
-T15 runs a local service per replica. One-time pairing, roster exchange
+T16 runs a local service per replica. One-time pairing, roster exchange
 and operation replication each have their own Tailcat listener. A
 [nearby window](#nearby-pairing) adds a temporary listener on demand. Released v0.1.4
 uses Tailscale.
@@ -116,6 +116,15 @@ roster. A stale verification reply cannot clear consent or reopen a canceled
 offer. Accepted transfers take one roster version without reordering members.
 Historical removals retain their original signer. Verification continues
 while the user pauses todo exchange.
+
+[Succession checks](../internal/group/succession.go) keep the last verified
+roster in place during an incomplete exchange. A signed suffix is associated
+with its sender locally. A verified fork retains the competing receipt and,
+when both branches are ahead of local trust, the signed public roster needed
+to verify it. The local API exposes only status flags. User pauses remain
+independent. The store cancels affected data leases under its lock and
+notifies the engine and UI after unlocking. Verification can still relay
+evidence. See [handoff history](protocol.md#handoff-history).
 
 [Result delivery](../internal/group/result.go) stays with the original
 issuer. A lost final reply can be reconciled by a signed response that

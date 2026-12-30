@@ -15,11 +15,11 @@
 | <a id="record-s03"></a>[S03](spec.md#story-s03) | [A 与 B 双方确认转交，C 当时离线](../../docs/tailcat.md#s03) | [T15](issues/15-transfer.md) | 通过 | [T15 双方确认与离线跟进](issues/15-transfer.md#s03-双方确认与离线跟进) A、B 转交后由 B 邀请、附近批准和移除，A 仍同步。C 回来沿用原组和身份。A 退组后由 B 指定替换，来源序号连续。 |
 | <a id="record-s04"></a>[S04](spec.md#story-s04) | [A 开始转交时仍有未兑换邀请、待批准请求与已入组成员](../../docs/tailcat.md#s04) | [T15](issues/15-transfer.md) | 通过 | [T15 冻结与取消](issues/15-transfer.md#s04-冻结与取消) 普通和替换待批、未用邀请随准备失效。取消、拒绝和重启都不复活旧请求，延迟消息不能清掉新同意。迁移入口由 T19、T21 补验。 |
 | <a id="record-s05"></a>[S05](spec.md#story-s05) | [A 交出管理权后断网，两端分别重启](../../docs/tailcat.md#s05) | [T15](issues/15-transfer.md) | 通过 | [T15 交出后重启续办](issues/15-transfer.md#s05-交出后重启续办) 两端重启，交出间隙无管理权限。C 与双方同步 3 个来源。B 落盘时中断回包，再次重启后仅 B 管理，A 收到接任记录才可离开。 |
-| <a id="record-s06"></a>[S06](spec.md#story-s06) | [B 已接任，A 只联系得到 C（Q64）](../../docs/tailcat.md#s06) | [T16](issues/16-succession.md) | 待验 | — |
+| <a id="record-s06"></a>[S06](spec.md#story-s06) | [B 已接任，A 只联系得到 C（Q64）](../../docs/tailcat.md#s06) | [T16](issues/16-succession.md) | 通过 | [T16 回执代转](issues/16-succession.md#s06-回执代转) A 丢回执后仅联系普通成员，收到匹配记录才可退组。错组、错请求、缺回执均保留续办。卸载另由 T22 复验。 |
 | <a id="record-s07"></a>[S07](spec.md#story-s07) | [交接不可取消后 B 永久损坏（Q44）](../../docs/tailcat.md#s07) | [T17](issues/17-rebuild.md) | 待验 | — |
-| <a id="record-s08"></a>[S08](spec.md#story-s08) | [C 离线期间 A → B → D，两位前任均离线（Q48）](../../docs/tailcat.md#s08) | [T16](issues/16-succession.md) | 待验 | — |
-| <a id="record-s09"></a>[S09](spec.md#story-s09) | [C 只收到 B → D，或第一段属于其他组（Q48、Q53）](../../docs/tailcat.md#s09) | [T16](issues/16-succession.md) | 待验 | — |
-| <a id="record-s10"></a>[S10](spec.md#story-s10) | [同一次交接同时存在可信的 B → D 和 B → E（Q53）](../../docs/tailcat.md#s10) | [T16](issues/16-succession.md) | 待验 | — |
+| <a id="record-s08"></a>[S08](spec.md#story-s08) | [C 离线期间 A → B → D，两位前任均离线（Q48）](../../docs/tailcat.md#s08) | [T16](issues/16-succession.md) | 通过 | [T16 连续交接](issues/16-succession.md#s08-连续交接) C 离线跨两次交接，前任和 D 皆离线，仅由普通成员代转，验至 D。拒绝前任签署的更高版本。 |
+| <a id="record-s09"></a>[S09](spec.md#story-s09) | [C 只收到 B → D，或第一段属于其他组（Q48、Q53）](../../docs/tailcat.md#s09) | [T16](issues/16-succession.md) | 通过 | [T16 缺件与补齐](issues/16-succession.md#s09-缺件与补齐) 缺首段或首段异组时只阻塞受影响的对端。补齐后仍遵守两层用户暂停，手动恢复后两端待办和向量一致。 |
+| <a id="record-s10"></a>[S10](spec.md#story-s10) | [同一次交接同时存在可信的 B → D 和 B → E（Q53）](../../docs/tailcat.md#s10) | [T16](issues/16-succession.md) | 通过 | [T16 可信冲突](issues/16-succession.md#s10-可信冲突) 真实 B → D 与 B → E 分叉，较高版本、代转、重启均不能解锁。无效记录不形成冲突。三端提示重建，执行入口归 T17。 |
 | <a id="record-s11"></a>[S11](spec.md#story-s11) | [A 尝试直接退组](../../docs/tailcat.md#s11) | [T03](issues/03-ordinary-invitation.md) | 部分通过 | `TestOrdinaryInvitation` 验证多人名单中的管理设备不能直接结束，名单版本和成员数不变；T02 实测覆盖单设备组取消、结束和重启。真实退组与交接流程待后续任务。 |
 
 ## 重建与迁移
