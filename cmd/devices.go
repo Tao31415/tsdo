@@ -17,7 +17,7 @@ import (
 
 func newDevicesCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "devices [create|nearby|approve|approve-replacement|cancel-nearby|invite|replace|join|recover|cancel-join|cancel-invite|pause|resume|remove|leave|end] [member-id|all]",
+		Use:   "devices [create|nearby|approve|approve-replacement|cancel-nearby|invite|replace|join|recover|cancel-join|cancel-invite|pause|resume|remove|transfer|accept-transfer|decline-transfer|cancel-transfer|leave|end] [member-id|all]",
 		Short: "add a device or manage the local device group",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			action := ""
@@ -32,6 +32,10 @@ func newDevicesCmd() *cobra.Command {
 					}
 					return errors.New(i18n.T("near.replaceUsage"))
 				}
+			case "transfer":
+				if len(args) != 2 {
+					return errors.New(i18n.T("transfer.usage"))
+				}
 			case "remove":
 				if len(args) != 2 {
 					return errors.New(i18n.T("group.removeUsage"))
@@ -40,7 +44,7 @@ func newDevicesCmd() *cobra.Command {
 				if len(args) != 2 {
 					return errors.New(i18n.T("group.pauseUsage"))
 				}
-			case "", "create", "nearby", "approve", "cancel-nearby", "invite", "join", "recover", "cancel-join", "cancel-invite", "leave", "end":
+			case "accept-transfer", "cancel-transfer", "decline-transfer", "", "create", "nearby", "approve", "cancel-nearby", "invite", "join", "recover", "cancel-join", "cancel-invite", "leave", "end":
 				if len(args) > 1 {
 					return errors.New(i18n.T("group.usage"))
 				}
@@ -76,6 +80,25 @@ func newDevicesCmd() *cobra.Command {
 				return errors.New(i18n.T("cli.err.group"))
 			}
 			switch action {
+			case "transfer", "accept-transfer", "decline-transfer", "cancel-transfer":
+				step := strings.TrimSuffix(action, "-transfer")
+				var target, request string
+				if action == "transfer" {
+					step, target = "start", pauseTarget(g, args[1])
+				} else if g.Transfer != nil {
+					target, request = g.Transfer.Peer, g.Transfer.ID
+				}
+				if !g.CanTransfer(step, target, request) {
+					return errors.New(i18n.T("api.group_changed"))
+				}
+				if !confirmDevice(cmd, i18n.T("transfer.confirm."+step, apiclient.MemberLabel(g, target))) {
+					return nil
+				}
+				view, err := cl.ChangeAdmin(g, step, target)
+				if err != nil {
+					return err
+				}
+				return printDevices(out, cl, view)
 			case "invite", "replace", "approve-replacement":
 				if !g.CanInvite() {
 					return errors.New(i18n.T("api.group_not_admin"))
@@ -304,7 +327,16 @@ func printGroup(w io.Writer, g group.Status) {
 		if i18n.T(role) == role {
 			role = "group.admin"
 		}
-		fmt.Fprintln(w, i18n.T(role, len(g.Members), shortID(g.MemberID)))
+		if x := g.Transfer; x != nil {
+			fmt.Fprintln(w, i18n.T("transfer."+x.Phase, apiclient.MemberLabel(g, x.Peer)))
+			for _, step := range []string{"accept", "decline", "cancel"} {
+				if g.CanTransfer(step, x.Peer, x.ID) {
+					fmt.Fprintln(w, "  tsdo devices "+step+"-transfer   "+i18n.T("transfer."+step))
+				}
+			}
+		} else {
+			fmt.Fprintln(w, i18n.T(role, len(g.Members), shortID(g.MemberID)))
+		}
 	case group.Removed:
 		fmt.Fprintln(w, i18n.T("group.removedState"))
 		fmt.Fprintln(w, i18n.T("group.removedHelp"))
@@ -316,7 +348,7 @@ func printGroup(w io.Writer, g group.Status) {
 		fmt.Fprintln(w, i18n.T("api.source_conflict"))
 	}
 	if g.PendingJoin != "" {
-		fmt.Fprintln(w, i18n.T("group.pending"))
+		fmt.Fprintln(w, i18n.T("group.pending", shortID(g.PendingJoin)))
 		fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("group.recover"))
 		fmt.Fprintln(w, "  tsdo devices cancel-join  "+i18n.T("group.cancelJoin"))
 	} else if g.AckPending {
@@ -328,6 +360,7 @@ func printGroup(w io.Writer, g group.Status) {
 	}
 	if g.State == group.Active {
 		if g.CanInvite() && len(g.Members) > 1 {
+			fmt.Fprintln(w, i18n.T("transfer.usage"))
 			fmt.Fprintln(w, i18n.T("group.removeUsage"))
 			fmt.Fprintln(w, i18n.T("group.replaceUsage"))
 		}

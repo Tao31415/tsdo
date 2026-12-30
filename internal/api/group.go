@@ -1,11 +1,13 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"tsdo/internal/events"
 	"tsdo/internal/group"
@@ -13,6 +15,7 @@ import (
 
 func (a *API) groupRoutes(mux *http.ServeMux) {
 	a.nearbyLocal(mux)
+	mux.HandleFunc("POST /group/transfer", a.changeAdmin)
 	mux.HandleFunc("POST /group/leave", func(w http.ResponseWriter, r *http.Request) {
 		var id, member string
 		var version uint64
@@ -132,6 +135,37 @@ func (a *API) groupRoutes(mux *http.ServeMux) {
 	if a.pairing == nil {
 		a.pairingRoutes(mux)
 	}
+}
+
+func (a *API) changeAdmin(w http.ResponseWriter, r *http.Request) {
+	var id, action, target, request string
+	var version uint64
+	var confirm bool
+	if !groupRequest(w, r, map[string]any{"id": &id, "version": &version, "action": &action, "target": &target, "request": &request, "confirm": &confirm}) {
+		return
+	}
+	v := a.groups.Status()
+	if !confirm {
+		a.groupError(w, group.ErrConfirm)
+		return
+	}
+	if v.ID != id || v.Version != version || !v.CanTransfer(action, target, request) {
+		a.groupError(w, group.ErrChanged)
+		return
+	}
+	if action == "start" || action == "accept" {
+		verifier, ok := a.pairing.(interface {
+			VerifyMember(context.Context, string) bool
+		})
+		ctx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
+		defer cancel()
+		if !ok || !verifier.VerifyMember(ctx, target) || ctx.Err() != nil {
+			a.groupError(w, group.ErrTransferOffline)
+			return
+		}
+	}
+	view, err := a.groups.ChangeAdmin(id, version, action, target, request, confirm)
+	a.groupResult(w, http.StatusOK, view, err)
 }
 
 func (a *API) PairingMux() http.Handler {

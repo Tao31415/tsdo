@@ -44,7 +44,12 @@ type replica struct {
 // where needed so it cannot mask a prohibited write or repair a test gap.
 func newReplica(t *testing.T, relay string, wrap ...func(http.Handler) http.Handler) *replica {
 	t.Helper()
-	r := &replica{dir: t.TempDir()}
+	return newReplicaAt(t, t.TempDir(), relay, wrap...)
+}
+
+func newReplicaAt(t *testing.T, dir, relay string, wrap ...func(http.Handler) http.Handler) *replica {
+	t.Helper()
+	r := &replica{dir: dir}
 	c, err := core.Open(r.dir)
 	if err != nil {
 		t.Fatal(err)
@@ -187,7 +192,7 @@ func TestTailcatEntranceIsolation(t *testing.T) {
 		resp.Body.Close()
 		t.Fatal("unknown client was admitted to the sync service")
 	}
-	localOnly := []string{"POST /group/replace", "POST /group/approve-replacement", "POST /group/remove", "POST /group/leave", "POST /group/pause", "POST /group/nearby/browse", "POST /group/nearby/open", "POST /group/nearby/apply", "POST /group/nearby/cancel", "GET /", "GET /web/", "GET /web/app.js", "GET /events", "GET /health", "GET /nodes", "GET /origins", "GET /sync/status", "POST /sync/now", "GET /local/instance", "GET /todos", "POST /todos", "PATCH /todos/id", "DELETE /todos/id", "POST /todos/id/restore", "GET /lists", "POST /lists", "PATCH /lists/id", "DELETE /lists/id", "GET /group", "POST /group/create", "POST /group/invite", "POST /group/invite/cancel", "POST /group/join", "POST /group/join/cancel", "POST /group/recover", "POST /group/end", "POST /group/approve", "POST /shutdown"}
+	localOnly := []string{"POST /group/transfer", "POST /group/replace", "POST /group/approve-replacement", "POST /group/remove", "POST /group/leave", "POST /group/pause", "POST /group/nearby/browse", "POST /group/nearby/open", "POST /group/nearby/apply", "POST /group/nearby/cancel", "GET /", "GET /web/", "GET /web/app.js", "GET /events", "GET /health", "GET /nodes", "GET /origins", "GET /sync/status", "POST /sync/now", "GET /local/instance", "GET /todos", "POST /todos", "PATCH /todos/id", "DELETE /todos/id", "POST /todos/id/restore", "GET /lists", "POST /lists", "PATCH /lists/id", "DELETE /lists/id", "GET /group", "POST /group/create", "POST /group/invite", "POST /group/invite/cancel", "POST /group/join", "POST /group/join/cancel", "POST /group/recover", "POST /group/end", "POST /group/approve", "POST /shutdown"}
 	syncOnly := []string{"POST /sync/pull", "POST /sync/push", "POST /sync/range"}
 	callbacks := []string{"POST /nearby/redeem", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge"}
 	verification := []string{"POST /verify/challenge", "POST /verify"}
