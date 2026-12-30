@@ -89,6 +89,26 @@ const I18N = {
     'near.busy': 'A request is already in progress. Check both devices.',
     'near.mismatch': 'Codes did not match. Window closed without pairing.',
     'near.unavailable': 'Discovery unavailable. Try a private invitation.',
+    'group.remove': 'Remove', 'group.removeTarget': 'Remove device {0}',
+    'group.confirmRemove': 'Remove member {0}? They keep received history. Other members may still sync with them until they receive the new roster.',
+    'group.removed': 'Device removed from this group.', 'group.removedState': 'Removed from the group',
+    'group.removedHelp': 'Group sync has stopped. You can still view history and edit offline.',
+    'group.removedAck': 'Removal verified. Receipt confirmation pending.',
+    'group.unconfirmed': 'Cannot connect. Membership unconfirmed. You can edit offline.',
+    'group.noAck': 'Awaiting confirmation for v{0}',
+    'ack.title': 'Roster confirmations',
+    'ack.event': 'Removed {0} in v{1}',
+    'ack.received': 'Confirmed (v{0})',
+    'ack.waiting': 'No confirmation received',
+    'ack.none': 'No remaining peers to confirm',
+    'ack.hint': 'Members may have applied the removal before replying.',
+    'group.leave': 'Leave on this device', 'group.left': 'Left locally. History kept.',
+    'group.rejoin': 'Rejoin the original group',
+    'group.err.replace_required': 'The old member is still listed. Ask the administrator to explicitly replace it or remove it before sending a new invitation.',
+    'group.err.wrong_group': 'This directory can only rejoin its original group. Keep it and use an empty directory for another group.',
+    'group.err.replica_proof': 'Cannot verify this replica’s original membership. Keep this directory and join from an empty one.',
+    'group.leftHelp': 'Left locally. Pair again for a new identity in the original group. Use an empty directory for another group.',
+    'group.confirmLeave': 'Leave this group on this device? All contact stops. Local edits and history stay. The administrator’s roster is unchanged.',
     'group.add': 'Add device', 'group.title': 'Device group', 'group.loading': 'Loading…',
     'group.independent': 'Independent · local edits only',
     'group.previous': 'Previous group ended. Use a separate directory to join another group.',
@@ -110,7 +130,7 @@ const I18N = {
     'group.create': 'Create group and add a device', 'group.join': 'Join an existing group',
     'group.invite': 'Create one-time invitation', 'group.cancelInvite': 'Cancel unused invitations',
     'group.invitePlaceholder': 'Paste one-time invitation here',
-    'group.inviteWarning': 'Joining merges all lists, todos, deletions, transfer history, and machine information in both directions. Delivered data cannot be recalled.',
+    'group.inviteWarning': 'Sync includes edits made while apart. All lists, todos, deletions, machine information and relayed history merge both ways. Shared data cannot be recalled.',
     'group.invited': 'Invitation created. Send it through a private channel.',
     'group.inviteCancelled': 'Unused invitations cancelled.', 'group.joined': 'Joined. Sync starts after verification.',
     'group.err.invitation': 'The invitation is invalid or cannot be redeemed.',
@@ -129,7 +149,7 @@ const I18N = {
     'group.err.gone': 'No result available. After 24 hours, ask the administrator to check registration before pairing again.',
     'group.err.proof': 'Cannot verify the issuer or application. Check the original issuer and retry.',
     'group.err.grouped': 'This replica already has group history. Use an empty directory to join.',
-    'group.err.notAdmin': 'Only the current administrator can issue invitations or approve pairing.',
+    'group.err.notAdmin': 'Only the current administrator can invite, approve or remove devices.',
     'group.admin': 'This device · Administrator · Members {0}',
     'group.member': 'This device · Member · Members {0}',
     'group.roster': 'Group {0}\nRoster v{1} · Member {2}',
@@ -137,7 +157,7 @@ const I18N = {
     'group.accept': 'Confirm end', 'group.cancel': 'Cancel', 'group.cancelled': 'Cancelled. Group unchanged.',
     'group.created': 'Group created.', 'group.ended': 'Group ended. Local todos and history kept.',
     'group.changed': 'Group changed. Review the current roster.',
-    'group.unavailable': 'Cannot verify group records. Keep this directory and check the records with a compatible version.',
+    'group.unavailable': 'Cannot verify group records or replica proof. Keep this directory. Check the records or join from an empty directory.',
     'group.retry': 'Refresh', 'group.retryHint': 'Check the local service and storage, then refresh.',
     'web.sidebar.lists': 'Lists',
     'web.sidebar.nodes': 'Operation origins',
@@ -195,6 +215,26 @@ const I18N = {
     'near.cancel': '取消附近配对', 'near.closed': '附近配对已关闭。', 'near.error': '窗口已关闭或无法连接。请重新查找，或改用私密邀请。',
     'near.busy': '已有申请正在办理。请核对两台设备。', 'near.mismatch': '核对码不一致，已关窗，未配对。',
     'near.unavailable': '附近发现不可用，请改用私密邀请。',
+    'group.remove': '移除', 'group.removeTarget': '移除设备 {0}',
+    'group.confirmRemove': '确认移除成员 {0}？对方仍保留已收到的历史。其他成员收到新名单前仍可能与它同步。',
+    'group.removed': '设备已从本组移除。', 'group.removedState': '已被移除',
+    'group.removedHelp': '已停止组同步。仍可查看历史、离线编辑。',
+    'group.removedAck': '已核实移除，尚未确认收到历史回执。',
+    'group.unconfirmed': '无法连接，成员资格未确认。仍可离线编辑。',
+    'group.noAck': '第 {0} 版移除尚未收到确认',
+    'ack.title': '名单确认',
+    'ack.event': '第 {1} 版移除 {0}',
+    'ack.received': '已确认（第 {0} 版）',
+    'ack.waiting': '尚未收到确认',
+    'ack.none': '无需等待其他成员确认',
+    'ack.hint': '尚未收到确认时，成员也可能已经执行了移除。',
+    'group.leave': '本机退组', 'group.left': '已在本机退组，历史已保留。',
+    'group.rejoin': '重新加入原组',
+    'group.err.replace_required': '旧身份仍在名单中。请管理设备明确替换，或先移除旧身份再发新邀请。',
+    'group.err.wrong_group': '此目录只能回到原组。请保留原目录，另用空目录加入其他组。',
+    'group.err.replica_proof': '无法核实原副本证明。请保留原目录，另用空目录加入。',
+    'group.leftHelp': '已在本机退组。重新配对可用新身份回到原组。加入其他组请使用空目录。',
+    'group.confirmLeave': '确认在本机退组？将停止全部联系，保留本地修改和历史。管理设备的名单不变。',
     'group.add': '添加设备', 'group.title': '个人设备组', 'group.loading': '加载中…',
     'group.independent': '独立使用 · 仅本地编辑', 'group.previous': '原组已结束。加入其他组请使用独立目录。',
     'group.pairing': '核验双方成员身份后，Tailcat 会自动同步。',
@@ -215,7 +255,7 @@ const I18N = {
     'group.create': '创建组并添加设备', 'group.join': '加入已有组',
     'group.invite': '创建一次性邀请', 'group.cancelInvite': '取消未使用的邀请',
     'group.invitePlaceholder': '在此粘贴一次性邀请',
-    'group.inviteWarning': '加入会双向合并全部列表、待办、删除、转交历史和机器信息。已经交付的数据无法收回。',
+    'group.inviteWarning': '双向合并全部清单、待办、删除记录、转交历史和机器信息，包括离组期间的修改。已交付的数据无法收回。',
     'group.invited': '邀请已创建，请通过私密渠道发送。',
     'group.inviteCancelled': '未使用的邀请已取消。', 'group.joined': '已入组，核验后自动同步。',
     'group.err.invitation': '邀请无效或无法兑换。',
@@ -234,13 +274,13 @@ const I18N = {
     'group.err.gone': '无可取回的结果。超过 24 小时请联系管理设备核对登记后再重配。',
     'group.err.proof': '无法核实签发设备或本次申请，请核对原签发设备后重试。',
     'group.err.grouped': '此副本已有组历史，请使用独立目录加入。',
-    'group.err.notAdmin': '只有现任管理设备可以签发邀请或批准配对。',
+    'group.err.notAdmin': '只有现任管理设备可以签发邀请、批准配对或移除设备。',
     'group.admin': '本机 · 管理设备 · {0} 名成员', 'group.member': '本机 · 普通成员 · {0} 名成员', 'group.roster': '组 {0}\n名单第 {1} 版 · 成员 {2}',
     'group.end': '结束组', 'group.confirm': '确认结束该组？将保留本地待办和历史。',
     'group.accept': '确认结束', 'group.cancel': '取消', 'group.cancelled': '已取消，组未变更。',
     'group.created': '已创建组。', 'group.ended': '组已结束，已保留本地待办和历史。',
     'group.changed': '组已变更，请核对当前名单。',
-    'group.unavailable': '无法核实组状态，请保留目录并用兼容版本检查组记录。',
+    'group.unavailable': '无法核实组记录或原副本证明。请保留原目录，检查记录或另用空目录加入。',
     'group.retry': '刷新', 'group.retryHint': '请检查本机服务和存储后刷新。',
     'web.sidebar.lists': '列表',
     'web.sidebar.nodes': '操作来源',
@@ -1016,6 +1056,62 @@ async function setPause(shown, target, paused) {
   }
 }
 
+function memberLabel(group, id) {
+  const ids = [...group.members.map((m) => m.id), ...(group.removals || []).map((x) => x.member_id)];
+  let n = 8;
+  while (n < id.length && ids.some((other) => other !== id && other.startsWith(id.slice(0, n)))) n++;
+  return id.slice(0, n);
+}
+
+function renderRemovals(group) {
+  const section = $('#device-removals');
+  const list = section.querySelector('div');
+  const events = group?.role === 'admin' ? group.removals || [] : [];
+  section.hidden = !events.length || !!confirmTarget;
+  // Reuse the disclosure controls so a sync refresh preserves focus and
+  // the reader's choice of expanded events.
+  const existing = new Map(Array.from(list.children, (item) => [item.dataset.member, item]));
+  for (const event of events) {
+    let item = existing.get(event.member_id);
+    if (!item) {
+      item = document.createElement('details');
+      item.dataset.member = event.member_id;
+      item.open = event === events.at(-1);
+      item.append(document.createElement('summary'), document.createElement('ul'));
+      list.prepend(item);
+    }
+    existing.delete(event.member_id);
+    const rows = event.confirmations;
+    const summary = item.querySelector('summary');
+    summary.textContent = tr('ack.event', memberLabel(group, event.member_id), event.version);
+    if (rows.length) {
+      const total = document.createElement('span');
+      total.className = 'total';
+      total.textContent = ' (' + rows.filter((c) => c.version).length + '/' + rows.length + ')';
+      summary.append(total);
+    }
+    const members = item.querySelector('ul');
+    members.replaceChildren();
+    if (!rows.length) {
+      const empty = document.createElement('li');
+      empty.textContent = tr('ack.none');
+      members.append(empty);
+    }
+    for (const c of rows) {
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      label.className = 'identity mono';
+      label.textContent = memberLabel(group, c.member_id);
+      const status = document.createElement('span');
+      status.textContent = c.version ? tr('ack.received', c.version) : tr('ack.waiting');
+      if (c.version) status.className = 'confirmed';
+      row.append(label, status);
+      members.append(row);
+    }
+  }
+  for (const item of existing.values()) item.remove();
+}
+
 function renderDeviceSync() {
   const g = deviceGroup;
   const members = g?.members || [];
@@ -1023,7 +1119,11 @@ function renderDeviceSync() {
   const origins = state.nodes?.nodes || [];
   const memberList = $('#device-members ul');
   const originList = $('#device-origins ul');
-  const focused = document.activeElement?.dataset.pause;
+  const focused = document.activeElement?.dataset;
+  const access = g?.state === 'removed' ? 'group.removedHelp' :
+    g?.role === 'member' && state.sync?.membership_unconfirmed ? 'group.unconfirmed' : '';
+  $('#device-access').hidden = !access || !!confirmTarget;
+  $('#device-access').textContent = access ? tr(access) : '';
   const toggleAll = $('#pause-all');
   toggleAll.textContent = tr(g?.paused_all ? 'pause.lift' : 'pause.all');
   toggleAll.onclick = () => setPause(g, 'all', !g.paused_all);
@@ -1042,11 +1142,8 @@ function renderDeviceSync() {
     const note = document.createElement('span');
     note.className = 'mono';
     const role = tr(m.role === 'admin' ? 'group.adminLabel' : 'group.memberLabel');
-    let short = m.id.slice(0, 8);
-    while (short.length < m.id.length && members.some((other) => other !== m && other.id.startsWith(short))) {
-      short = m.id.slice(0, short.length + 1);
-    }
-    note.textContent = [role, short, origin?.hostname && m.node].filter(Boolean).join(' · ');
+    const short = memberLabel(g, m.id);
+    note.textContent = [role, short, m.unconfirmed && tr('group.noAck', g.last_removal), origin?.hostname && m.node].filter(Boolean).join(' · ');
     id.append(note);
     const contact = document.createElement('span');
     const status = self ? 'self' : m.paused ? 'paused' : g.paused_all ? 'globalOnly' :
@@ -1069,10 +1166,21 @@ function renderDeviceSync() {
       btn.disabled = deviceSaving || instanceChanged;
       btn.onclick = () => setPause(g, m.id, !m.paused);
       actions.append(btn);
+      if (g.role === 'admin' && m.role === 'member') {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.dataset.remove = m.id;
+        remove.textContent = tr('group.remove');
+        remove.setAttribute('aria-label', tr('group.removeTarget', short));
+        remove.disabled = deviceSaving || instanceChanged;
+        remove.onclick = () => confirmDevice(g, 'remove', m.id, short);
+        actions.append(remove);
+      }
     }
     row.append(id, actions);
     memberList.append(row);
-    if (focused === m.id) actions.querySelector('button')?.focus({ preventScroll: true });
+    if (focused?.pause === m.id) actions.querySelector('[data-pause]')?.focus({ preventScroll: true });
+    if (focused?.remove === m.id) actions.querySelector('[data-remove]')?.focus({ preventScroll: true });
   }
   for (const origin of origins) {
     const row = document.createElement('li');
@@ -1083,13 +1191,19 @@ function renderDeviceSync() {
     originList.append(row);
   }
   $('#device-members').hidden = !members.length || !!confirmTarget;
+  renderRemovals(g);
   $('#device-origins').hidden = !members.length || !origins.length || !!confirmTarget;
   $('#device-conflict').hidden = !conflict;
   const count = members.length - 1;
-  const waiting = !online && !conflict && members.some((m) => m.id !== g.member_id && !m.paused);
+  const waiting = !access && !online && !conflict && members.some((m) => m.id !== g.member_id && !m.paused);
   $('#device-pairing').textContent = g?.paused_all ? tr('pause.global') : count > 0
     ? tr('group.sync', online, count) + (waiting ? ' · ' + tr('group.waiting') : '')
     : tr('group.pairing');
+}
+
+function canPair(g) {
+  return !g?.pending_join && !g?.nearby && !g?.rejoin_blocked &&
+    (g?.state === 'removed' || (g?.state === 'independent' && (!g.previous_group || g.left)));
 }
 
 function renderDevices() {
@@ -1098,32 +1212,41 @@ function renderDevices() {
   const independent = g?.state === 'independent';
   const pending = !!g?.pending_join;
   const canStart = independent && !pending && !g.nearby;
+  const pair = canPair(g);
   const active = g?.state === 'active';
   const admin = active && g.role === 'admin';
+  const removed = g?.state === 'removed';
+  const canLeave = removed || (active && g.role === 'member');
   const canEnd = active && g.role === 'admin' && g.members?.length === 1 &&
     g.members[0].id === g.member_id;
-  $('#device-title').textContent = tr(active ? 'group.title' : 'group.add');
+  $('#device-title').textContent = tr(active || removed ? 'group.title' : 'group.add');
   $('#device-state').textContent = !g ? tr('group.loading') :
-    independent ? tr('group.independent') :
+    removed ? tr('group.removedState') : independent ? tr('group.independent') :
     active && admin ? tr('group.admin', g.members.length) :
     active ? tr('group.member', g.members.length) : tr('group.unavailable');
   $('#device-roster').hidden = !active;
   $('#device-roster').textContent = active ?
     tr('group.roster', g.id, g.version, g.member_id.slice(0, 8)) : '';
-  $('#device-previous').hidden = !g?.previous_group;
+  $('#device-previous').hidden = pending || !(g?.previous_group || g?.rejoin_blocked);
+  $('#device-previous').textContent = tr(g?.rejoin_blocked ? 'group.conflictHelp' : g?.left ? 'group.leftHelp' : 'group.previous');
   $('#device-pending').hidden = !pending && !g?.ack_pending;
-  $('#device-pending').textContent = tr(pending ? 'group.pending' : 'group.ackPending');
+  $('#device-pending').textContent = tr(pending ? 'group.pending' : removed ? 'group.removedAck' : 'group.ackPending');
   $('#device-recover').hidden = (!pending && !g?.ack_pending) || !!confirmTarget;
   $('#device-recover').textContent = tr(pending ? 'group.recover' : 'group.retryAck');
   $('#device-discard').hidden = !pending || !!confirmTarget;
-  $('#device-confirm-text').textContent = tr(pending ? 'group.confirmDiscard' : 'group.confirm');
-  $('#device-accept').textContent = tr(pending ? 'group.discard' : 'group.accept');
-  $('#device-pairing').hidden = !(independent || active) || !!confirmTarget;
-  $('#device-warning').hidden = !(canStart || admin || g?.nearby) || !!confirmTarget;
+  const action = confirmTarget?.action;
+  $('#device-confirm-text').textContent = action === 'remove' ? tr('group.confirmRemove', confirmTarget.label) :
+    tr(action === 'leave' ? 'group.confirmLeave' : pending ? 'group.confirmDiscard' : 'group.confirm');
+  $('#device-accept').textContent = tr(action === 'remove' ? 'group.remove' :
+    action === 'leave' ? 'group.leave' : pending ? 'group.discard' : 'group.accept');
+  $('#device-leave').hidden = !canLeave || !!g?.nearby || !!confirmTarget;
+  $('#device-pairing').hidden = !(pair || active) || !!confirmTarget;
+  $('#device-warning').hidden = !(pair || admin || g?.nearby) || !!confirmTarget;
   $('#device-invitation').readOnly = admin;
-  $('#device-invitation').hidden = !(canStart || (admin && deviceInviteToken)) || !!confirmTarget;
+  $('#device-invitation').hidden = !(pair || (admin && deviceInviteToken)) || !!confirmTarget;
   $('#device-create').hidden = !canStart;
-  $('#device-join').hidden = !canStart;
+  $('#device-join').hidden = !pair || !!confirmTarget;
+  $('#device-join').textContent = tr(g?.left || removed ? 'group.rejoin' : 'group.join');
   $('#device-invite').hidden = !admin || !!confirmTarget;
   $('#device-cancel-invite').hidden = !admin || !!confirmTarget;
   $('#device-end').hidden = !canEnd || !!confirmTarget;
@@ -1135,7 +1258,7 @@ function renderDevices() {
   for (const btn of deviceDialog.querySelectorAll('button')) {
     btn.disabled = deviceSaving || instanceChanged && btn.id !== 'device-close';
   }
-  renderNearby(g, admin, canStart && !g.previous_group);
+  renderNearby(g, admin, pair);
 }
 
 function groupNoticeForError(error) {
@@ -1156,26 +1279,30 @@ function groupNoticeForError(error) {
     group_invitation_cancelled: 'group.err.cancelled',
     group_invitation_offline: 'group.err.offline',
     group_already_grouped: 'group.err.grouped',
+    group_wrong_group: 'group.err.wrong_group',
+    group_replica_proof: 'group.err.replica_proof',
+    group_replace_required: 'group.err.replace_required',
     group_not_admin: 'group.err.notAdmin',
   })[code] || 'group.retryHint';
 }
 
 function acceptGroup(g) {
   if (deviceGroup?.nearby && !g.nearby && !deviceSaving && g.state !== 'unavailable') {
-    deviceNotice = g.version > (deviceGroup.version || 0) ? 'group.joined' : 'near.closed';
+    deviceNotice = g.state === 'active' && deviceGroup.state !== 'active' ? 'group.joined' : 'near.closed';
   }
   if (g.nearby_error && !g.pending_join && !deviceNotice.startsWith('group.err.')) {
     deviceNotice = groupNoticeForError({ message: g.nearby_error });
   }
-  if (g.nearby || g.state !== 'independent' || g.pending_join) nearbyTargets = null;
+  if (!canPair(g)) nearbyTargets = null;
   if (deviceGroup && (g.id !== deviceGroup.id || g.version !== deviceGroup.version || g.pending_join !== deviceGroup.pending_join)) {
     deviceInviteToken = '';
     $('#device-invitation').value = '';
   }
-  if (confirmTarget && (g.id !== confirmTarget.id || g.version !== confirmTarget.version || g.pending_join !== confirmTarget.pending_join)) {
+  if (confirmTarget && (g.state !== confirmTarget.state || g.member_id !== confirmTarget.member_id || g.id !== confirmTarget.id || g.version !== confirmTarget.version || g.pending_join !== confirmTarget.pending_join)) {
     confirmTarget = null;
     deviceNotice = 'group.changed';
   }
+  if (g.state === 'removed' && deviceGroup?.state === 'active' && !g.nearby_error) deviceNotice = '';
   if (deviceNotice === 'pause.held' && !g.paused_all) deviceNotice = '';
   deviceGroup = g;
   renderDevices();
@@ -1207,9 +1334,15 @@ function openDevices() {
 }
 
 async function changeGroup(action) {
-  if (deviceSaving || ((action === 'end' || action === 'join/cancel') && !confirmTarget)) return;
+  if (deviceSaving || instanceChanged || !action) return;
+  if (['remove', 'leave', 'end', 'join/cancel'].includes(action) && confirmTarget?.action !== action) return;
   const retryAck = deviceGroup?.ack_pending;
   let body = {};
+  if (action === 'remove' || action === 'leave') {
+    body = { id: confirmTarget.id, version: confirmTarget.version, confirm: true };
+    if (action === 'remove') body.target = confirmTarget.target;
+    else body.member_id = confirmTarget.member_id;
+  }
   if (action === 'end') body = { id: confirmTarget.id, version: confirmTarget.version, confirm: true };
   if (action === 'join/cancel') body = { pending_join: confirmTarget.pending_join, confirm: true };
   if (action === 'join') {
@@ -1229,8 +1362,10 @@ async function changeGroup(action) {
     nearbyTargets = null;
     deviceNotice = {
       create: 'group.created', join: 'group.joined', end: 'group.ended', 'join/cancel': 'group.discarded',
+      remove: 'group.removed', leave: 'group.left',
       recover: retryAck ? 'group.ackDone' : 'group.recovered',
     }[action];
+    if (deviceGroup.state === 'removed') deviceNotice = '';
   } catch (err) {
     deviceGroup = { state: 'unavailable' };
     deviceNotice = groupNoticeForError(err);
@@ -1246,10 +1381,15 @@ async function changeGroup(action) {
 }
 
 function cancelDeviceConfirmation() {
+  const previous = confirmTarget;
   confirmTarget = null;
   deviceNotice = 'group.cancelled';
   renderDevices();
-  $(deviceGroup?.pending_join ? '#device-discard' : '#device-end').focus();
+  if (previous?.action === 'remove') {
+    [...deviceDialog.querySelectorAll('[data-remove]')].find((b) => b.dataset.remove === previous.target)?.focus();
+  } else {
+    $(previous?.action === 'leave' ? '#device-leave' : deviceGroup?.pending_join ? '#device-discard' : '#device-end').focus();
+  }
 }
 
 $('#device-open').onclick = openDevices;
@@ -1282,14 +1422,18 @@ $('#device-cancel-invite').onclick = async () => {
   finally { deviceSaving = false; renderDevices(); }
 };
 $('#device-recover').onclick = () => changeGroup('recover');
-$('#device-discard').onclick = $('#device-end').onclick = () => {
-  confirmTarget = deviceGroup;
+$('#device-discard').onclick = () => confirmDevice(deviceGroup, 'join/cancel');
+$('#device-end').onclick = () => confirmDevice(deviceGroup, 'end');
+$('#device-leave').onclick = () => confirmDevice(deviceGroup, 'leave');
+function confirmDevice(shown, action, target, label) {
+  if (deviceSaving || instanceChanged || confirmTarget || shown !== deviceGroup) return;
+  confirmTarget = { ...shown, action, target, label };
   deviceNotice = '';
   renderDevices();
   $('#device-cancel').focus();
-};
+}
 $('#device-cancel').onclick = cancelDeviceConfirmation;
-$('#device-accept').onclick = () => changeGroup(confirmTarget?.pending_join ? 'join/cancel' : 'end');
+$('#device-accept').onclick = () => changeGroup(confirmTarget?.action);
 deviceDialog.oncancel = (event) => {
   if (deviceSaving || confirmTarget) event.preventDefault();
   if (!deviceSaving && confirmTarget) cancelDeviceConfirmation();

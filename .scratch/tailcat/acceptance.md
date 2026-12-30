@@ -11,7 +11,7 @@
 | 编号 | 场景 | 负责项 | 结果 | 证据或受阻原因 |
 | --- | --- | --- | --- | --- |
 | <a id="record-s01"></a>[S01](spec.md#story-s01) | [两台设备都未入组](../../docs/tailcat.md#s01) | [T03](issues/03-ordinary-invitation.md) | 通过 | `TestOrdinaryInvitation` 以两个独立本机服务完成创建、专用邀请加入和成员角色核对。T05 在独立目录通过真实 Tailcat 复验。[T07 实测](issues/07-nearby-pairing.md#本次验证结果)确认浏览不建组、不写入组或隧道身份。 |
-| <a id="record-s02"></a>[S02](spec.md#story-s02) | [A 离线，B 和 C 都有最新名单和连接信息](../../docs/tailcat.md#s02) | [T06](issues/06-offline-member.md) | 通过 | [T06 真实回环与三端双语](issues/06-offline-member.md#本次验证结果) A 停服，B 和 C 持第 3 版名单，各自离线编辑，重启后自动收敛为 3 条待办。普通成员不能变更名单，T07 已复验普通成员不能开窗或批准。移除待 T11。 |
+| <a id="record-s02"></a>[S02](spec.md#story-s02) | [A 离线，B 和 C 都有最新名单和连接信息](../../docs/tailcat.md#s02) | [T06](issues/06-offline-member.md) | 通过 | [T06 真实回环与三端双语](issues/06-offline-member.md#本次验证结果) A 停服，B 和 C 持第 3 版名单，各自离线编辑，重启后自动收敛为 3 条待办。普通成员不能变更名单，T07 已复验普通成员不能开窗或批准。[T11 实测](issues/11-revoke.md#本次验证结果)已复验普通成员无移除权。 |
 | <a id="record-s03"></a>[S03](spec.md#story-s03) | [A 与 B 双方确认转交，C 当时离线](../../docs/tailcat.md#s03) | [T15](issues/15-transfer.md) | 待验 | — |
 | <a id="record-s04"></a>[S04](spec.md#story-s04) | [A 开始转交时仍有未兑换邀请、待批准请求与已入组成员](../../docs/tailcat.md#s04) | [T15](issues/15-transfer.md) | 待验 | — |
 | <a id="record-s05"></a>[S05](spec.md#story-s05) | [A 交出管理权后断网，两端分别重启](../../docs/tailcat.md#s05) | [T15](issues/15-transfer.md) | 待验 | — |
@@ -42,18 +42,18 @@
 
 | 编号 | 场景 | 负责项 | 结果 | 证据或受阻原因 |
 | --- | --- | --- | --- | --- |
-| <a id="record-s23"></a>[S23](spec.md#story-s23) | [B 主动退组或被移除，离组期间产生修改，再用原目录回到原组](../../docs/tailcat.md#s23) | [T13](issues/13-leave-rejoin.md) | 待验 | — |
+| <a id="record-s23"></a>[S23](spec.md#story-s23) | [B 主动退组或被移除，离组期间产生修改，再用原目录回到原组](../../docs/tailcat.md#s23) | [T13](issues/13-leave-rejoin.md) | 通过 | [T13 实测](issues/13-leave-rejoin.md#本次验证结果) 主动退组与已被移除两条路径均通过。原目录重配后换成员身份，删除和恢复保留来源与连续序号。中英文 CLI、伪终端和 Chromium 通过，另验附近配对、丢响应及重启。 |
 | <a id="record-s24"></a>[S24](spec.md#story-s24) | [A 仍列有 B₁，B 用原副本重配（Q42、Q49）](../../docs/tailcat.md#s24) | [T14](issues/14-replace-member.md) | 待验 | — |
 | <a id="record-s25"></a>[S25](spec.md#story-s25) | [C 误用 B₁ 的替换邀请，或兑换前 B₁ 被移除、已换成 B₂（Q42）](../../docs/tailcat.md#s25) | [T14](issues/14-replace-member.md) | 待验 | — |
-| <a id="record-s26"></a>[S26](spec.md#story-s26) | [原副本证明仍在、缺失、已发现副本冲突（Q49）](../../docs/tailcat.md#s26) | [T13](issues/13-leave-rejoin.md) | 待验 | — |
+| <a id="record-s26"></a>[S26](spec.md#story-s26) | [原副本证明仍在、缺失、已发现副本冲突（Q49）](../../docs/tailcat.md#s26) | [T13](issues/13-leave-rejoin.md) | 通过 | [T13 实测](issues/13-leave-rejoin.md#本次验证结果) 单持证明不能恢复访问。证明缺失、来源冲突、仍有旧登记和跨组申请均未改变名单或合并历史。同名同地址的空目录只能以新来源加入。 |
 | <a id="record-s27"></a>[S27](spec.md#story-s27) | [新增电脑、原地升级、发现冲突各走一次](../../docs/tailcat.md#s27) | [T06](issues/06-offline-member.md) | 通过 | [T06 真实回环与三端双语](issues/06-offline-member.md#本次验证结果) 旧版目录沿用节点号，空目录多批补齐 1,003 条转交记录。同名、无操作和间接来源分开显示。重复来源与历史冲突均被阻止，合法转交去重。 |
 | <a id="record-s28"></a>[S28](spec.md#story-s28) | [两端各有历史，或一端已在另一个组](../../docs/tailcat.md#s28) | [T03](issues/03-ordinary-invitation.md) | 部分通过 | 两个独立目录各有本地待办时可加入，已入组副本和结束组副本被拒绝且失败端历史不变。T05 复验独立历史双向合并及已入组者拒绝并组。 |
-| <a id="record-s29"></a>[S29](spec.md#story-s29) | [同机两个状态目录指向同一个本地端口](../../docs/tailcat.md#s29) | [T01](issues/01-local-replica.md) | 待验 | [T01 实测](issues/01-local-replica.md#本次验证结果) · [T02 实测](issues/02-create-group.md#本次验证结果) 补测错目录创建、结束和旧页，均未改变另一副本。[T09 实测](issues/09-pause.md#本次验证结果)验证错目录邀请、暂停与恢复均被拒。移除待 T11。 |
+| <a id="record-s29"></a>[S29](spec.md#story-s29) | [同机两个状态目录指向同一个本地端口](../../docs/tailcat.md#s29) | [T01](issues/01-local-replica.md) | 通过 | [T01 实测](issues/01-local-replica.md#本次验证结果) · [T02 实测](issues/02-create-group.md#本次验证结果) 补测错目录创建、结束和旧页，均未改变另一副本。[T09 实测](issues/09-pause.md#本次验证结果)验证错目录邀请、暂停与恢复均被拒。[T11 实测](issues/11-revoke.md#本次验证结果)已复验错目录加入、移除、退组及未核验实例拒绝。 |
 | <a id="record-s30"></a>[S30](spec.md#story-s30) | [两台机器名相同的设备同时开放局域网窗口，或 Wi-Fi 隔离组播](../../docs/tailcat.md#s30) | [T07](issues/07-nearby-pairing.md) | 部分通过 | [T07 实测](issues/07-nearby-pairing.md#本次验证结果)同名目标、回环实际广播和撤回、无可用网卡时私密邀请回退通过。T07 待双机和 Wi-Fi 组播隔离复验。 |
 | <a id="record-s31"></a>[S31](spec.md#story-s31) | [仅打开局域网窗口，核对码不一致、取消或默认 5 分钟到期](../../docs/tailcat.md#s31) | [T07](issues/07-nearby-pairing.md) | 通过 | [T07 实测](issues/07-nearby-pairing.md#本次验证结果)双语三端核对，未批准、错码、取消、5 分钟实等、并发和过期均按预期处理。首次成功关窗，重启自动同步。[T08 联合实测](issues/08-origin-info.md#五分钟到期和独立邀请)确认地址刷新不延时，窗口到期后仍有效的普通邀请可入组。 |
 | <a id="record-s32"></a>[S32](spec.md#story-s32) | [只打开远程邀请，两台设备尝试兑换同一邀请](../../docs/tailcat.md#s32) | [T03](issues/03-ordinary-invitation.md) | 通过 | 两个并发本机 API 兑换只有一个成功，取消、过期检查入口和签发端离线错误保持名单不变。重启作废和结果恢复见 [T04 实测](issues/04-redemption-result.md#本次验证结果)。T05 已切换真实配对隧道，[T07 实测](issues/07-nearby-pairing.md#本次验证结果)确认单独签发邀请不广播。 |
 | <a id="record-s33"></a>[S33](spec.md#story-s33) | [邀请成功兑换后丢失响应，或兑换前签发端重启](../../docs/tailcat.md#s33) | [T04](issues/04-redemption-result.md) | 通过 | [T04 实测](issues/04-redemption-result.md#本次验证结果) 两个独立服务丢弃首次成功响应和首次重取响应。重开原目录后仅原申请可取回，错误设备、另一次申请、旧邀请和重复证明均不能取回，名单仅升一次。未用邀请随签发服务重启作废。 |
-| <a id="record-s34"></a>[S34](spec.md#story-s34) | [兑换成功后签发服务重启，原邀请已过 5 分钟](../../docs/tailcat.md#s34) | [T04](issues/04-redemption-result.md) | 部分通过 | [T04 实测](issues/04-redemption-result.md#本次验证结果) 超过 5 分钟可取回，确认后、成功满 24 小时和重启后均按原期限清理，登记保留。中英文三端已实测。T05 核实在第 3 版生效后取回旧版仍需重验。T11 复验被移除者。 |
+| <a id="record-s34"></a>[S34](spec.md#story-s34) | [兑换成功后签发服务重启，原邀请已过 5 分钟](../../docs/tailcat.md#s34) | [T04](issues/04-redemption-result.md) | 通过 | [T04 实测](issues/04-redemption-result.md#本次验证结果) 超过 5 分钟可取回，确认后、成功满 24 小时和重启后均按原期限清理，登记保留。中英文三端已实测。T05 核实在第 3 版生效后取回旧版仍需重验。[T11 实测](issues/11-revoke.md#本次验证结果)验证重启后取回旧回执及仅重试确认均不能恢复资格。 |
 | <a id="record-s35"></a>[S35](spec.md#story-s35) | [C 的兑换响应丢失，A 已把管理权交给 B（Q45）](../../docs/tailcat.md#s35) | [T15](issues/15-transfer.md) | 待验 | — |
 
 ## 同步、名单确认和机器信息
@@ -64,12 +64,12 @@
 | <a id="record-s37"></a>[S37](spec.md#story-s37) | [C 仅连上 B 的名单验证实例](../../docs/tailcat.md#s37) | [T05](issues/05-authorized-sync.md) | 通过 | [T05 实测](issues/05-authorized-sync.md#本次验证结果) 真实名单隧道只接受核验，未知连接不能进同步服务。已验证错误签名、身份错配、地址篡改和失效的存量连接。[T07 实测](issues/07-nearby-pairing.md#本次验证结果)确认广播只含临时入口，未复用常驻服务身份或携带核验地址。 |
 | <a id="record-s38"></a>[S38](spec.md#story-s38) | [已获授权的成员使用正常同步实例](../../docs/tailcat.md#s38) | [T05](issues/05-authorized-sync.md) | 通过 | [T05 实测](issues/05-authorized-sync.md#本次验证结果) 独立回环 DERP/STUN 和真实 Tailcat 配对后只允许拉取、推送、区间读取。含本机实例前缀的管理、读写、事件、网页和关停请求全部被拒。中英文 CLI、伪终端、Chromium 均已验证。 |
 | <a id="record-s39"></a>[S39](spec.md#story-s39) | [两台电脑重启且 DERP 不可达，随后恢复网络](../../docs/tailcat.md#s39) | [T10](issues/10-reconnect.md) | 待验 | — |
-| <a id="record-s40"></a>[S40](spec.md#story-s40) | [B 未收到移除 C 的名单，先收到 C 的修改](../../docs/tailcat.md#s40) | [T11](issues/11-revoke.md) | 待验 | — |
-| <a id="record-s41"></a>[S41](spec.md#story-s41) | [C 离线归来，其他成员已拒绝 C](../../docs/tailcat.md#s41) | [T11](issues/11-revoke.md) | 待验 | — |
-| <a id="record-s42"></a>[S42](spec.md#story-s42) | [A 移除 C 后，B 只能联系 D](../../docs/tailcat.md#s42) | [T12](issues/12-roster-ack.md) | 待验 | — |
-| <a id="record-s43"></a>[S43](spec.md#story-s43) | [第 6 版移除 C₁，B 直接确认第 8 版（Q54）](../../docs/tailcat.md#s43) | [T12](issues/12-roster-ack.md) | 待验 | — |
-| <a id="record-s44"></a>[S44](spec.md#story-s44) | [名单多次变更并重启，旧邀请和兑换结果已过期（Q59）](../../docs/tailcat.md#s44) | [T12](issues/12-roster-ack.md) | 待验 | — |
-| <a id="record-s45"></a>[S45](spec.md#story-s45) | [B 暂停 C，随后暂停全部并重启](../../docs/tailcat.md#s45) | [T09](issues/09-pause.md) | 通过 | [T09 真实回环与三端双语](issues/09-pause.md#本次验证结果) B 暂停 C 时可经 A 收到 C 的修改。全局暂停并重启后仍从第 3 版更新到第 4 版，双向待办不变。两种解除顺序均保留另一层设置，恢复后 6 条待办和向量一致。 |
+| <a id="record-s40"></a>[S40](spec.md#story-s40) | [B 未收到移除 C 的名单，先收到 C 的修改](../../docs/tailcat.md#s40) | [T11](issues/11-revoke.md) | 通过 | [T11 实测](issues/11-revoke.md#本次验证结果) A 先移除，B 在获知前接收 C 新写的待办。暂停时采用新名单，解除后转交来源及向量不变。四端另验跨版代转、在途与空闲连接。 |
+| <a id="record-s41"></a>[S41](spec.md#story-s41) | [C 离线归来，其他成员已拒绝 C](../../docs/tailcat.md#s41) | [T11](issues/11-revoke.md) | 通过 | [T11 实测](issues/11-revoke.md#本次验证结果) 真实回环断联与可信证明分别显示资格未确认和已被移除。中英文三端均可本机退组。两种状态都能编辑，重启保留历史与原副本证明。 |
+| <a id="record-s42"></a>[S42](spec.md#story-s42) | [A 移除 C 后，B 只能联系 D](../../docs/tailcat.md#s42) | [T12](issues/12-roster-ack.md) | 通过 | [T12 实测](issues/12-roster-ack.md#本次验证结果) B 全局暂停时执行移除，D 独自转交原签名。重复代转不重复计数。尚在断开过程中时，即便拉取成功也保持待确认。 |
+| <a id="record-s43"></a>[S43](spec.md#story-s43) | [第 6 版移除 C₁，B 直接确认第 8 版（Q54）](../../docs/tailcat.md#s43) | [T12](issues/12-roster-ack.md) | 通过 | [T12 实测](issues/12-roster-ack.md#本次验证结果) 第 6、7 版分别移除，B 从第 4 版直达第 8 版。逐次显示已确认（第 8 版）。身份、延续或执行证明任缺一项都不计入。 |
+| <a id="record-s44"></a>[S44](spec.md#story-s44) | [名单多次变更并重启，旧邀请和兑换结果已过期（Q59）](../../docs/tailcat.md#s44) | [T12](issues/12-roster-ack.md) | 通过 | [T12 实测](issues/12-roster-ack.md#本次验证结果) 重启后清理过期邀请和兑换结果，仍能首次核验并去重。后续变更保留原事件身份和确认版本。真实回环复验历史、向量与来源。 |
+| <a id="record-s45"></a>[S45](spec.md#story-s45) | [B 暂停 C，随后暂停全部并重启](../../docs/tailcat.md#s45) | [T09](issues/09-pause.md) | 通过 | [T09 真实回环与三端双语](issues/09-pause.md#本次验证结果) B 暂停 C 时可经 A 收到 C 的修改。全局暂停并重启后仍从第 3 版更新到第 4 版，双向待办不变。两种解除顺序均保留另一层设置，恢复后 6 条待办和向量一致。[T11 实测](issues/11-revoke.md#本次验证结果)复验全局暂停时仍执行移除，恢复不重新授权。 |
 | <a id="record-s46"></a>[S46](spec.md#story-s46) | [B 暂停 C 后 C 换身份重新入组（Q47）](../../docs/tailcat.md#s46) | [T14](issues/14-replace-member.md) | 待验 | — |
 | <a id="record-s47"></a>[S47](spec.md#story-s47) | [带旧账号和 IP 的副本升级，随后在线、离线各写一条操作](../../docs/tailcat.md#s47) | [T08](issues/08-origin-info.md) | 已通过（合成与本机范围） | [T08 本机实测](issues/08-origin-info.md#本次验证结果) 合成旧账号与地址转交后保持原样。离线创建、待批期间刷新地址后编辑，获批同步和重启后两条历史一致。真机跨网切换由 T10 复验。 |
 | <a id="record-s48"></a>[S48](spec.md#story-s48) | [两个常驻实例均有地址、仅一个可用或均不可用（Q46）](../../docs/tailcat.md#s48) | [T08](issues/08-origin-info.md) | 已通过（合成与本机范围） | [T08 地址分类](issues/08-origin-info.md#来源与入口) 合成四种可用组合，回环实测无监听和两个常驻监听。临时窗口与客户端未替换常驻 IP。 |

@@ -2,7 +2,6 @@ package group
 
 import (
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -108,7 +107,7 @@ func (s *Store) FinishNearby(a *JoinAttempt, err error) {
 	s.closeWindow()
 	s.joining = nil
 	switch err {
-	case ErrSourceConflict, ErrResultProof, ErrSave, ErrUnavailable, ErrInviteOffline, ErrWindow:
+	case ErrReplaceRequired, ErrWrongGroup, ErrReplicaProof, ErrSourceConflict, ErrResultProof, ErrSave, ErrUnavailable, ErrInviteOffline, ErrWindow:
 		s.nearbyError = err.Error()
 	}
 }
@@ -236,7 +235,7 @@ func (s *Store) RedeemWindow(id, request string, req JoinRequest) (JoinResult, e
 	if err != nil {
 		return JoinResult{}, ErrWindow
 	}
-	if !w.Approved || w.Request != request || w.digest != nearbyHash("join", req) || !opstore.ValidNode(req.Node) ||
+	if !w.Approved || w.Request != request || w.digest != nearbyHash("join", req.application()) || !opstore.ValidNode(req.Node) ||
 		!validPublic(req.MemberID) || !validPublic(req.Proof) || req.MemberID == req.Proof || req.Sync == nil || !validSyncInfo(*req.Sync) {
 		return JoinResult{}, ErrWindow
 	}
@@ -256,32 +255,25 @@ func (s *Store) StartNearby(id, peer string) (*JoinAttempt, <-chan struct{}, err
 	if !validID(id) || !validPublic(peer) {
 		return nil, nil, ErrWindow
 	}
-	if r != nil && r.Format != standalone {
-		return nil, nil, ErrAlreadyGrouped
-	}
-	if s.currentWindow() != nil || s.joining != nil || r != nil && r.Delivery != nil {
+	if s.currentWindow() != nil || s.joining != nil {
 		return nil, nil, ErrWindowBusy
 	}
-	first := r == nil
-	if first {
-		r = &record{Format: standalone, proofSeed: make([]byte, ed25519.SeedSize)}
-		rand.Read(r.proofSeed)
+	if err := r.canApply(); err != nil {
+		return nil, nil, err
 	}
-	r.MemberSeed = make([]byte, ed25519.SeedSize)
-	rand.Read(r.MemberSeed)
-	r.Delivery = &delivery{Sync: s.syncInfo}
-	a := &JoinAttempt{local: r, node: s.node, windowID: id}
+	first := r == nil
+	a := &JoinAttempt{local: s.newAttempt(r), node: s.node, windowID: id}
 	s.joining = a
 	s.nearbyError = ""
 	w := &window{Nearby: Nearby{ID: id, ExpiresAt: s.now().Add(WindowTTL)}, peer: peer, attempt: a, first: first, done: make(chan struct{})}
-	w.digest = nearbyHash("join", a.Request())
+	w.digest = nearbyHash("join", a.Request().application())
 	s.window = w
 	return a, w.done, nil
 }
 
 func (a *JoinAttempt) RequestID() string  { return a.local.Delivery.InvitationID }
 func (a *JoinAttempt) WindowID() string   { return a.windowID }
-func (a *JoinAttempt) Digest() string     { return nearbyHash("join", a.Request()) }
+func (a *JoinAttempt) Digest() string     { return nearbyHash("join", a.Request().application()) }
 func (a *JoinAttempt) Commitment() string { return nearbyHash("commit", a.Digest()) }
 
 func (s *Store) ShowCode(a *JoinAttempt, reply ChallengeReply) error {
@@ -313,12 +305,15 @@ func (s *Store) PrepareNearby(a *JoinAttempt, proposal Proposal) error {
 		!strings.HasPrefix(proposal.Issuer, "tailcat:") || !validIssuer(proposal.Issuer) {
 		return ErrResultProof
 	}
-	if v.hasSource(s.node) {
-		return ErrSourceConflict
-	}
 	old, err := s.read()
-	if err != nil || (old == nil) != w.first || old != nil && (old.Format != standalone || old.Delivery != nil || keyID(old.proofSeed) != a.Request().Proof) {
+	if err != nil || (old == nil) != w.first || old != nil && keyID(old.proofSeed) != a.Request().Proof {
 		return ErrUnavailable
+	}
+	if err := old.checkProposal(s.node, v); err != nil {
+		return err
+	}
+	if old.returning() {
+		a.local.Previous = old
 	}
 	r := a.local
 	r.Roster, r.Signature = v, proposal.Signature

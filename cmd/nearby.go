@@ -77,10 +77,12 @@ func runNearby(cl *apiclient.Client, g group.Status, action string, in io.Reader
 	case g.CanInvite():
 		fmt.Fprintln(out, i18n.T("group.mergeWarning"))
 		g, err = cl.OpenNearby(g)
-	case g.State != group.Independent || g.PreviousGroup:
-		return errors.New(i18n.T("api.group_already_grouped"))
 	case g.PendingJoin != "":
 		return errors.New(i18n.T("api.group_join_pending"))
+	case g.RejoinBlocked:
+		return errors.New(i18n.T("api.source_conflict"))
+	case !g.CanPair():
+		return errors.New(i18n.T("api.group_already_grouped"))
 	default:
 		ids, scanErr := cl.BrowseNearby()
 		if scanErr != nil {

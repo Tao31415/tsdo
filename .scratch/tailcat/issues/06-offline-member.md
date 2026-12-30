@@ -54,7 +54,7 @@ git diff --check
 | --- | --- |
 | [S36 首次互联](../../../cmd/offline_member_test.go) · `TestTailcatOfflineAdmin` | A 与 B 入组后 B 停服。A 通过普通邀请接纳空目录 C，名单从第 2 版升到第 3 版。停止 A 和 C，重启 B 仍为原第 2 版。B 写入一条待办。C 启动后双方自动补齐，B 保留原身份并采用第 3 版。此时 3 名成员只有 B 写过操作。 |
 | [S36 读权限](../../../internal/netx/offline_member_test.go) · `TestTailcatFirstContact` | 关闭外拨循环，保留真实服务。异组、名单签名错误、验证连接身份错配、用旧名单声称 C 已获准，核验均返回 403。每次都另测同步连接不可读，两份名单和两个快照不变。提交合法版本后收到无内容的名单变更通知，重新读盘为第 3 版，C 首次可读 B 的两条操作。持真实第 2 版证明的旧成员只能取得当前名单，不能回退或据此直读。 |
-| [S02 双向离线编辑](../../../cmd/offline_member_test.go) · `TestTailcatOfflineAdmin` 后半段 | A 保持停服。B、C 分别在对方离线时写入，重开目录自动补齐为 3 条待办。B、C 序号分别为 3 和 1，来源、清单、待办及名单一致。均为普通成员，签发和取消邀请被拒，批准与移除入口尚未开放，拒绝后名单未变。T07 与 T11 开放相应操作时复测拒绝。 |
+| [S02 双向离线编辑](../../../cmd/offline_member_test.go) · `TestTailcatOfflineAdmin` 后半段 | A 保持停服。B、C 分别在对方离线时写入，重开目录自动补齐为 3 条待办。B、C 序号分别为 3 和 1，来源、清单、待办及名单一致。均为普通成员，签发和取消邀请被拒，批准与移除入口尚未开放，拒绝后名单未变。T07 已复验审批，[T11 实测](11-revoke.md#本次验证结果)已复验普通成员无移除权。 |
 | [S27 升级和空目录](../../../cmd/offline_member_test.go) · `TestTailcatUpgradeAndRelay` | 旧来源号和已有序号保留。空目录配对后取得 1,003 条从未直连来源的历史和升级副本的 2 条记录。重开目录按条比较来源、旧账号、地址和操作，重复接收新增 0 条。这个历史来源未获成员资格。 |
 | [S27 单向拉取与转交](../../../internal/netx/offline_member_test.go) · `TestTailcatRelayMultiPage` | 周期设为 1 小时，只启用 B 外拨，B 补齐 A 的 1,003 条操作。停止 B 外拨，A 接纳 C 后关闭隧道。只有空目录 C 外拨，从 B 取到全部 1,003 条，每批上限 500。C 把末尾 5 条转交回 B，新增 0 条。再混入一条内容冲突的旧操作，返回 409，排在前面的合法新操作也未写入。 |
 | [S27 两个活跃副本复用来源](../../../cmd/offline_member_test.go) · `TestTailcatDuplicateOrigin` | 两个独立目录仅用同一合成来源号，各自生成不同待办，向量相同。加入返回 409 `source_conflict`，无未决申请、无合并，双方可继续本地编辑。空目录仍能兑换原邀请。[签发端复核](../../../internal/group/invite_test.go)同样拒绝且不消耗邀请。 |

@@ -78,7 +78,7 @@ func (s *Store) SetSyncInfo(info SyncInfo) error {
 	if err != nil || !validSyncInfo(info) {
 		return ErrUnavailable
 	}
-	if r != nil && (r.Format == 2 && r.Sync[keyID(r.MemberSeed)] != info ||
+	if r != nil && (r.status().State == Active && r.Format == 2 && r.Sync[keyID(r.MemberSeed)] != info ||
 		r.Delivery != nil && r.Delivery.Sync != nil && *r.Delivery.Sync != info) {
 		return ErrUnavailable
 	}
@@ -122,12 +122,13 @@ func (s *Store) Network() Network {
 }
 
 func (s *Store) connected(r *record) bool {
-	return r != nil && r.Format == 2 && len(r.EndSignature) == 0 && s.syncInfo != nil && r.Sync[keyID(r.MemberSeed)] == *s.syncInfo
+	return r != nil && r.Format == 2 && len(r.LeaveSignature) == 0 && r.Revocation == nil && len(r.EndSignature) == 0 && s.syncInfo != nil && r.Sync[keyID(r.MemberSeed)] == *s.syncInfo
 }
 
 // Presentation binds both client keys to the exact member, recipient,
 // challenge and administrator-signed directory, separately for each direction.
 type Presentation struct {
+	Acks      []removalAck        `json:"removal_acks,omitempty"`
 	Roster    Roster              `json:"roster"`
 	Signature []byte              `json:"signature"`
 	Sync      map[string]SyncInfo `json:"sync"`
@@ -149,16 +150,20 @@ func (s *Store) Present(remote, verifyKey, syncKey, challenge string) (Presentat
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.read()
-	if err != nil || !s.connected(r) || r.Sync[remote].Port == 0 || remote == keyID(r.MemberSeed) || !validID(challenge) {
+	if err != nil || !s.connected(r) || remote == keyID(r.MemberSeed) || r.Sync[remote].Port == 0 || !validID(challenge) {
 		return Presentation{}, ErrUnavailable
 	}
-	p := Presentation{Roster: r.Roster, Signature: r.Signature, Sync: r.Sync, From: keyID(r.MemberSeed), To: remote,
+	self := keyID(r.MemberSeed)
+	if err := s.acknowledge(r, self); err != nil {
+		return Presentation{}, err
+	}
+	p := Presentation{Acks: r.Acks, Roster: r.Roster, Signature: r.Signature, Sync: r.Sync, From: self, To: remote,
 		VerifyKey: verifyKey, SyncKey: syncKey, Challenge: challenge, Nonce: nonce()}
 	p.Proof = ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), p.message())
 	return p, nil
 }
 
-// OnAdvance registers a local notification for a durably adopted peer roster.
+// OnAdvance reports a durably adopted roster or new removal receipts.
 // The callback runs after the membership lock has been released.
 func (s *Store) OnAdvance(fn func()) {
 	s.mu.Lock()
@@ -167,13 +172,23 @@ func (s *Store) OnAdvance(fn func()) {
 }
 
 // Accept verifies against the locally trusted administrator, never a key
-// chosen by the sender. Only additive extensions are implemented. A verified
-// older peer can learn our newer roster, but gets no grant until it retries.
+// chosen by the sender. Only a still-current peer can learn our newer
+// roster. It must then retry verification before receiving a grant.
 func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, error) {
 	s.mu.Lock()
 	var notify func()
+	var disconnect func(string)
+	var removed []Removal
 	defer func() {
 		s.mu.Unlock()
+		if disconnect != nil {
+			for _, x := range removed {
+				disconnect(x.MemberID)
+			}
+			s.mu.Lock()
+			s.applying--
+			s.mu.Unlock()
+		}
 		if notify != nil {
 			notify()
 		}
@@ -189,7 +204,7 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 	// Local delivery receipts may be newer than a stale peer's presentation.
 	// Validate the offered roster independently, retaining our own receipts
 	// on every durable advance.
-	next.Results = nil
+	next.Results, next.Acks = nil, nil
 	next.Roster, next.Signature, next.Sync = p.Roster, p.Signature, p.Sync
 	if next.Delivery != nil {
 		next.signLocal(s.node)
@@ -197,20 +212,41 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 	if !next.valid(s.node) || !s.connected(&next) {
 		return "", ErrResultProof
 	}
-	if !bytes.Equal(r.Signature, next.Signature) {
+	advance := !bytes.Equal(r.Signature, next.Signature)
+	if advance {
 		lo, hi := r.Roster, p.Roster
 		if lo.Version > hi.Version {
 			lo, hi = hi, lo
 		}
-		if len(hi.Members) <= len(lo.Members) || hi.Version-lo.Version != uint64(len(hi.Members)-len(lo.Members)) || hi.Node != lo.Node || hi.Proof != lo.Proof ||
-			!slices.Equal(lo.Members, hi.Members[:len(lo.Members)]) {
+		if !hi.extends(lo) {
 			return "", ErrResultProof
 		}
 		if p.Roster.Version < r.Roster.Version {
+			if x := r.Roster.removal(p.From); x != nil {
+				return "", x
+			}
 			return "", nil
 		}
-		next.Results = r.Results
-		if s.write(&next, false) != nil {
+		removed = hi.Removals[len(lo.Removals):]
+	}
+	next.Results, next.Acks = r.Results, r.Acks
+	for _, x := range removed {
+		next.dropAcks(x.MemberID)
+	}
+	if next.mergeAcks(p.Acks) || advance {
+		err = s.write(&next, false)
+		if len(removed) > 0 && s.onDisconnect != nil {
+			disconnect = s.onDisconnect
+			s.applying++
+		}
+		for _, x := range removed {
+			for t := range s.transfers {
+				if t.member == x.MemberID {
+					t.cancel()
+				}
+			}
+		}
+		if err != nil {
 			return "", ErrSave
 		}
 		notify = s.onAdvance

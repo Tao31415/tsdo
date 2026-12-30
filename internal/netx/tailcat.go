@@ -59,8 +59,60 @@ func NewTailcat(ctx context.Context, cfg TailcatConfig) *TailcatNet {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	n := &TailcatNet{ctx: ctx, stop: stop, seen: make(map[string]selection), cfg: cfg, clients: make(map[string]*link), gate: gate{groups: cfg.Groups}}
+	if cfg.Groups != nil {
+		cfg.Groups.OnDisconnect(n.disconnect)
+	}
 	n.refreshInfoLocked()
 	return n
+}
+
+func (n *TailcatNet) disconnect(member string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.closed {
+		return
+	}
+	in := n.gate.disconnect(member)
+	var out []*link
+	for host, c := range n.clients {
+		if member == "" || c.peer.MemberID == member {
+			delete(n.clients, host)
+			out = append(out, c)
+		}
+	}
+	n.retire(in, out)
+	if member == "" {
+		n.closeServices()
+	}
+}
+
+// A WireGuard shutdown drops even the TCP FIN. Revoke grants, interrupt HTTP
+// and detach links immediately, then allow the stack to send its close packets
+// before discarding the routes. Never hold up the roster change for this.
+func (n *TailcatNet) retire(in []inbound, out []*link) {
+	if len(in)+len(out) == 0 {
+		return
+	}
+	for _, c := range out {
+		c.sync.interrupt()
+		c.verify.interrupt()
+	}
+	n.windows.Go(func() {
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-n.ctx.Done():
+		}
+		for _, c := range out {
+			c.close()
+		}
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		for _, p := range in {
+			if n.syncService != nil && n.syncService.server == p.server && !n.gate.allowed(p.key) {
+				p.server.DisconnectClient(p.key)
+			}
+		}
+	})
 }
 
 // Bind is called once before handing the transport to the engine or local API.
@@ -78,6 +130,9 @@ func (n *TailcatNet) listen(ctx context.Context, d *diskState, k serviceKey, por
 	h := &http.Server{Handler: handler(srv), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 30 * time.Second,
 		MaxHeaderBytes: 16 << 10, ErrorLog: logger.StdLogger(logger.Discard),
 		BaseContext: func(net.Listener) context.Context { return n.ctx }}
+	if k.Key.Public() == d.Sync.Key.Public() || k.Key.Public() == d.Verify.Key.Public() {
+		n.gate.track(h, srv, k.Key.Public() == d.Sync.Key.Public())
+	}
 	s := &service{server: srv, http: h, addr: string(srv.TailcatAddr())}
 	go h.Serve(ln)
 	return s, nil
@@ -94,11 +149,14 @@ func (n *TailcatNet) closeServices() {
 	n.refreshInfoLocked()
 }
 
-func (n *TailcatNet) ensure(ctx context.Context) error {
+func (n *TailcatNet) ensure(ctx context.Context, pairing bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed || n.ctx.Err() != nil || n.cfg.SyncPort < 1 || n.cfg.SyncPort > 65535 {
 		return errIdentity
+	}
+	if g := n.cfg.Groups.Status(); g.State == group.Unavailable || !pairing && g.State != group.Active {
+		return group.ErrUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
@@ -160,7 +218,7 @@ func (n *TailcatNet) ensureIssuer(ctx context.Context, d *diskState) error {
 // Pairing starts the private endpoints for a local invitation or application.
 // All failures crossing the API boundary are stable, non-secret error codes.
 func (n *TailcatNet) Pairing(ctx context.Context) (string, error) {
-	if err := n.ensure(ctx); err != nil {
+	if err := n.ensure(ctx, true); err != nil {
 		if errors.Is(err, group.ErrInviteOffline) {
 			return "", group.ErrInviteOffline
 		}
@@ -202,6 +260,16 @@ type tunnel struct {
 	cancel    context.CancelFunc
 }
 
+type tunnelConn struct {
+	net.Conn
+	unregister func() bool
+}
+
+func (c *tunnelConn) Close() error {
+	c.unregister()
+	return c.Conn.Close()
+}
+
 func newTunnel(addr string, k key.NodePrivate, port uint16) *tunnel {
 	c := &tailcat.Client{Server: tailcat.Addr(addr), Key: k, Logf: logger.Discard}
 	lifetime, stop := context.WithCancel(context.Background())
@@ -216,14 +284,19 @@ func newTunnel(addr string, k key.NodePrivate, port uint16) *tunnel {
 			if err != nil {
 				return nil, &net.OpError{Op: "dial", Net: "tailcat", Err: errOffline}
 			}
-			return conn, nil
+			// Also interrupt a verification request outside a transfer lease.
+			return &tunnelConn{conn, context.AfterFunc(lifetime, func() { conn.Close() })}, nil
 		}}
 	return &tunnel{c, tr, stop}
 }
 
-func (t *tunnel) close() {
+func (t *tunnel) interrupt() {
 	t.cancel()
 	t.transport.CloseIdleConnections()
+}
+
+func (t *tunnel) close() {
+	t.interrupt()
 	t.client.Close()
 }
 
@@ -259,11 +332,11 @@ func (n *TailcatNet) Peers(ctx context.Context) ([]Peer, error) {
 	if n.cfg.Groups.Status().State != group.Active {
 		return nil, nil
 	}
-	if err := n.ensure(ctx); err != nil {
+	if err := n.ensure(ctx, false); err != nil {
 		return nil, errOffline
 	}
-	snapshot := n.cfg.Groups.Network()
 	n.mu.Lock()
+	snapshot := n.cfg.Groups.Network()
 	defer n.mu.Unlock()
 	if n.closed {
 		return nil, errOffline
@@ -293,7 +366,7 @@ func (n *TailcatNet) Peers(ctx context.Context) ([]Peer, error) {
 	}
 	for host, c := range n.clients {
 		if !active[host] {
-			c.close()
+			n.retire(nil, []*link{c})
 			delete(n.clients, host)
 		}
 	}
@@ -302,15 +375,16 @@ func (n *TailcatNet) Peers(ctx context.Context) ([]Peer, error) {
 
 // Verification is deliberately independent of the data transfer lease.
 // Even two globally paused replicas can exchange newer signed rosters.
-func (n *TailcatNet) VerifyPeer(ctx context.Context, p Peer) {
+func (n *TailcatNet) VerifyPeer(ctx context.Context, p Peer) bool {
 	n.mu.Lock()
 	c := n.clients["peer-"+p.MemberID]
 	n.mu.Unlock()
 	if c != nil {
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		c.authorize(ctx, n.cfg.Groups, true)
+		return c.authorize(ctx, n.cfg.Groups, true)
 	}
+	return false
 }
 
 func (n *TailcatNet) SyncGroup() *group.Store { return n.cfg.Groups }

@@ -51,10 +51,11 @@ type PeerStatus struct {
 }
 
 type SyncStatus struct {
-	PausedAll bool         `json:"paused_all,omitempty"`
-	Node      string       `json:"node"`
-	Interval  string       `json:"interval"`
-	Peers     []PeerStatus `json:"peers"`
+	MembershipUnconfirmed bool         `json:"membership_unconfirmed,omitempty"`
+	PausedAll             bool         `json:"paused_all,omitempty"`
+	Node                  string       `json:"node"`
+	Interval              string       `json:"interval"`
+	Peers                 []PeerStatus `json:"peers"`
 }
 
 func (s SyncStatus) Online() int {
@@ -108,6 +109,7 @@ func (c *Client) do(method, path string, in, out any) error {
 			return fmt.Errorf("%s", i18n.T("cli.err.group"))
 		case "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
 			"group_invitation", "group_invitation_used", "group_invitation_expired", "group_invitation_cancelled",
+			"group_wrong_group", "group_replace_required", "group_replica_proof",
 			"group_invitation_offline", "group_already_grouped", "group_not_admin",
 			"group_join_pending", "group_join_changed", "group_result_gone", "group_result_proof":
 			return fmt.Errorf("%s", i18n.T("api."+msg))
@@ -260,6 +262,22 @@ func (c *Client) EndGroup(shown group.Status) (group.Status, error) {
 	var g group.Status
 	err := c.do(http.MethodPost, "/group/end", map[string]any{
 		"id": shown.ID, "version": shown.Version, "confirm": true,
+	}, &g)
+	return g, err
+}
+
+func (c *Client) LeaveGroup(shown group.Status) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/leave", map[string]any{
+		"id": shown.ID, "version": shown.Version, "member_id": shown.MemberID, "confirm": true,
+	}, &g)
+	return g, err
+}
+
+func (c *Client) RemoveMember(shown group.Status, target string) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/remove", map[string]any{
+		"id": shown.ID, "version": shown.Version, "target": target, "confirm": true,
 	}, &g)
 	return g, err
 }

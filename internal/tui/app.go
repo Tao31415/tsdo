@@ -194,7 +194,13 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if a.devices.view.ID == msg.view.ID && a.devices.memberLine < len(a.devices.view.Members) {
 			selected = a.devices.view.Members[a.devices.memberLine].ID
 		}
+		prev := a.devices
 		a.devices = devicePanel{view: msg.view, note: msg.note, err: msg.err, targets: msg.targets}
+		if prev.view.ID == msg.view.ID && prev.removalIndex > 0 && prev.removalIndex <= len(msg.view.Removals) {
+			a.devices.removalIndex = prev.removalIndex
+			last := len(msg.view.Removals[prev.removalIndex-1].Confirmations) - 1
+			a.devices.confirmationLine = min(prev.confirmationLine, max(0, last))
+		}
 		for i, m := range msg.view.Members {
 			if m.ID == selected {
 				a.devices.memberLine = i

@@ -6,7 +6,7 @@ The development build syncs paired replicas over Tailcat without a login.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Working tree · T09
+## Working tree · T13
 
 The development build runs offline on this machine. Before switching, stop
 the old daemon with its original binary. Use a separate loopback port for
@@ -74,6 +74,66 @@ default 8421) and relay region. `TSDO_TAILCAT_DERP_MAP_URL` selects a
 trusted map for first setup. Old peer host, port and prefix overrides
 have no effect. The tests use a private loopback DERP/STUN relay.
 Pre-T05 development groups without signed connection data remain local.
+
+<a id="remove-device"></a>
+
+**Remove a device.** On the administrator, run `tsdo devices` and check
+the member ID beside the intended device. Use a unique prefix of at least
+eight characters. Run `tsdo devices remove <member-id>` and confirm the
+displayed ID. In the TUI, press `v`, select the member with ↑/↓ and press
+`d`, then `y` to confirm or `n` to cancel. On the Web, choose **Add device**
+and **Remove** beside the member. A roster change invalidates a pending
+confirmation.
+
+Each replica cuts off direct access when it learns of the removal. Until
+then an offline member can still exchange edits with that device. Delivered
+history stays on every recipient. A remaining member may relay it later
+with its original source.
+
+<a id="roster-confirmations"></a>
+
+**Check removal progress.** On the administrator, run `tsdo devices` or
+open **Add device → Roster confirmations** on the Web. Expand an event to
+see the removed ID, the roster version and each remaining peer's response.
+In the TUI, press `v`, then `h`. Use ←/→ to change events, ↑/↓ to scroll
+members, `r` to refresh and Esc to return.
+
+If a peer goes straight from v5 to v8, **Confirmed (v8)** for a v6
+removal means the peer signed a receipt after applying that change in v8.
+Another member can relay the receipt even while todo sync is paused.
+**No confirmation received** leaves the outcome unknown. Online status and
+successful sync cannot confirm a removal. Each event tracks only peers
+who were members at the time and still have the same membership ID.
+
+**Leave on this device.** A failed connection shows **Membership unconfirmed**.
+Only a verified proof changes this to **Removed from the group**. In either
+case you can keep editing or run `tsdo devices leave`. In the TUI press
+`v`, then `l` and confirm. On the Web choose **Leave on this device**.
+Leaving stops all contact, including roster updates. It preserves your
+history and replica proof and leaves the administrator’s roster unchanged.
+
+<a id="rejoin"></a>
+
+**Rejoin the original group.** After leaving locally or receiving a verified
+removal, keep using the same state directory. Pairing again merges both
+histories, including edits, deletions and restorations made while apart.
+
+1. On the administrator, check `tsdo devices`. If the old ID is still listed,
+   an ordinary invitation cannot replace it. For now, explicitly
+   [remove that ID](#remove-device) before issuing a fresh invitation or
+   opening a [nearby window](#nearby-pairing).
+2. On the returning device, run `tsdo devices join` and paste the invitation
+   on standard input. In the TUI use `v`, then `j`. On the Web choose
+   **Rejoin the original group**. You can also pair nearby.
+3. Check the new member ID with `tsdo devices`. The source node and operation
+   sequence continue. Old roster confirmations stay with their original
+   signer. Check [pause settings](#pause-sync) if sync is still paused.
+
+If interrupted, use `tsdo devices recover`. Cancelling the request locally
+keeps the original group restriction. Ask the administrator to check for
+a registration before trying again. For a different group, a missing
+replica proof or a detected source conflict, **keep the original directory**
+and pair from a new empty directory with its own local port.
 
 <a id="pause-sync"></a>
 
@@ -163,7 +223,7 @@ Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
 and `install.sh --lite` for the smaller build. Downloads are verified with
 `checksums.txt` when available.
 
-To build the development version from source, see [T09](#working-tree--t09).
+To build the development version from source, see [T13](#working-tree--t13).
 
 ### Quick start
 

@@ -1,6 +1,6 @@
 # Sync protocol
 
-T09 exposes local UI and management routes on loopback. Paired devices
+T13 exposes local UI and management routes on loopback. Paired devices
 use [Tailcat](tailcat.md) with separate pairing, roster verification and
 replication services.
 
@@ -149,6 +149,77 @@ Read `GET /sync/status` for `member_id`, `node`, recent contact and
 `last_error`. The legacy `hostname` field still carries the source node ID.
 `/nodes` lists the latest metadata per origin, including indirect origins. `/origins` lists the selected operations with their historical metadata.
 
+## Device removal
+
+Only the instance-bound loopback API accepts these requests. Each field is
+required exactly once. The version and ID must match the displayed group.
+Both calls return the new local group view on success.
+
+- `POST /group/remove` accepts `id`, `version`, `target` (the full member ID)
+  and `confirm: true`. Only the administrator can remove another current
+  member. A new version invalidates previous invitations and closes the
+  pairing window. The administrator sees the latest `last_removal` version
+  and `members[].unconfirmed` for remaining peers admitted before that
+  removal until their [signed confirmations](#roster-confirmations) arrive.
+  A successful sync alone never clears this indication.
+- `POST /group/leave` accepts `id`, `version`, the local `member_id` and
+  `confirm: true`. An ordinary member or a removed device can leave.
+  The response reports `state: independent`, `left: true` and
+  `previous_group: true`. No roster change is sent to other devices.
+- Malformed or duplicate fields return 400. Stale, unauthorized or
+  unconfirmed actions return 409. An unverified local instance returns 412.
+
+Each signed roster retains ordered `removals`. A removal binds the group,
+the former member ID, node, replica proof, admission version and removal
+version. The administrator signs it separately so a former member can
+verify it without the current directory. Extension checks preserve all
+earlier removals, admission versions and unchanged member records. Skipped
+versions can include admissions and removals.
+
+A verified stale presentation from a removed peer receives HTTP 410 on
+`POST /verify` with only the signed removal. The recipient checks the
+trusted administrator, group, local member, node, replica proof and both
+versions before recording `state: removed`. HTTP status alone never revokes
+membership. Connection failure without verified contact can set
+`membership_unconfirmed` in `GET /sync/status`. Both states allow local edits.
+
+## Roster confirmations
+
+The administrator's local `GET /group` includes `removals` in ascending
+version order. Each event has the removal `version`, the removed
+`member_id` and an array of `confirmations`. Each entry names a peer
+by `member_id`. Its optional `version` is the roster the peer confirmed.
+An absent version means no verified response has arrived. The array
+excludes the administrator, later admissions and members who have since
+been removed. An empty array means there is nobody to wait for. The
+ordinary member view omits this history. The local API never returns the
+signed evidence, keys for proving replica identity or endpoint directory.
+
+Both directions of `POST /verify` may carry `removal_acks` inside the
+signed presentation. Each receipt carries the signer's `member_id`,
+the removal version `removal`, the applied roster `version` and an
+independent Ed25519 `signature`. The sender signs the presentation
+for the session. A relay preserves the member's original signature.
+
+1. Verify the sender and administrator, including the roster's extension
+   of the trusted history, before merging receipts. A stale peer must
+   retry with the current roster. A removed peer gets only its own proof.
+2. Reconstruct the ordered admissions and removals from that trusted
+   roster. Each admission contributes the member ID, source node and
+   replica proof. Each removal contributes the administrator's signature
+   over that exact event. The SHA-256 prefix through the applied version
+   commits to these changes even after later departures.
+3. Check the original member signature over the group ID, signer,
+   administrator's event signature, applied version and history prefix
+   in the `applied-removal` domain. Require admission before the event
+   and a version from the event through the latest trusted roster.
+   Ignore invalid or duplicate receipts. The first valid receipt for a
+   surviving identity and event determines its displayed version.
+4. Persist accepted receipts separately from expiring join results in
+   the group record. New evidence triggers a local `group` event even
+   when the roster version is unchanged. Receipt exchange also runs
+   under a sync pause and never changes the operation vector.
+
 ## Sync pauses
 
 Only the pinned local API accepts `POST /group/pause`. Send exactly four
@@ -184,7 +255,7 @@ the approved nearby redemption described in [Nearby pairing](#nearby-pairing). T
 
 | Request | Result |
 | --- | --- |
-| `GET /group` | 200 with state `independent`, `active` or `unavailable`. An ended group reports `previous_group: true`. An unresolved application exposes a public `pending_join` identifier. A joined device may report `ack_pending: true`. |
+| `GET /group` | 200 with state `independent`, `active`, `removed` or `unavailable`. An ended group reports `previous_group: true`. An unresolved application exposes a public `pending_join` identifier. A joined device may report `ack_pending: true`. |
 | `POST /group/create` with `{}` | 201 with a new group ID, roster version 1, role `admin`, the local member ID and one roster entry. Repeated creation returns 409. |
 | `POST /group/invite` with `{}` | 201 with an opaque five-minute invitation and a full merge warning. Only the current administrator can issue one. |
 | `POST /group/join` with `{"invitation":"…"}` | 201 after the issuer consumes the invitation and the joining replica verifies the signed roster. |
@@ -197,7 +268,7 @@ the approved nearby redemption described in [Nearby pairing](#nearby-pairing). T
 | `POST /group/end` with `{"id":"…","version":1,"confirm":true}` | 200 with independent status. Send the exact ID and version displayed before confirmation. Cancellation sends no request. |
 
 `POST /group/invite` returns a five-minute bearer token and a warning covering
-lists, todos, deletions, transfer history, machine information and the
+lists, todos, deletions, relayed history, edits made while apart, machine information and the
 irreversibility of delivered data. The token is signed by the current
 administrator and includes the private pairing address and roster commitments.
 The two permanent group addresses are released only after authorization. Only a hash, expiry
@@ -245,6 +316,42 @@ refresh hint. An asynchronous failure may set a local `nearby_error`.
    Issuing or cancelling an ordinary invitation leaves the window alone and
    vice versa. A new roster invalidates both kinds of old-version requests.
 
+## Rejoining the original group
+
+Both `POST /group/join` and approved nearby applications accept a locally
+departed or verifiably removed replica. The applicant verifies the original
+group ID and administrator, the extension of its last trusted roster, and the
+removal of its exact prior member ID. A locally held removal must match the
+one in that history. The check runs before sending a redemption.
+
+The two private redemption routes accept an additional `join.return_proof`
+for a returning replica. It is an Ed25519 signature by the original proof key
+over the domain-separated [rejoin message](../internal/group/rejoin.go).
+The message binds the group, roster version, invitation ID or nearby request
+nonce, source node, proof key, new membership key and service addresses.
+For nearby pairing the initial digest covers the application before attaching
+this signature. The issuer verifies both the digest and the signature at
+redemption. Public keys in a roster cannot substitute for the signature.
+
+The issuer checks active members and signed removals under the same lock as
+admission. An old member ID cannot be reused. An accepted return advances
+the roster once. The new ID starts without the old signer's confirmations.
+The original source and its operation sequence are unchanged. Local pauses
+remain bound to the replica proof.
+
+| Condition | Result |
+| --- | --- |
+| Matching current registration | `group_replace_required`. No automatic replacement or second registration. |
+| Different group or administrator | `group_wrong_group`. The original affiliation stays intact. |
+| Missing or invalid return signature, or unverifiable affiliation | `group_replica_proof`. No registration. Missing local key material gives `group_unavailable` and preserves the directory. |
+| Conflicting node and proof bindings or a known history fork | `source_conflict`. The local conflict record names the peer proof and stays out of invitations and rosters. A blocked returning device reports `rejoin_blocked: true`. |
+
+An uncertain rejoin keeps `previous_group: true` alongside `pending_join`.
+A definitive rejection or local cancellation restores the earlier
+disconnected state. Only a successful result commits the new membership.
+The administrator may need to remove a residual registration after
+cancellation or expiry. Full directory cloning remains unsupported.
+
 ## Result recovery
 
 The applicant persists the original roster and application keys before
@@ -256,17 +363,24 @@ attempt. An ambiguous response keeps the local state independent with
    public server identity survives restarts. Redirects are refused.
 2. Send `group_id`, `invitation_id`, `member_id`, `action` (`fetch` or `ack`)
    and a fresh `client_nonce` to `/group/result/challenge`. Verify the
-   issuer signature over the query, availability and server nonce against
+   issuer signature over the query, availability, optional `revoked` indication and server nonce against
    the original roster. An unavailable result cannot satisfy a fetch.
 3. Send `nonce`, `member` and `replica` to `/group/result`. The two signatures
    cover the same query and nonce. The nonce is single use, expires in one
    minute and cannot extend the result deadline. A fetch returns the original
    signed roster and directory, member ID, invitation ID, redemption time and issuer seal.
-   It cannot alter or advance the current roster.
+   The issuer attaches a separately signed `removed` proof if this identity
+   has since been removed. The original receipt seal and deadline stay
+   unchanged. A signed `revoked` indication requires the proof. The recipient
+   stores the verified removal with the receipt in one write, without
+   enabling sync.
 4. After verifying and saving membership, the applicant uses a fresh
    challenge for `ack`. Lost confirmation leaves `ack_pending`. A signed
    response that the result is already gone completes an acknowledgment
-   retry. Confirmation and expiry both leave registration intact.
+   retry. An acknowledgment normally returns 204. If the identity was
+   removed, a 200 response carries the removal proof, which also applies
+   during an acknowledgment-only retry. Confirmation and expiry leave
+   the current roster unchanged.
 
 The retention deadline is exactly 24 hours from successful redemption.
 Restart and fetch never extend it. The issuer checks the deadline again
@@ -335,9 +449,9 @@ replica. Keep its original files.
 The [verification exchange](../internal/netx/verify.go) binds both client
 keys, group, sender, recipient, roster and challenge. The recipient checks
 the actual verification tunnel key and signs a reply bound to the sender’s
-nonce. A verified older version can receive the current roster, then must
-repeat verification. Same-version conflicts and changes other than additions
-are refused. Grants expire after one minute and are checked on every
+nonce. A still-authorized peer with an older version receives the current
+roster and must repeat verification. Same-version conflicts and invalid
+extensions are refused. See [device removal](#device-removal). Grants expire after one minute and are checked on every
 request, including reused connections. The client rechecks after 30 seconds
 or a failed connection. Restart clears grants. The `node` in pull and push
 identifies the connected member. An operation or range may name a different

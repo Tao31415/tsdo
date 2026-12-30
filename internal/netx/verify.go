@@ -31,10 +31,11 @@ type grant struct {
 // A grant is in-memory, keyed by the authenticated sync client, and scoped
 // to one exact trusted roster. Re-read that roster even on existing TCP flows.
 type gate struct {
-	groups  *group.Store
-	mu      sync.Mutex
-	pending map[key.NodePublic]challenge
-	grants  map[string]grant
+	groups      *group.Store
+	mu          sync.Mutex
+	pending     map[key.NodePublic]challenge
+	grants      map[string]grant
+	connections map[net.Conn]inbound
 }
 
 type authenticatedPeer struct{}
@@ -142,9 +143,15 @@ func (g *gate) consume(k key.NodePublic) string {
 	return c.nonce
 }
 
-func (g *gate) grant(p group.Presentation, revision string) bool {
+func (g *gate) grant(r *http.Request, p group.Presentation, revision string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.groups.Network().Revision != revision {
+		return false
+	}
+	if c, ok := r.Context().Value(verifiedConn{}).(net.Conn); ok {
+		g.connections[c] = inbound{member: p.From}
+	}
 	if g.grants == nil {
 		g.grants = map[string]grant{}
 	}
@@ -188,12 +195,18 @@ func (g *gate) verifyHandler(s *tailcat.Server) http.Handler {
 			return
 		}
 		rev, err := g.groups.Accept(p, k.UntypedHexString(), g.consume(k))
+		if x, ok := err.(*group.Removal); ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusGone)
+			json.NewEncoder(w).Encode(x)
+			return
+		}
 		if err != nil {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		reply, err := g.groups.Present(p.From, p.VerifyKey, p.SyncKey, p.Nonce)
-		if err != nil || rev != "" && !g.grant(p, rev) {
+		if err != nil || rev != "" && !g.grant(r, p, rev) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -204,8 +217,12 @@ func (g *gate) verifyHandler(s *tailcat.Server) http.Handler {
 }
 
 func decodePresentation(r io.Reader, p *group.Presentation) bool {
-	data, err := io.ReadAll(io.LimitReader(r, 1<<20))
-	if err != nil || len(data) >= 1<<20 || json.Unmarshal(data, p) != nil {
+	return decodeCanonical(r, p, 1<<20)
+}
+
+func decodeCanonical(r io.Reader, p any, limit int64) bool {
+	data, err := io.ReadAll(io.LimitReader(r, limit))
+	if err != nil || int64(len(data)) >= limit || json.Unmarshal(data, p) != nil {
 		return false
 	}
 	canonical, _ := json.Marshal(p)
@@ -273,6 +290,15 @@ func (l *link) exchange(ctx context.Context, groups *group.Store) (string, error
 		return "", errOffline
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusGone {
+		var x group.Removal
+		if decodeCanonical(resp.Body, &x, 2048) {
+			if err := groups.AcceptRemoval(x); err != nil {
+				return "", err
+			}
+		}
+		return "", errOffline
+	}
 	var answer group.Presentation
 	if resp.StatusCode != 200 || !decodePresentation(resp.Body, &answer) || answer.From != l.peer.MemberID || answer.SyncKey != syncKey {
 		return "", errOffline
@@ -282,4 +308,72 @@ func (l *link) exchange(ctx context.Context, groups *group.Store) (string, error
 		return "", err
 	}
 	return rev, nil
+}
+
+// Keep idle TCP connections identifiable even after grants expire. The
+// verification listener can accept a fresh challenge for a removal proof.
+type verifiedConn struct{}
+type inbound struct {
+	member string
+	server *tailcat.Server
+	key    key.NodePublic
+}
+
+func (g *gate) track(h *http.Server, srv *tailcat.Server, data bool) {
+	g.mu.Lock()
+	if g.connections == nil {
+		g.connections = make(map[net.Conn]inbound)
+	}
+	g.mu.Unlock()
+	h.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		if !data {
+			return context.WithValue(ctx, verifiedConn{}, c)
+		}
+		k, ok := srv.PeerKey(c.RemoteAddr())
+		g.mu.Lock()
+		auth, granted := g.grants[k.UntypedHexString()]
+		if ok && granted {
+			g.connections[c] = inbound{auth.member, srv, k}
+		}
+		g.mu.Unlock()
+		if !ok || !granted {
+			c.Close()
+		}
+		return ctx
+	}
+	h.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateClosed || state == http.StateHijacked {
+			g.mu.Lock()
+			delete(g.connections, c)
+			g.mu.Unlock()
+		}
+	}
+}
+
+func (g *gate) disconnect(member string) []inbound {
+	g.mu.Lock()
+	for k, auth := range g.grants {
+		if member == "" || member == auth.member {
+			delete(g.grants, k)
+		}
+	}
+	if member == "" {
+		clear(g.pending)
+	}
+	closing := make(map[net.Conn]inbound)
+	for c, peer := range g.connections {
+		if member == "" || member == peer.member {
+			closing[c] = peer
+			delete(g.connections, c)
+		}
+	}
+	g.mu.Unlock()
+	var dropped []inbound
+	for c, peer := range closing {
+		c.Close()
+		if peer.server != nil {
+			dropped = append(dropped, peer)
+		}
+	}
+	return dropped
 }

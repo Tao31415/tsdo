@@ -34,7 +34,11 @@ func (e *Engine) HandlePush(w http.ResponseWriter, r *http.Request) {
 	if !e.allow(w, p, req.Node) || !e.checkHistory(w, p, e.diverged(beforeBatch(req.Ops), req.Prefixes)) {
 		return
 	}
-	res := e.merge(p, req.Ops)
+	res, ok := e.merge(r.Context(), p, req.Ops)
+	if !ok {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
 	if res.Conflict {
 		http.Error(w, errConflict.Error(), http.StatusConflict)
 		return

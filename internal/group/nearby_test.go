@@ -16,25 +16,28 @@ import (
 	"tailscale.com/types/key"
 )
 
+func testEndpoint() string {
+	ci := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()}, PresharedKey: tailcat.NewPresharedKey(),
+		Region: []*tailcfg.DERPRegion{{RegionID: 1, Nodes: []*tailcfg.DERPNode{{HostName: "127.0.0.1"}}}}}
+	return string(ci.Addr())
+}
+
+func testReplica(t *testing.T, node string, now *time.Time) *Store {
+	t.Helper()
+	s := NewWithClock(t.TempDir(), node, func() time.Time { return *now })
+	if err := s.SetSyncInfo(SyncInfo{testEndpoint(), testEndpoint(), 8421}); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func pairingFixture(t *testing.T, now *time.Time) (*Store, *Store, string, string) {
 	t.Helper()
-	addr := func() string {
-		ci := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: key.NewNode().Public()}, PresharedKey: tailcat.NewPresharedKey(),
-			Region: []*tailcfg.DERPRegion{{RegionID: 1, Nodes: []*tailcfg.DERPNode{{HostName: "127.0.0.1"}}}}}
-		return string(ci.Addr())
-	}
-	replica := func(node string) *Store {
-		s := NewWithClock(t.TempDir(), node, func() time.Time { return *now })
-		if err := s.SetSyncInfo(SyncInfo{addr(), addr(), 8421}); err != nil {
-			t.Fatal(err)
-		}
-		return s
-	}
-	a, b := replica("admin"), replica("applicant")
+	a, b := testReplica(t, "admin", now), testReplica(t, "applicant", now)
 	if _, err := a.Create(); err != nil {
 		t.Fatal(err)
 	}
-	return a, b, "tailcat:" + addr(), key.NewNode().Public().UntypedHexString()
+	return a, b, "tailcat:" + testEndpoint(), key.NewNode().Public().UntypedHexString()
 }
 
 func TestNearbyBindingAndDeadline(t *testing.T) {

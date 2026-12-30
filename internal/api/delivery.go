@@ -103,7 +103,7 @@ func (a *API) exchange(ctx context.Context, attempt *group.JoinAttempt, token st
 			// discard this attempt. A truncated 200 can follow a commit.
 			switch err {
 			case nil:
-			case group.ErrWindow, group.ErrSourceConflict, group.ErrInvite, group.ErrInviteCancelled, group.ErrInviteUsed, group.ErrInviteExpired, group.ErrInviteOffline:
+			case group.ErrWindow, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteCancelled, group.ErrInviteUsed, group.ErrInviteExpired, group.ErrInviteOffline:
 				if saveErr := a.groups.RejectJoin(attempt); saveErr != nil {
 					return view, saveErr
 				}
@@ -111,7 +111,7 @@ func (a *API) exchange(ctx context.Context, attempt *group.JoinAttempt, token st
 			default:
 				return view, group.ErrJoinPending
 			}
-		} else if err = retrieve(ctx, client, base, attempt, &result); err != nil {
+		} else if err = a.retrieve(ctx, client, base, attempt, &result); err != nil {
 			return view, err
 		}
 		view, err = a.groups.CommitJoin(attempt, result)
@@ -121,9 +121,9 @@ func (a *API) exchange(ctx context.Context, attempt *group.JoinAttempt, token st
 	}
 	// Do not acknowledge until local membership is durable. If the final
 	// exchange is lost, show the saved membership and offer an ack-only retry.
-	if err = retrieve(ctx, client, base, attempt, nil); err != nil {
+	if err = a.retrieve(ctx, client, base, attempt, nil); err != nil {
 		if joining {
-			return view, nil
+			return a.groups.Status(), nil
 		}
 		return view, err
 	}
@@ -138,7 +138,7 @@ var pairingClient = &http.Client{
 // The original instance prefix is never rebound for redemption. Only the
 // result protocol may contact a restarted issuer at the saved loopback port.
 // Authenticate the new instance's challenge with the original roster key.
-func retrieve(ctx context.Context, client *http.Client, base string, a *group.JoinAttempt, out *group.JoinResult) error {
+func (api *API) retrieve(ctx context.Context, client *http.Client, base string, a *group.JoinAttempt, out *group.JoinResult) error {
 	if client == pairingClient {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Origin()+"/local/instance", nil)
 		if err != nil {
@@ -173,10 +173,32 @@ func retrieve(ctx context.Context, client *http.Client, base string, a *group.Jo
 		}
 		return err
 	}
+	// The signed challenge binds whether a removal was already known.
+	// A removal between challenge and delivery can also be included.
 	if out == nil {
-		return callback(ctx, client, base+"/group/result", proof, nil)
+		var ack resultAck
+		if err := callback(ctx, client, base+"/group/result", proof, &ack); err != nil {
+			return err
+		}
+		if ack.Removed != nil {
+			return api.groups.AcceptRemoval(*ack.Removed)
+		}
+		if c.Revoked {
+			return group.ErrResultProof
+		}
+		return nil
 	}
-	return callback(ctx, client, base+"/group/result", proof, out)
+	if err := callback(ctx, client, base+"/group/result", proof, out); err != nil {
+		return err
+	}
+	if c.Revoked && out.Removed == nil {
+		return group.ErrResultProof
+	}
+	return nil
+}
+
+type resultAck struct {
+	Removed *group.Removal `json:"removed"`
 }
 
 func callback(ctx context.Context, client *http.Client, url string, body, out any) error {
@@ -200,19 +222,20 @@ func callback(ctx context.Context, client *http.Client, url string, body, out an
 	}
 	if resp.StatusCode == http.StatusConflict {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 128))
-		for _, known := range []error{group.ErrWindow, group.ErrWindowBusy, group.ErrSourceConflict, group.ErrInvite, group.ErrInviteUsed, group.ErrInviteExpired,
+		for _, known := range []error{group.ErrWindow, group.ErrWindowBusy, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteUsed, group.ErrInviteExpired,
 			group.ErrInviteCancelled, group.ErrResultGone, group.ErrResultProof} {
 			if strings.TrimSpace(string(b)) == known.Error() {
 				return known
 			}
 		}
 	}
-	if out == nil && resp.StatusCode == http.StatusNoContent {
+	ack, isAck := out.(*resultAck)
+	if resp.StatusCode == http.StatusNoContent && isAck {
 		return nil
 	}
 	if out != nil && resp.StatusCode == http.StatusOK {
 		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		if err == nil && json.Unmarshal(data, out) == nil {
+		if err == nil && json.Unmarshal(data, out) == nil && (!isAck || ack.Removed != nil) {
 			return nil
 		}
 	}

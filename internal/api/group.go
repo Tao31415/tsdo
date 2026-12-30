@@ -13,6 +13,26 @@ import (
 
 func (a *API) groupRoutes(mux *http.ServeMux) {
 	a.nearbyLocal(mux)
+	mux.HandleFunc("POST /group/leave", func(w http.ResponseWriter, r *http.Request) {
+		var id, member string
+		var version uint64
+		var confirm bool
+		if !groupRequest(w, r, map[string]any{"id": &id, "version": &version, "member_id": &member, "confirm": &confirm}) {
+			return
+		}
+		view, err := a.groups.Leave(id, version, member, confirm)
+		a.groupResult(w, http.StatusOK, view, err)
+	})
+	mux.HandleFunc("POST /group/remove", func(w http.ResponseWriter, r *http.Request) {
+		var id, target string
+		var version uint64
+		var confirm bool
+		if !groupRequest(w, r, map[string]any{"id": &id, "version": &version, "target": &target, "confirm": &confirm}) {
+			return
+		}
+		view, err := a.groups.Remove(id, version, target, confirm)
+		a.groupResult(w, http.StatusOK, view, err)
+	})
 	mux.HandleFunc("GET /group", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, a.groups.Status())
 	})

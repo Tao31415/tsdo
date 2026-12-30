@@ -172,3 +172,16 @@ func (s *Store) BeginTransfer(ctx context.Context, member string) (context.Conte
 	}
 	return nil, nil, ErrChanged
 }
+
+// CommitTransfer orders the final local write against pause, removal and
+// leave. No network work may run here. A response queued behind another
+// merge can have lost its lease after it was decoded.
+func (s *Store) CommitTransfer(ctx context.Context, apply func()) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+	apply()
+	return true
+}

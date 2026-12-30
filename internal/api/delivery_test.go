@@ -371,3 +371,121 @@ func TestRecoveryAfterLocalStorageFault(t *testing.T) {
 		t.Fatal("receipt was lost or acknowledged before the local commit")
 	}
 }
+
+func TestRemovedRecoveryAfterRestart(t *testing.T) {
+	for _, ackOnly := range []bool{false, true} {
+		a, b := deliveryPeers(t)
+		if ackOnly {
+			a.drop.Store(dropAckRequest)
+			if v, err := b.JoinGroup(a.invite(t)); err != nil || !v.AckPending {
+				t.Fatal("ack was not lost")
+			}
+		} else {
+			interruptJoin(t, a, b)
+		}
+		admin := a.status(t)
+		removed, err := a.RemoveMember(admin, admin.Members[1].ID)
+		if err != nil || removed.Version != 3 {
+			t.Fatal("removal failed", err)
+		}
+		a.clock.Add(int64(6 * time.Minute))
+		a.start(t)
+		b.start(t)
+		v, err := b.RecoverJoin()
+		if err != nil || v.State != group.Removed || v.AckPending || v.Version != 3 || len(v.Members) != 0 {
+			t.Fatal("old receipt reactivated membership", err)
+		}
+		b.start(t)
+		if _, err := b.RecoverJoin(); err == nil || !reflect.DeepEqual(v, b.status(t)) || !reflect.DeepEqual(removed, a.status(t)) {
+			t.Fatal("receipt was not consumed exactly once")
+		}
+		if _, err := b.CreateTodo("", "retained", "", 1, ""); err != nil {
+			t.Fatal(err)
+		}
+		if g, err := b.LeaveGroup(v); err != nil || !g.Left {
+			t.Fatal("could not leave after recovery", err)
+		}
+	}
+}
+
+func TestRejoinReceiptAfterRestart(t *testing.T) {
+	for _, path := range []string{"recover", "cancel", "removed-again", "expired"} {
+		t.Run(path, func(t *testing.T) {
+			a, b := deliveryPeers(t)
+			old, err := b.JoinGroup(a.invite(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			left, err := b.LeaveGroup(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = a.RemoveMember(a.status(t), old.MemberID); err != nil {
+				t.Fatal(err)
+			}
+			a.drop.Store(dropRedemption)
+			invite := a.invite(t)
+			if _, err = b.JoinGroup(invite); err == nil || a.drop.Load() != 0 {
+				t.Fatal("successful rejoin receipt was not lost")
+			}
+			a.start(t)
+			b.start(t)
+			admin, pending := a.status(t), b.status(t)
+			if admin.Version != 4 || len(admin.Members) != 2 || !pending.PreviousGroup || pending.PendingJoin != admin.Members[1].ID || pending.MemberID != "" || pending.CanPair() || pending.PendingJoin == old.MemberID {
+				t.Fatal("lost rejoin receipt restored access or affiliation was lost")
+			}
+			if _, err = b.CreateGroup(); err == nil {
+				t.Fatal("overwrote pending affiliation")
+			}
+			if _, err = b.CreateTodo("", "during interruption", "", 1, ""); err != nil {
+				t.Fatal(err)
+			}
+			if path == "cancel" || path == "expired" {
+				if path == "expired" {
+					a.clock.Add(int64(group.ResultTTL))
+					if _, err = b.RecoverJoin(); err == nil {
+						t.Fatal("expired receipt was recovered")
+					}
+				}
+				if v, err := b.CancelJoin(pending); err != nil || !reflect.DeepEqual(v, left) {
+					t.Fatal("cancel discarded the original affiliation", err)
+				}
+				b.start(t)
+				if !reflect.DeepEqual(b.status(t), left) || !reflect.DeepEqual(a.status(t), admin) {
+					t.Fatal("cancel changed registration")
+				}
+				if _, err := b.JoinGroup(a.invite(t)); err == nil {
+					t.Fatal("cancel allowed a duplicate registration")
+				}
+				other, _ := deliveryPeers(t)
+				if _, err := b.JoinGroup(other.invite(t)); err == nil || other.status(t).Version != 1 {
+					t.Fatal("cancel enabled cross-group history merge")
+				}
+				if _, err := a.RemoveMember(admin, pending.PendingJoin); err != nil {
+					t.Fatal(err)
+				}
+				if v, err := b.JoinGroup(a.invite(t)); err != nil || v.Version != 6 || v.MemberID == pending.PendingJoin || v.MemberID == old.MemberID {
+					t.Fatal("could not retry after administrator cleared the residual registration", err)
+				}
+				return
+			}
+			want := group.Active
+			if path == "removed-again" {
+				admin, err = a.RemoveMember(admin, pending.PendingJoin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = group.Removed
+			}
+			a.clock.Add(int64(6 * time.Minute))
+			recovered, err := b.RecoverJoin()
+			if err != nil || recovered.State != want || recovered.AckPending || recovered.MemberID != pending.PendingJoin || recovered.Version != admin.Version || !reflect.DeepEqual(admin, a.status(t)) {
+				t.Fatal("recovery duplicated registration or ignored removal", err)
+			}
+			b.start(t)
+			if _, err := b.RecoverJoin(); err == nil || !reflect.DeepEqual(b.status(t), recovered) {
+				t.Fatal("reused receipt")
+			}
+		})
+	}
+}

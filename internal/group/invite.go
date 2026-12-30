@@ -33,10 +33,11 @@ type Invitation struct {
 // JoinRequest is sent over the issuer's pairing endpoint. Both values are
 // public keys. Their private seeds remain only in the joining replica.
 type JoinRequest struct {
-	Node     string    `json:"node"`
-	MemberID string    `json:"member_id"`
-	Proof    string    `json:"proof"`
-	Sync     *SyncInfo `json:"sync,omitempty"`
+	ReturnProof []byte    `json:"return_proof,omitempty"`
+	Node        string    `json:"node"`
+	MemberID    string    `json:"member_id"`
+	Proof       string    `json:"proof"`
+	Sync        *SyncInfo `json:"sync,omitempty"`
 }
 
 // UnmarshalJSON keeps the issuer callback strict even though JoinRequest is a
@@ -64,6 +65,11 @@ func (j *JoinRequest) UnmarshalJSON(data []byte) error {
 			dst = &j.MemberID
 		case "proof":
 			dst = &j.Proof
+		case "return_proof":
+			if dec.Decode(&j.ReturnProof) != nil || len(j.ReturnProof) != ed25519.SignatureSize {
+				return ErrInvite
+			}
+			continue
 		case "sync":
 			var info SyncInfo
 			var raw json.RawMessage
@@ -83,7 +89,7 @@ func (j *JoinRequest) UnmarshalJSON(data []byte) error {
 			return ErrInvite
 		}
 	}
-	if last, err := dec.Token(); err != nil || last != json.Delim('}') || (len(seen) != 3 && len(seen) != 4) || dec.Decode(new(any)) != io.EOF {
+	if last, err := dec.Token(); err != nil || last != json.Delim('}') || !seen["node"] || !seen["member_id"] || !seen["proof"] || dec.Decode(new(any)) != io.EOF {
 		return ErrInvite
 	}
 	return nil
@@ -115,7 +121,7 @@ type invitationRecord struct {
 }
 
 func invitationWarning() string {
-	return "Joining merges all lists, todos, deletions, transfer history, and machine information in both directions. Delivered data cannot be recalled."
+	return "Sync includes edits made while apart. All lists, todos, deletions, machine information and relayed history merge both ways. Shared data cannot be recalled."
 }
 
 func encodeInvitation(p invitationPayload) (string, error) {
@@ -182,15 +188,6 @@ func validID(id string) bool {
 func invitationHash(token string) string {
 	h := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(h[:])
-}
-
-func (v Roster) hasSource(node string) bool {
-	for _, m := range v.Members {
-		if m.Node == node {
-			return true
-		}
-	}
-	return v.Node == node
 }
 
 func normalizedRoster(r *record) Roster {
@@ -327,13 +324,8 @@ func (s *Store) RedeemInvitation(token string, req JoinRequest) (JoinResult, err
 // one replacement. Authorization is specific to the calling path.
 func (s *Store) addMember(r *record, req JoinRequest, id string, expires time.Time) (JoinResult, error) {
 	var out JoinResult
-	if r.Roster.hasSource(req.Node) {
-		return out, ErrSourceConflict
-	}
-	for _, m := range r.members() {
-		if m.ID == req.MemberID || m.Proof == req.Proof {
-			return out, ErrInvite
-		}
+	if err := r.checkApplicant(req, id); err != nil {
+		return out, err
 	}
 	members := r.members()
 	members = append(members, RosterMember{ID: req.MemberID, Node: req.Node, Role: "member", Proof: req.Proof})

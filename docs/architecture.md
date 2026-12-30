@@ -1,6 +1,6 @@
 # Architecture
 
-T09 runs a local service per replica. One-time pairing, roster exchange
+T13 runs a local service per replica. One-time pairing, roster exchange
 and operation replication each have their own Tailcat listener. A
 [nearby window](#nearby-pairing) adds a temporary listener on demand. Released v0.1.4
 uses Tailscale.
@@ -94,6 +94,65 @@ The signed member ID identifies a contact. `/group` includes idle members,
 `/sync/status` tracks direct contact by member ID and `/nodes` aggregates
 the original writers from the log. A forwarded writer has no authority
 by virtue of appearing in history.
+
+## Device removal and local departure
+
+[Membership](../internal/group/revoke.go) and the log advance independently.
+The administrator removes one member and its private directory entry in
+the same write. A retained, individually signed removal binds that identity
+to its admission and removal versions. Remaining members can forward a
+newer signed roster even when the recipient missed intermediate versions.
+An old member can receive only its own removal through verification.
+
+Each transfer has a cancellable lease. The [engine](../internal/sync/engine.go)
+orders the final local merge against membership changes under the store
+lock. The [transport](../internal/netx/verify.go) invalidates grants, closes
+idle and active TCP connections and interrupts outbound work after the
+lock is released. Detached routes have a short grace period for TCP close
+packets. The application has already stopped using them. A signed removal
+affects the direct peer. Operations previously received from it remain in
+the log and can be relayed with the same source sequence numbers.
+
+A local departure signs the last affiliation, including any removal proof,
+then discards the member key, private peer directory and pending delivery.
+The signed roster and independent replica proof remain available for
+future identity checks. The replica starts independently after a restart.
+See the [local and verification protocols](protocol.md#device-removal).
+
+## Returning to the original group
+
+[Re-pairing](../internal/group/rejoin.go) uses the same admission path for
+an invitation and an approved nearby application. A returning directory
+checks the original administrator, signed roster ancestry and removal of
+its former identity. The issuer checks the original proof key's signature
+over this application and issues a new membership. A retained proof alone
+cannot open the verification or replication channel.
+
+While the result is uncertain, the [local application](../internal/group/join.go)
+preserves the disconnected affiliation in the same atomic record. A rejection
+or cancellation restores it. Successful admission keeps local pause choices,
+discards the old membership material and leaves the operation log untouched.
+A signed local record of detected peer conflicts survives removal, departure
+and restart. A new application cannot clear that record. See the
+[rejoin protocol](protocol.md#rejoining-the-original-group).
+
+## Confirming a removal
+
+The [group store](../internal/group/ack.go) signs a member's confirmation
+only when preparing a presentation from the persisted roster. While any
+new removal is disconnecting old links outside the store lock, other
+presentations can carry existing receipts but cannot sign new ones.
+A restart drops all old links. The next presentation can safely complete
+a missing receipt. Each member saves its own receipt before sending it.
+
+A [verification exchange](../internal/group/sync.go) can carry another
+member's original signature. The administrator checks it against the
+exact removal and membership history through the reported version.
+Only the group record retains these receipts. The log, ordinary invitations
+and expiring redemption results do not carry them. Removing a signer
+retires that member's progress while preserving admission and removal
+evidence for other members' earlier receipts. See the
+[wire and local views](protocol.md#roster-confirmations).
 
 ## Local sync pauses
 
@@ -212,7 +271,7 @@ invalidates unused invitations.
 2. Under one mutex the issuer checks the roster version, active invitation,
    expiry, origin and both identities. One atomic replacement of `group.json`
    publishes the next signed roster and [receipt](../internal/group/result.go).
-   The version change consumes the invitation. Later additions retain earlier
+   The version change consumes the invitation. Later roster changes retain earlier
    unconfirmed receipts with their original timestamps and roster versions.
 3. The applicant verifies the issuer, exact roster change and application.
    A single write installs membership (format 2) with a pending acknowledgment.

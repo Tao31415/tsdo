@@ -31,7 +31,7 @@ var errConflict = group.ErrSourceConflict
 // protocol tests also run without a roster.
 type managedNet interface {
 	SyncGroup() *group.Store
-	VerifyPeer(context.Context, netx.Peer)
+	VerifyPeer(context.Context, netx.Peer) bool
 }
 
 var _ managedNet = (*netx.TailcatNet)(nil)
@@ -47,27 +47,29 @@ type Engine struct {
 	interval time.Duration
 	logf     func(string, ...any)
 
-	receiveMu sync.Mutex
-	mu        sync.Mutex
-	httpc     *http.Client
-	peers     map[string]*peerState
-	ctx       context.Context
-	cancel    context.CancelFunc
-	kick      chan struct{}
-	slots     chan struct{}
-	started   bool
-	wg        sync.WaitGroup
+	discoveryFailed bool
+	receiveMu       sync.Mutex
+	mu              sync.Mutex
+	httpc           *http.Client
+	peers           map[string]*peerState
+	ctx             context.Context
+	cancel          context.CancelFunc
+	kick            chan struct{}
+	slots           chan struct{}
+	started         bool
+	wg              sync.WaitGroup
 }
 
 type peerState struct {
-	peer    netx.Peer
-	pulling bool
-	checked bool
-	dirty   bool
-	retry   bool
-	lastOK  time.Time
-	lastErr string
-	rtt     time.Duration // round-trip time of the last successful pull
+	peer     netx.Peer
+	pulling  bool
+	checked  bool
+	dirty    bool
+	retry    bool
+	verified time.Time // successful roster-only contact during a pause
+	lastOK   time.Time
+	lastErr  string
+	rtt      time.Duration // round-trip time of the last successful pull
 }
 
 func New(c *core.Core, n netx.Net, interval time.Duration, logf func(string, ...any)) *Engine {
@@ -164,6 +166,13 @@ func (e *Engine) scheduleLocked() {
 
 func (e *Engine) cycle() {
 	peers, err := e.net.Peers(e.ctx)
+	e.mu.Lock()
+	changed := e.discoveryFailed != (err != nil)
+	e.discoveryFailed = err != nil
+	e.mu.Unlock()
+	if changed {
+		e.core.Hub.Publish(events.Event{Type: "sync", Data: []byte("{}")})
+	}
 	if err != nil {
 		e.logf("peer discovery: %v", err)
 		return
@@ -189,6 +198,7 @@ func (e *Engine) cycle() {
 			}
 			defer func() { <-e.slots }()
 			err := e.syncPeer(p)
+			e.rememberConflict(p, err)
 			e.mu.Lock()
 			st.pulling = false
 			e.recordLocked(st, err)
@@ -280,7 +290,9 @@ func (e *Engine) syncPeer(p netx.Peer) error {
 	}
 	ctx, done, err := e.begin(e.ctx, p)
 	if errors.Is(err, group.ErrPaused) {
-		e.managed.VerifyPeer(e.ctx, p)
+		if !e.managed.VerifyPeer(e.ctx, p) {
+			return group.ErrUnavailable
+		}
 		return err
 	}
 	if err != nil {
@@ -312,7 +324,11 @@ func (e *Engine) syncPeerAddr(ctx context.Context, p netx.Peer) error {
 		e.mu.Lock()
 		e.stateLocked(p).rtt = time.Since(start)
 		e.mu.Unlock()
-		if e.merge(p, pull.Ops).Conflict {
+		res, ok := e.merge(ctx, p, pull.Ops)
+		if !ok {
+			return ctx.Err()
+		}
+		if res.Conflict {
 			return errConflict
 		}
 		remoteVC = pull.Vector
@@ -399,9 +415,12 @@ func (e *Engine) OnLocalOp(op model.Op) {
 				defer done()
 				_, err = e.push(ctx, p, []model.Op{op})
 			}
-			e.mu.Lock()
-			e.recordLocked(st, err)
-			e.mu.Unlock()
+			if !errors.Is(err, group.ErrPaused) {
+				e.rememberConflict(p, err)
+				e.mu.Lock()
+				e.recordLocked(st, err)
+				e.mu.Unlock()
+			}
 		})
 	}
 }
@@ -410,11 +429,14 @@ func (e *Engine) OnLocalOp(op model.Op) {
 // credentials belong in local events.
 func (e *Engine) recordLocked(st *peerState, err error) {
 	previous, first := st.lastErr, st.lastOK.IsZero()
+	st.verified = time.Time{}
 	// An older, concurrent success cannot clear an observed fork.
 	switch {
 	case st.lastErr == errConflict.Error():
 	case errors.Is(err, group.ErrPaused):
+		st.verified = time.Now()
 		st.checked = false
+		st.lastErr = ""
 	case errors.Is(err, errConflict):
 		st.lastErr = errConflict.Error()
 	case err != nil:
@@ -450,26 +472,43 @@ func (e *Engine) diverged(vc model.VectorClock, prefixes map[string]string) bool
 	return false
 }
 
-func (e *Engine) merge(p netx.Peer, ops []model.Op) core.ReceiveResult {
+func (e *Engine) merge(ctx context.Context, p netx.Peer, ops []model.Op) (core.ReceiveResult, bool) {
 	// A pull and a push may arrive together. Record a conflicting batch
 	// before the next one checks this peer, without holding the status
 	// lock during disk writes.
 	e.receiveMu.Lock()
 	defer e.receiveMu.Unlock()
 	if e.blocked(p) {
-		return core.ReceiveResult{Conflict: true}
+		return core.ReceiveResult{Conflict: true}, true
 	}
-	res := e.core.ReceiveOps(ops)
+	var res core.ReceiveResult
+	apply := func() { res = e.core.ReceiveOps(ops) }
+	if e.managed == nil {
+		apply()
+	} else if !e.managed.SyncGroup().CommitTransfer(ctx, apply) {
+		return res, false
+	}
 	if res.Conflict {
 		e.contact(p, errConflict)
 	}
-	return res
+	return res, true
+}
+
+// Persist the observed fork before reporting it. Do not hold the engine
+// mutex while the group store validates and replaces its local record.
+func (e *Engine) rememberConflict(p netx.Peer, err error) {
+	if e.managed != nil && errors.Is(err, errConflict) && !e.blocked(p) {
+		if e.managed.SyncGroup().NoteConflict(p.MemberID) != nil {
+			e.logf("could not save source conflict")
+		}
+	}
 }
 
 func (e *Engine) contact(p netx.Peer, err error) {
 	if p.MemberID == "" {
 		return
 	}
+	e.rememberConflict(p, err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.recordLocked(e.stateLocked(p), err)
@@ -483,15 +522,21 @@ func (e *Engine) Status() Status {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st := Status{PausedAll: g.PausedAll, Node: e.core.NodeID(), Interval: e.interval.String()}
+	failed, connected := e.discoveryFailed, false
 	for _, ps := range e.peers {
-		paused := false
+		current, paused := e.managed == nil, false
 		for _, m := range g.Members {
 			if m.ID == ps.peer.MemberID {
-				paused = m.Paused
+				current, paused = true, m.Paused
 				break
 			}
 		}
+		if !current {
+			continue
+		}
+		failed = failed || ps.lastErr == "peer_unavailable"
 		online := !paused && !g.PausedAll && ps.lastErr == "" && !ps.lastOK.IsZero() && time.Since(ps.lastOK) < 3*e.interval
+		connected = connected || online || ps.lastErr == errConflict.Error() || time.Since(ps.verified) < 3*e.interval
 		last := ""
 		if !ps.lastOK.IsZero() {
 			last = ps.lastOK.Format(time.RFC3339)
@@ -505,6 +550,7 @@ func (e *Engine) Status() Status {
 			RTTUS:   ps.rtt.Microseconds(),
 		})
 	}
+	st.MembershipUnconfirmed = g.CanLeave() && g.State == group.Active && failed && !connected
 	sort.Slice(st.Peers, func(i, j int) bool { return st.Peers[i].Hostname < st.Peers[j].Hostname })
 	return st
 }
