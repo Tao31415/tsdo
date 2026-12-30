@@ -15,13 +15,14 @@
 
 ## 2. 已完成改动清单
 
-分支 `feat/t16-succession` 共涉及 31 个文件，28 个修改、3 个新增。`94e2523` 实现交接历史核验和同步限制，`eaac891` 接入本机 API、三端提示与真实回环测试，文档和验收记录单独提交。
+分支 `feat/t16-succession` 共涉及 33 个文件，30 个修改、3 个新增。`94e2523` 实现交接历史核验和同步限制，`eaac891` 接入本机 API、三端提示与真实回环测试，`b3acfb4` 记录文档和验收。后续提交隔离回环测试的中继地址缓存。
 
 - 新增 `internal/group/succession.go`。missingStep 按发送成员识别有同组签名的末段。fork、conflictsWith、validSuccessionEvidence 复核两个接任者、同一交出方、基准摘要、版本与资格。resolveSuccession 核对补件。blockSuccession 持久化并取消受影响的收发。
 - `internal/group/{record,group,sync}.go` 的 record、Status、Member、Network、Present、Accept 保存证据，公开状态标志，验证代转，独立复制未确认交付，采用名单前复查待补件中的分叉。`internal/group/{handoff,pause,revoke}.go` 的 CanTransfer、BeginTransfer、CanLeave、AcceptRemoval 等约束交接、数据授权和退出。
 - `internal/sync/engine.go` 的 syncPeer、Status 在阻塞期间保留名单核验，自动转交可复核的冲突证据。已阻塞的设备不再显示在线。`internal/api/api.go` 的 `POST /sync/now` 区分暂停、缺件与冲突。
 - `internal/apiclient/{client,devices}.go`、`internal/i18n/i18n.go`、`cmd/devices.go`、`internal/tui/devices.go`、`internal/api/web/{app.js,index.html}` 提供中英文原因、逐台标记与权限提示，Web 在冲突到来时撤销旧确认框。
 - 新增 `internal/group/succession_test.go`、`internal/netx/succession_test.go`。接手时位于 `internal/group/handoff_test.go` 的 T16 用例已整理到新文件，旧文件与基线一致。修改 `cmd/handoff_test.go`、`internal/tui/handoff_test.go` 验证两个终端入口。
+- `internal/testrelay/relay.go` 的 New 为每个中继的 DERP 地图生成独立 URL 路径。`internal/netx/tailcat_test.go` 的 TestPairAfterRelayMapPortReuse 固定复用地图服务地址，验证旧中继关闭后仍能首次配对。
 - 更新 `README.md`、`CHANGELOG.md`、`docs/{README.zh-CN,architecture,protocol,tailcat}.md`、`.scratch/tailcat/{README,spec,acceptance,issues/16-succession}.md` 及本文件。
 
 <details>
@@ -47,6 +48,7 @@ T15 共涉及 38 个文件，33 个修改、5 个新增。原分支 `feat/t15-tr
 - 最终工作树的 `go test -count=1 -timeout=360s ./...`、`go test -race -count=1 -timeout=480s ./...` 及两者的 `-tags lite` 版本各 13 个测试包通过。`make check`、`go mod verify`、`go mod tidy -diff`、`gofmt -l .`、`node --check internal/api/web/app.js`、`git diff --check` 通过。临时目录 `make release-local` 生成 macOS arm64、Linux amd64、Windows amd64 各 full、lite 六个产物，SHA-256 校验通过。只在 macOS 运行测试。
 - 临时 Go overlay 接入真实回环副本的本机 API。Chromium 中英文、320/375/720/1200 像素下检查缺件与冲突，验证补齐后自动清除、确认框失效和同步错误翻译。另用本机编译的 `tsdo devices`、`tsdo status` 和 60×18 伪终端 TUI 连接真实回环副本。缺件、冲突中英文均通过。确认冲突时 `tsdo sync`、`tsdo devices invite` 均返回本地化错误。
 - 初测 `TestSuccessionGapOnlyHoldsSender` 返回 `gap was not distinguished group_result_proof`。候选名单需独立复制 delivery，避免破坏原签发端确认。`TestSuccessionGapRevealsFork` 曾返回 `trusted B to E was not compared with B to D group_succession_pending`。现已在采用候选前复核孤立末段。两项均已修复并加入回归。
+- `b3acfb4` 的分支和 PR 检查先后在四个用例的第一次配对报 `Cannot reach the issuer or relay`。固定复用端口后在本地约 11 秒重现。隔离缓存后，新增回归在 full 和 lite 下分别通过 20 轮竞态测试。见 [CI 配对复测](.scratch/tailcat/issues/16-succession.md#ci-配对复测)。
 
 <details>
 <summary>T15 已完成验证与历史 CI 记录</summary>
@@ -64,7 +66,7 @@ T15 共涉及 38 个文件，33 个修改、5 个新增。原分支 `feat/t15-tr
 
 ## 4. 未完成事项与下一步第一条指令
 
-1. 执行 `git status --short --branch && git log -3 --oneline` 核对基线。可在 [T16 的 PR](https://github.com/Tao31415/tsdo/pulls?q=is%3Apr+head%3Afeat%2Ft16-succession) 查看合并提交和 CI。阅读 [T16 验收](.scratch/tailcat/issues/16-succession.md#本次验证结果) 和上列关键文件，不重复实施。
+1. 执行 `git status --short --branch && git log -3 --oneline` 核对基线。可在 [PR #4](https://github.com/Tao31415/tsdo/pull/4) 查看合并提交和 CI。阅读 [T16 验收](.scratch/tailcat/issues/16-succession.md#本次验证结果) 和上列关键文件，不重复实施。
 2. 若要求开始下一项，先读 [T17](.scratch/tailcat/issues/17-rebuild.md)、[ADR 0005](docs/adr/0005-transfer-or-rebuild-device-group.md) 及任务内其余设计依据。手动重建入口、确认与隔离由 T17 交付。旧组卸载删除由 [T22](.scratch/tailcat/issues/22-safe-uninstall.md) 复验。
 3. T07 的 S30 真实 Wi-Fi 组播隔离仅在具备对应环境时复验。迁移窗口冻结与取消仍归 T19、T21。
 

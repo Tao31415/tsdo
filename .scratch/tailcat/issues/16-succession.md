@@ -83,3 +83,16 @@ go test -race -tags lite -count=1 -timeout=480s ./...
 ```
 
 `make check`、`go mod verify`、`go mod tidy -diff`、`gofmt -l .`、`node --check internal/api/web/app.js`、`git diff --check` 通过。使用独立临时输出目录运行 `make release-local`，macOS arm64、Linux amd64、Windows amd64 的 full 和 lite 构建成功，六个产物的 SHA-256 校验均通过。本轮本地测试在 macOS 执行，构建产物未发布。
+
+### CI 配对复测
+
+`b3acfb4` 首轮 full 的 [分支检查](https://github.com/Tao31415/tsdo/actions/runs/52751975110/attempts/1) 和 [PR 检查](https://github.com/Tao31415/tsdo/actions/runs/52752037008/attempts/1) 分别在 TestRemoveOnlyCurrentMember、TestTailcatRemoveIdleAndRedial 报配对失败。同一提交的第二轮 full 通过，lite 的 [分支检查](https://github.com/Tao31415/tsdo/actions/runs/52751975110/attempts/2) 和 [PR 检查](https://github.com/Tao31415/tsdo/actions/runs/52752037008/attempts/2) 分别在 TestPauseCLI、TestTailcatSuccessionRelay 报同一错误。四次都在首次配对阶段，还未开始对应的业务操作。
+
+Tailcat v0.8.0 按完整 URL 在进程内缓存 DERP 地图一小时。先前各测试只用回环端口区分 URL，端口复用时可能读到已关闭的中继。原 CI 日志未记录端口分配。本地用同一地址依次提供两个测试中继的地图，关闭首个中继后第二组配对在 11.11 秒报 `Cannot reach the issuer or relay`。现为每个测试中继分配独立 URL 路径。同一中继内仍共用缓存，应用的配对逻辑和超时保持不变。
+
+新增 [TestPairAfterRelayMapPortReuse](../../../internal/netx/tailcat_test.go) 覆盖这一条件。以下两组均通过。
+
+```sh
+go test -race -count=20 -timeout=120s -run '^TestPairAfterRelayMapPortReuse$' ./internal/netx
+go test -race -tags lite -count=20 -timeout=120s -run '^TestPairAfterRelayMapPortReuse$' ./internal/netx
+```
