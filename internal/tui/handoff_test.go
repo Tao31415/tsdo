@@ -70,3 +70,37 @@ func TestHandoffPanel(t *testing.T) {
 		}
 	}
 }
+
+func TestSuccessionPanel(t *testing.T) {
+	defer i18n.Init(string(i18n.Current()))
+	for _, lang := range []string{"en", "zh"} {
+		i18n.Init(lang)
+		for _, kind := range []string{"pending", "conflict"} {
+			t.Run(lang+"/"+kind, func(t *testing.T) {
+				id, peer := strings.Repeat("a", 64), strings.Repeat("b", 64)
+				g := group.Status{State: group.Active, Role: group.Admin, ID: strings.Repeat("c", 32), Version: 7, MemberID: id,
+					SuccessionConflict: kind == "conflict", SuccessionPending: kind == "pending",
+					Members: []group.Member{{ID: id, Role: group.Admin, Node: "a"}, {ID: peer, Role: "member", Node: "b", SuccessionPending: kind == "pending"}}}
+				ui := app{width: 60, height: 18, mode: modeDevices, devices: devicePanel{view: g, memberLine: 1}}
+				body := ui.View().Content
+				want := map[string]map[string]string{"zh": {"conflict": "手动重建组", "pending": "正在向组内设备补齐"}, "en": {"conflict": "rebuild", "pending": "Missing handoff"}}[lang][kind]
+				if !strings.Contains(body, want) || strings.Contains(body, "[i]") || strings.Contains(body, "[t]") ||
+					strings.Contains(body, "[n]") || strings.Contains(body, i18n.T("group.waiting")) ||
+					lipgloss.Width(body) > 60 || lipgloss.Height(body) > 18 {
+					t.Fatal("missing, clipped or misleading device status")
+				}
+				for _, k := range []string{"i", "t", "d", "b"} {
+					m, cmd := ui.handleDeviceKey(k, "")
+					if cmd != nil || m.(app).devices.confirm {
+						t.Fatal("blocked management shortcut", k)
+					}
+				}
+				g.SuccessionConflict, g.SuccessionPending, g.Members[1].SuccessionPending = false, false, false
+				ui.devices.view = g
+				if body := ui.View().Content; !strings.Contains(body, "[i]") || strings.Contains(body, want) {
+					t.Fatal("stale hold")
+				}
+			})
+		}
+	}
+}

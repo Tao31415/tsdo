@@ -80,6 +80,15 @@ func newDevicesCmd() *cobra.Command {
 				return errors.New(i18n.T("cli.err.group"))
 			}
 			switch action {
+			case "invite", "replace", "remove", "transfer", "accept-transfer", "decline-transfer", "cancel-transfer", "nearby", "end", "leave":
+				if g.SuccessionConflict {
+					return errors.New(i18n.T("api.group_succession_conflict"))
+				}
+				if g.SuccessionPending && action != "leave" {
+					return errors.New(i18n.T("api.group_succession_pending"))
+				}
+			}
+			switch action {
 			case "transfer", "accept-transfer", "decline-transfer", "cancel-transfer":
 				step := strings.TrimSuffix(action, "-transfer")
 				var target, request string
@@ -347,6 +356,11 @@ func printGroup(w io.Writer, g group.Status) {
 	if g.RejoinBlocked {
 		fmt.Fprintln(w, i18n.T("api.source_conflict"))
 	}
+	if g.SuccessionConflict {
+		fmt.Fprintln(w, i18n.T("api.group_succession_conflict"))
+	} else if g.SuccessionPending {
+		fmt.Fprintln(w, i18n.T("api.group_succession_pending"))
+	}
 	if g.PendingJoin != "" {
 		fmt.Fprintln(w, i18n.T("group.pending", shortID(g.PendingJoin)))
 		fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("group.recover"))
@@ -401,10 +415,12 @@ func printDevices(w io.Writer, cl *apiclient.Client, g group.Status) error {
 	}
 	if len(g.Members) > 1 {
 		fmt.Fprintln(w, i18n.T("group.sync", st.Online(), len(g.Members)-1))
-		if st.MembershipUnconfirmed && g.CanLeave() {
-			fmt.Fprintln(w, i18n.T("group.unconfirmed"))
-		} else if st.Online() == 0 && !g.SyncPaused() && !st.HasConflict() {
-			fmt.Fprintln(w, i18n.T("group.waiting"))
+		if !g.SuccessionPending && !g.SuccessionConflict {
+			if st.MembershipUnconfirmed && g.CanLeave() {
+				fmt.Fprintln(w, i18n.T("group.unconfirmed"))
+			} else if st.Online() == 0 && !g.SyncPaused() && !st.HasConflict() {
+				fmt.Fprintln(w, i18n.T("group.waiting"))
+			}
 		}
 	}
 	if len(g.Removals) > 0 {

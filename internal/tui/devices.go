@@ -406,7 +406,7 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		lines = append(lines, i18n.T("group.roster", g.ID, g.Version))
 		if x := g.Transfer; x != nil {
 			lines = append(lines, i18n.T("transfer."+x.Phase, apiclient.MemberLabel(g, x.Peer)))
-			if !d.confirm {
+			if !d.confirm && !g.SuccessionPending && !g.SuccessionConflict {
 				switch x.Phase {
 				case "preparing":
 					lines = append(lines, "[t] "+i18n.T("transfer.cancel"))
@@ -414,7 +414,7 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 					lines = append(lines, "[t] "+i18n.T("transfer.accept")+" · [f] "+i18n.T("transfer.decline"))
 				}
 			}
-		} else if g.Role == group.Admin {
+		} else if g.CanInvite() {
 			lines = append(lines, i18n.T("group.role.admin", len(g.Members), shortMemberID(g.MemberID)), "[i] "+i18n.T("group.inviteAction")+" · [x] "+i18n.T("group.cancelInviteAction"))
 			if d.invitation == "" && !d.confirm {
 				lines = append(lines, "[n] "+i18n.T("near.open"))
@@ -441,7 +441,7 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 				}
 			}
 		} else {
-			lines = append(lines, i18n.T("group.role.member", len(g.Members), shortMemberID(g.MemberID)))
+			lines = append(lines, i18n.T("group.role."+g.Role, len(g.Members), shortMemberID(g.MemberID)))
 		}
 	case g.State == group.Removed:
 		lines = append(lines, i18n.T("group.removedState"), i18n.T("group.removedHelp"))
@@ -450,6 +450,10 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 	}
 	if g.RejoinBlocked {
 		lines = append(lines, errStyle.Render(i18n.T("api.source_conflict")))
+	} else if g.SuccessionConflict {
+		lines = append(lines, errStyle.Render(i18n.T("api.group_succession_conflict")))
+	} else if g.SuccessionPending {
+		lines = append(lines, errStyle.Render(i18n.T("api.group_succession_pending")))
 	} else if g.CanPair() && !d.joining && !d.confirm {
 		lines = append(lines, "[j] "+apiclient.JoinLabel(g), "[n] "+i18n.T("near.find"))
 	}
@@ -475,9 +479,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 			}
 			if st.HasConflict() {
 				lines = append(lines, errStyle.Render(i18n.T("group.conflictKeep")), i18n.T("group.conflictJoin"))
-			} else if st.MembershipUnconfirmed && g.CanLeave() {
+			} else if st.MembershipUnconfirmed && g.CanLeave() && !g.SuccessionPending {
 				lines = append(lines, i18n.T("group.unconfirmed"))
-			} else if online == 0 && !g.SyncPaused() {
+			} else if online == 0 && !g.SyncPaused() && !g.SuccessionPending && !g.SuccessionConflict {
 				lines = append(lines, dimStyle.Render(i18n.T("group.waiting")))
 			}
 		} else {

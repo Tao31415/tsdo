@@ -144,6 +144,9 @@ const I18N = {
     'group.online': 'Online', 'group.offline': 'Offline', 'group.disconnected': 'Not connected',
     'group.self': 'This device', 'group.conflict': 'Source conflict',
     'group.conflictHelp': 'Source conflict. Keep this directory. Join from an empty one.',
+    'group.missingHistory': 'Awaiting records', 'group.handoffBlocked': 'Handoff conflict',
+    'group.successionPending': 'Missing handoff records. Checking other devices automatically. Your pauses stay in effect.',
+    'group.successionConflict': 'Trusted handoff records conflict. Sync stopped. Keep this directory and rebuild the group explicitly.',
     'group.waiting': 'Waiting for a verified peer. You can still edit locally.',
     'web.err.syncUnavailable': 'No sync peer is ready. Check pairing and network access.',
     'web.net.offline': 'local only', 'web.net.ready': 'Tailcat ready',
@@ -289,6 +292,9 @@ const I18N = {
     'group.online': '在线', 'group.offline': '离线', 'group.disconnected': '未连接',
     'group.self': '本机', 'group.conflict': '来源冲突',
     'group.conflictHelp': '来源冲突。请保留原目录，另用空目录加入。',
+    'group.missingHistory': '待补齐交接记录', 'group.handoffBlocked': '交接冲突',
+    'group.successionPending': '交接记录不完整，正在向组内设备补齐。核验通过后自动解除阻塞，保留原有暂停。',
+    'group.successionConflict': '可信交接记录冲突，同步已停止。保留目录，手动重建组。',
     'group.waiting': '等待与对端核验身份，仍可本地编辑。',
     'web.err.syncUnavailable': '暂无可同步的设备，请检查配对和网络。仍可本地编辑。',
     'web.net.offline': '仅本机', 'web.net.ready': 'Tailcat 已就绪',
@@ -940,7 +946,7 @@ async function syncNow() {
     await load();
   } catch (e) {
     const message = e.message === 'sync_paused' ? tr('pause.error') :
-      e.message === 'source_conflict' ? tr('group.conflictHelp') :
+      ['source_conflict', 'group_succession_conflict', 'group_succession_pending'].includes(e.message) ? tr(groupNoticeForError(e)) :
       e.message === 'sync_unavailable' ? tr('web.err.syncUnavailable') : tr('web.err.sync', e.message);
     showToast(message, 'error');
   } finally {
@@ -1171,6 +1177,10 @@ function renderRemovals(group) {
   for (const item of existing.values()) item.remove();
 }
 
+function successionNotice(g) {
+  return g?.succession_conflict ? 'group.successionConflict' : g?.succession_pending ? 'group.successionPending' : '';
+}
+
 function renderDeviceSync() {
   const g = deviceGroup;
   const members = g?.members || [];
@@ -1180,7 +1190,7 @@ function renderDeviceSync() {
   const originList = $('#device-origins ul');
   const focused = document.activeElement?.dataset;
   const access = g?.state === 'removed' ? 'group.removedHelp' :
-    g?.role === 'member' && state.sync?.membership_unconfirmed ? 'group.unconfirmed' : '';
+    g?.role === 'member' && !successionNotice(g) && state.sync?.membership_unconfirmed ? 'group.unconfirmed' : '';
   $('#device-access').hidden = !access || !!confirmTarget;
   $('#device-access').textContent = access ? tr(access) : '';
   const toggleAll = $('#pause-all');
@@ -1205,13 +1215,14 @@ function renderDeviceSync() {
     note.textContent = [role, short, m.unconfirmed && tr('group.noAck', g.last_removal), origin?.hostname && m.node].filter(Boolean).join(' · ');
     id.append(note);
     const contact = document.createElement('span');
-    const status = self ? 'self' : m.paused ? 'paused' : g.paused_all ? 'globalOnly' :
+    const status = self ? 'self' : g.succession_conflict ? 'handoffBlocked' : m.succession_pending ? 'missingHistory' :
+      m.paused ? 'paused' : g.paused_all ? 'globalOnly' :
       peer?.last_error === 'source_conflict' ? 'conflict' :
       peer?.online ? 'online' : peer?.last_ok ? 'offline' : 'disconnected';
     if (status === 'online') online++;
     if (peer?.last_error === 'source_conflict') conflict = true;
     contact.className = 'contact ' + status;
-    contact.textContent = tr('group.' + status);
+    contact.textContent = tr('group.' + status) + (m.paused && status !== 'paused' ? ' · ' + tr('group.paused') : '');
     const actions = document.createElement('span');
     actions.className = 'device-actions';
     actions.append(contact);
@@ -1225,7 +1236,7 @@ function renderDeviceSync() {
       btn.disabled = deviceSaving || instanceChanged;
       btn.onclick = () => setPause(g, m.id, !m.paused);
       actions.append(btn);
-      if (g.role === 'admin' && !g.transfer && m.role === 'member') {
+      if (g.role === 'admin' && !g.transfer && !successionNotice(g) && m.role === 'member') {
         const transfer = document.createElement('button');
         transfer.type = 'button';
         transfer.dataset.transfer = m.id;
@@ -1269,9 +1280,12 @@ function renderDeviceSync() {
   $('#device-members').hidden = !members.length || !!confirmTarget;
   renderRemovals(g);
   $('#device-origins').hidden = !members.length || !origins.length || !!confirmTarget;
+  const notice = successionNotice(g);
+  $('#device-succession').hidden = !notice;
+  $('#device-succession').textContent = notice ? tr(notice) : '';
   $('#device-conflict').hidden = !conflict;
   const count = members.length - 1;
-  const waiting = !access && !online && !conflict && members.some((m) => m.id !== g.member_id && !m.paused);
+  const waiting = !access && !online && !conflict && !notice && members.some((m) => m.id !== g.member_id && !m.paused);
   $('#device-pairing').textContent = g?.paused_all ? tr('pause.global') : count > 0
     ? tr('group.sync', online, count) + (waiting ? ' · ' + tr('group.waiting') : '')
     : tr('group.pairing');
@@ -1291,7 +1305,7 @@ function renderDevices() {
   const pair = canPair(g);
   const active = g?.state === 'active';
   const transfer = g?.transfer;
-  const admin = active && !transfer && g.role === 'admin';
+  const admin = active && !transfer && !successionNotice(g) && g.role === 'admin';
   const panel = $('#device-transfer');
   panel.hidden = !transfer || !!confirmTarget;
   if (transfer) {
@@ -1299,13 +1313,13 @@ function renderDevices() {
     $('#transfer-state').textContent = tr('transfer.' + transfer.phase, label);
     for (const button of panel.querySelectorAll('button')) {
       const step = button.dataset.step;
-      button.hidden = transfer.phase !== (step === 'cancel' ? 'preparing' : 'offered');
+      button.hidden = !!successionNotice(g) || transfer.phase !== (step === 'cancel' ? 'preparing' : 'offered');
       button.onclick = () => confirmDevice(g, 'transfer.' + step, transfer.peer, label);
     }
   }
   const removed = g?.state === 'removed';
-  const canLeave = removed || (active && !transfer && g.role === 'member');
-  const canEnd = active && g.role === 'admin' && g.members?.length === 1 &&
+  const canLeave = removed || (active && !transfer && !g.succession_conflict && g.role === 'member');
+  const canEnd = admin && g.members?.length === 1 &&
     g.members[0].id === g.member_id;
   $('#device-title').textContent = tr(active || removed ? 'group.title' : 'group.add');
   $('#device-state').textContent = !g ? tr('group.loading') :
@@ -1363,6 +1377,8 @@ function groupNoticeForError(error) {
     group_unavailable: 'group.unavailable', nearby_closed: 'near.error', nearby_busy: 'near.busy', nearby_mismatch: 'near.mismatch',
     nearby_unavailable: 'near.unavailable',
     source_conflict: 'group.conflictHelp',
+    group_succession_pending: 'group.successionPending',
+    group_succession_conflict: 'group.successionConflict',
     group_join_pending: 'group.err.pending',
     group_join_changed: 'group.changed',
     group_result_gone: 'group.err.gone',
@@ -1390,7 +1406,8 @@ function acceptGroup(g) {
     deviceNotice = groupNoticeForError({ message: g.nearby_error });
   }
   if (!canPair(g)) nearbyTargets = null;
-  const transferChanged = (a, b) => a?.transfer?.id !== b?.transfer?.id || a?.transfer?.phase !== b?.transfer?.phase;
+  const transferChanged = (a, b) => successionNotice(a) !== successionNotice(b) ||
+    a?.transfer?.id !== b?.transfer?.id || a?.transfer?.phase !== b?.transfer?.phase;
   if (deviceGroup && (transferChanged(g, deviceGroup) || g.id !== deviceGroup.id || g.version !== deviceGroup.version || g.pending_join !== deviceGroup.pending_join)) {
     deviceInviteToken = '';
     $('#device-invitation').value = '';

@@ -107,7 +107,7 @@ func (c *Client) do(method, path string, in, out any) error {
 		switch msg {
 		case "group_unavailable":
 			return fmt.Errorf("%s", i18n.T("cli.err.group"))
-		case "group_transfer_offline", "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
+		case "group_transfer_offline", "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_succession_pending", "group_succession_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
 			"group_invitation", "group_invitation_used", "group_invitation_expired", "group_invitation_cancelled",
 			"group_wrong_group", "group_replace_required", "group_replace_target", "group_replica_proof",
 			"group_invitation_offline", "group_already_grouped", "group_not_admin",

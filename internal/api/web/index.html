@@ -378,7 +378,7 @@
     #device-members li { align-items: stretch; flex-direction: column; }
     #device-members li .device-actions { justify-content: space-between; max-width: 100%; }
   }
-  #device-conflict, .device-list .conflict, .source-conflict { color: var(--danger); }
+  #device-succession, #device-conflict, .device-list .conflict, .source-conflict { color: var(--danger); }
   .node-row .host { overflow-wrap: anywhere; }
   .device-body { padding: var(--sp-5); }
   .device-body p { margin: var(--sp-2) 0 var(--sp-4); color: var(--fg-muted); }
@@ -567,6 +567,7 @@
     </section>
     <p id="device-pending" hidden></p>
     <p id="device-pairing" data-i18n="group.pairing"></p>
+    <p id="device-succession" role="alert" hidden></p>
     <p id="device-conflict" role="alert" data-i18n="group.conflictHelp" hidden></p>
     <section id="device-members" class="device-list" hidden>
       <div class="device-actions">

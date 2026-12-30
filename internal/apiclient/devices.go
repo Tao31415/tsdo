@@ -55,6 +55,10 @@ func (s SyncStatus) MemberLines(g group.Status, n Nodes) []string {
 		switch {
 		case m.ID == g.MemberID:
 			state = "group.self"
+		case g.SuccessionConflict:
+			state = "group.handoffBlocked"
+		case m.SuccessionPending:
+			state = "group.missingHistory"
 		case m.Paused:
 			state = "group.paused"
 		case g.PausedAll:
@@ -70,7 +74,11 @@ func (s SyncStatus) MemberLines(g group.Status, n Nodes) []string {
 		if m.Unconfirmed {
 			parts = append(parts, i18n.T("group.noAck", g.LastRemoval))
 		}
-		parts = append(parts, i18n.T("group.label."+m.Role), i18n.T(state), n.Label(m.Node))
+		parts = append(parts, i18n.T("group.label."+m.Role), i18n.T(state))
+		if (g.SuccessionConflict || m.SuccessionPending) && m.Paused {
+			parts = append(parts, i18n.T("group.paused"))
+		}
+		parts = append(parts, n.Label(m.Node))
 		lines = append(lines, strings.Join(parts, " · "))
 	}
 	return lines
