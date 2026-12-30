@@ -6,7 +6,7 @@ The development build syncs paired replicas over Tailcat without a login.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Working tree · T13
+## Working tree · T15
 
 The development build runs offline on this machine. Before switching, stop
 the old daemon with its original binary. Use a separate loopback port for
@@ -134,6 +134,14 @@ a registration before trying again. For a different group, a missing
 replica proof or a detected source conflict, **keep the original directory**
 and pair from a new empty directory with its own local port.
 
+<a id="transfer-admin"></a>
+
+**Transfer group administration.** Upgrade all replicas first. Keep both devices online. On the administrator, run `tsdo devices transfer <member-id>`. In the terminal device panel select the member and press `t`, or choose **Transfer admin** beside that member on the Web. Confirm the exact device. This closes nearby pairing, invalidates unused invitations and freezes membership changes. Existing members keep syncing.
+
+On the selected device confirm `tsdo devices accept-transfer` or use `decline-transfer`. The terminal keys are `t` and `f`, followed by `y`. The Web offers **Accept** and **Decline**. Before release the original administrator can confirm `tsdo devices cancel-transfer`, press `t` then `y`, or choose **Cancel transfer**. Canceled requests stay invalid.
+
+After release, keep both directories and reconnect to finish automatically. The old administrator cannot take control back. An interrupted join can still use `devices recover` with the original issuer until its original 24-hour deadline. If the issuer has left or cannot be reached, compare the pending member ID with the successor’s roster before discarding the application. If the registration is still there, have the successor [replace that exact member](#replace-device) from the original directory. An ordinary invitation cannot replace it.
+
 <a id="replace-device"></a>
 
 **Replace a listed member.** Use the original directory on the returning
@@ -240,7 +248,7 @@ Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
 and `install.sh --lite` for the smaller build. Downloads are verified with
 `checksums.txt` when available.
 
-To build the development version from source, see [T13](#working-tree--t13).
+To build the development version from source, see [T15](#working-tree--t15).
 
 ### Quick start
 

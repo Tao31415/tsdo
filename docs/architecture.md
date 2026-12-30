@@ -1,6 +1,6 @@
 # Architecture
 
-T13 runs a local service per replica. One-time pairing, roster exchange
+T15 runs a local service per replica. One-time pairing, roster exchange
 and operation replication each have their own Tailcat listener. A
 [nearby window](#nearby-pairing) adds a temporary listener on demand. Released v0.1.4
 uses Tailscale.
@@ -94,6 +94,36 @@ The signed member ID identifies a contact. `/group` includes idle members,
 `/sync/status` tracks direct contact by member ID and `/nodes` aggregates
 the original writers from the log. A forwarded writer has no authority
 by virtue of appearing in history.
+
+## Administrator transfer
+
+The [local handler](../internal/api/group.go) verifies the selected peer
+over a fresh Tailcat verification connection before starting or accepting.
+The [store](../internal/group/handoff.go) then rechecks the displayed
+group, roster version, full member ID and request under the same lock as
+admissions and removals. Preparation closes the nearby window, invalidates
+unused invitations and freezes membership changes. It does not pause
+operation replication. Only the two participants exchange pending decisions.
+
+| Durable state | Who can change membership | Recovery |
+| --- | --- | --- |
+| A has offered, B has yet to decide or its decision is in transit | Neither | A can still cancel. A processes a decline by closing the request. |
+| A has written the release | Neither | Both directories must be retained. Reconnection resends the same release. |
+| B has written its receipt and new roster | B | A remains unable to administer or leave until it verifies the matching succession. |
+
+Each participant persists the last sequence for its counterpart on this
+roster. A stale verification reply cannot clear consent or reopen a canceled
+offer. Accepted transfers take one roster version without reordering members.
+Historical removals retain their original signer. Verification continues
+while the user pauses todo exchange.
+
+[Result delivery](../internal/group/result.go) stays with the original
+issuer. A lost final reply can be reconciled by a signed response that
+the result is gone. The successor can explicitly replace a stranded
+registration after the applicant discards an unresolved first redemption.
+The local replica retains a proof-signed public reference to that attempt.
+It must prove possession again for the exact replacement. See the
+[protocol](protocol.md#administrator-transfer).
 
 ## Device removal and local departure
 
@@ -234,7 +264,8 @@ addresses and tunnel port. [Membership verification](../internal/group/sync.go)
 checks the signed directory against the trusted administrator, local member
 key, replica proof and stored service addresses. Each request binds a
 fresh challenge, recipient and both client keys to a member signature.
-Only an exact match or an additive roster extension is supported. An older
+The roster must match or preserve the verified admission, removal and
+administrator history. An older
 verified member must obtain the current roster and repeat verification.
 
 The [authorization check](../internal/netx/verify.go) compares the WireGuard

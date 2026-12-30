@@ -7,6 +7,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- T15 administrator transfer in the CLI, TUI and Web. Both devices confirm.
+  Reconnection resumes a released transfer, and earlier redemption receipts
+  keep their original deadlines.
+
 - T03 ordinary device invitations. Current administrators can issue signed
   five-minute invitations, joining replicas submit them through dedicated
   paste/stdin fields, and the first valid redemption adds exactly one member.
