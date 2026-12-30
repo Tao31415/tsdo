@@ -149,13 +149,13 @@ func (n *TailcatNet) closeServices() {
 	n.refreshInfoLocked()
 }
 
-func (n *TailcatNet) ensure(ctx context.Context) error {
+func (n *TailcatNet) ensure(ctx context.Context, pairing bool) error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.closed || n.ctx.Err() != nil || n.cfg.SyncPort < 1 || n.cfg.SyncPort > 65535 {
 		return errIdentity
 	}
-	if g := n.cfg.Groups.Status(); g.Left || g.State == group.Removed && !g.AckPending {
+	if g := n.cfg.Groups.Status(); g.State == group.Unavailable || !pairing && g.State != group.Active {
 		return group.ErrUnavailable
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
@@ -218,7 +218,7 @@ func (n *TailcatNet) ensureIssuer(ctx context.Context, d *diskState) error {
 // Pairing starts the private endpoints for a local invitation or application.
 // All failures crossing the API boundary are stable, non-secret error codes.
 func (n *TailcatNet) Pairing(ctx context.Context) (string, error) {
-	if err := n.ensure(ctx); err != nil {
+	if err := n.ensure(ctx, true); err != nil {
 		if errors.Is(err, group.ErrInviteOffline) {
 			return "", group.ErrInviteOffline
 		}
@@ -332,7 +332,7 @@ func (n *TailcatNet) Peers(ctx context.Context) ([]Peer, error) {
 	if n.cfg.Groups.Status().State != group.Active {
 		return nil, nil
 	}
-	if err := n.ensure(ctx); err != nil {
+	if err := n.ensure(ctx, false); err != nil {
 		return nil, errOffline
 	}
 	n.mu.Lock()

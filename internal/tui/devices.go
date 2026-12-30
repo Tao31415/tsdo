@@ -248,8 +248,9 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		if d.view.State == group.Active {
 			d.memberLine = min(d.memberLine+1, max(0, len(d.view.Members)-1))
-		} else if d.view.State == group.Independent && !d.view.PreviousGroup && d.view.PendingJoin == "" && key == "j" {
+		} else if d.view.CanPair() && key == "j" {
 			d.joining = true
+			d.err = nil
 			d.joinInput = nil
 			d.note = ""
 		}
@@ -276,7 +277,7 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 		if d.view.CanInvite() && d.view.Nearby == nil {
 			return a, a.deviceCmd("open-nearby")
 		}
-		if d.view.State == group.Independent && !d.view.PreviousGroup && d.view.PendingJoin == "" {
+		if d.view.CanPair() {
 			return a, a.deviceCmd("browse")
 		}
 	case "u":
@@ -333,6 +334,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		lines = append(lines, "")
 	}
 	switch {
+	case d.joining && g.CanPair():
+		lines = append(lines, apiclient.JoinLabel(g), i18n.T("group.pairing"), "", i18n.T("group.mergeWarning"), "",
+			i18n.T("group.invitePrompt"), i18n.T("tui.devices.input", len(d.joinInput)))
 	case g.PendingJoin != "":
 		lines = append(lines, i18n.T("group.pending"), "")
 		if d.confirm {
@@ -342,22 +346,12 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		}
 	case g.State == group.Independent:
 		lines = append(lines, i18n.T("group.independent"))
-		if g.Left {
+		if g.Left && !g.RejoinBlocked {
 			lines = append(lines, i18n.T("group.leftHelp"))
-		} else if g.PreviousGroup {
+		} else if g.PreviousGroup && !g.Left {
 			lines = append(lines, i18n.T("group.previous"))
 		}
 		lines = append(lines, "", "[c] "+i18n.T("group.create"))
-		if !g.PreviousGroup {
-			lines = append(lines, "[j] "+i18n.T("group.join"))
-		}
-		if !d.joining && !g.PreviousGroup {
-			lines = append(lines, "[n] "+i18n.T("near.find"))
-		}
-		if d.joining {
-			lines = append(lines, "", i18n.T("group.pairing"), i18n.T("group.mergeWarning"), i18n.T("group.invitePrompt"),
-				i18n.T("tui.devices.input", len(d.joinInput)))
-		}
 	case g.State == group.Active:
 		lines = append(lines, i18n.T("group.roster", g.ID, g.Version))
 		if g.Role == group.Admin {
@@ -366,10 +360,11 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 				lines = append(lines, "[n] "+i18n.T("near.open"))
 			}
 			if d.invitation != "" {
-				lines = append(lines, accentStyle.Render(d.note))
+				lines = append(lines, i18n.T("group.mergeWarning"), accentStyle.Render(d.note))
 				width := max(1, width-4)
 				tokenLines := invitationLines(d.invitation, width)
-				pageSize := max(1, height-len(lines)-4)
+				header := lipgloss.NewStyle().Width(width).Render(strings.Join(lines, "\n"))
+				pageSize := max(1, height-lipgloss.Height(header)-6)
 				start := min(d.inviteLine, max(0, len(tokenLines)-pageSize))
 				end := min(len(tokenLines), start+pageSize)
 				lines = append(lines, "")
@@ -393,14 +388,19 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 	case !d.busy && d.err == nil:
 		lines = append(lines, errStyle.Render(i18n.T("cli.err.group")))
 	}
-	if g.CanLeave() {
+	if g.RejoinBlocked {
+		lines = append(lines, errStyle.Render(i18n.T("api.source_conflict")))
+	} else if g.CanPair() && !d.joining && !d.confirm {
+		lines = append(lines, "[j] "+apiclient.JoinLabel(g), "[n] "+i18n.T("near.find"))
+	}
+	if g.CanLeave() && !d.joining {
 		if d.confirm {
 			lines = append(lines, accentStyle.Render(i18n.T("group.confirmLeave", g.ID)))
 		} else {
 			lines = append(lines, "[l] "+i18n.T("group.leave"))
 		}
 	}
-	if g.AckPending {
+	if g.AckPending && !d.joining {
 		lines = append(lines, apiclient.AckNotice(g), "[u] "+i18n.T("group.retryAck"))
 	}
 	if d.err != nil {

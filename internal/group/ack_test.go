@@ -77,14 +77,26 @@ func TestRosterAckEvidence(t *testing.T) {
 	join(d) // v3
 	c0 := testReplica(t, "c", &now)
 	join(c0) // v4
-	c1 := testReplica(t, "c1", &now)
-	join(c1) // v5
+	returning := testReplica(t, "c1", &now)
+	join(returning) // v5
 	acceptOffer(t, b, offer(t, a, b))
-	remove(c1) // v6
-	remove(c0) // v7
-	// A fresh identity with the old source node does not revive C1.
-	c2 := testReplica(t, "c1", &now)
-	join(c2) // v8
+	remove(returning) // v6
+	remove(c0)        // v7
+	// Reuse the original directory and its proof, never a synthetic
+	// duplicate of a retired source. C2 cannot speak for C1.
+	rejoin := func(peer *Store) {
+		t.Helper()
+		v := peer.Status()
+		if _, err := peer.Leave(v.ID, v.Version, v.MemberID, true); err != nil {
+			t.Fatal(err)
+		}
+		join(peer)
+		if peer.Status().MemberID == v.MemberID {
+			t.Fatal("reused a revoked membership")
+		}
+	}
+	c1ID := returning.Status().MemberID
+	rejoin(returning) // v8
 	acceptOffer(t, d, offer(t, a, d))
 	acceptOffer(t, b, offer(t, d, b))
 	fromB := offer(t, b, d)
@@ -108,7 +120,7 @@ func TestRosterAckEvidence(t *testing.T) {
 		acceptOffer(t, a, p)
 	}
 	before := a.Status()
-	if len(before.Removals) != 2 || before.Removals[0].MemberID != c1.Status().MemberID || len(before.Removals[0].Confirmations) != 2 {
+	if len(before.Removals) != 2 || before.Removals[0].MemberID != c1ID || len(before.Removals[0].Confirmations) != 2 {
 		t.Fatal("wrong waiting set")
 	}
 	for _, tc := range []string{"missing", "other-group", "other-signer", "replica-proof", "other-event", "other-history", "version-only", "future", "too-early", "new-identity", "no-signature"} {
@@ -133,8 +145,8 @@ func TestRosterAckEvidence(t *testing.T) {
 			case "too-early":
 				bad.Version = 5
 			case "new-identity":
-				bad.MemberID = c2.Status().MemberID
-				signer = readGroup(t, c2).MemberSeed
+				bad.MemberID = returning.Status().MemberID
+				signer = readGroup(t, returning).MemberSeed
 			}
 			bad.Signature = ed25519.Sign(ed25519.NewKeyFromSeed(signer), h.message(bad))
 			switch tc {
@@ -214,7 +226,7 @@ func TestRosterAckEvidence(t *testing.T) {
 			t.Fatal("private field in group view", private)
 		}
 	}
-	remove(c2) // v9: an admission once in the prefix is now historical.
+	remove(returning) // v9: an admission once in the prefix is now historical.
 	if g := a.Status(); g.Removals[0].Confirmations[0].Version != 8 || !g.Members[1].Unconfirmed {
 		t.Fatal("new event changed historical confirmation")
 	}
@@ -232,12 +244,10 @@ func TestRosterAckEvidence(t *testing.T) {
 		t.Fatal("new event inherited an acknowledgement")
 	}
 	remove(b)
-	// Reuse only a synthetic node, never membership credentials.
-	b2 := testReplica(t, b.node, &now)
-	join(b2)
+	rejoin(b)
 	for _, x := range a.Status().Removals {
 		for _, c := range x.Confirmations {
-			if c.MemberID == bID || c.MemberID == b2.Status().MemberID {
+			if c.MemberID == bID || c.MemberID == b.Status().MemberID {
 				t.Fatal("confirmation survived identity change")
 			}
 		}

@@ -198,6 +198,7 @@ func (e *Engine) cycle() {
 			}
 			defer func() { <-e.slots }()
 			err := e.syncPeer(p)
+			e.rememberConflict(p, err)
 			e.mu.Lock()
 			st.pulling = false
 			e.recordLocked(st, err)
@@ -415,6 +416,7 @@ func (e *Engine) OnLocalOp(op model.Op) {
 				_, err = e.push(ctx, p, []model.Op{op})
 			}
 			if !errors.Is(err, group.ErrPaused) {
+				e.rememberConflict(p, err)
 				e.mu.Lock()
 				e.recordLocked(st, err)
 				e.mu.Unlock()
@@ -492,10 +494,21 @@ func (e *Engine) merge(ctx context.Context, p netx.Peer, ops []model.Op) (core.R
 	return res, true
 }
 
+// Persist the observed fork before reporting it. Do not hold the engine
+// mutex while the group store validates and replaces its local record.
+func (e *Engine) rememberConflict(p netx.Peer, err error) {
+	if e.managed != nil && errors.Is(err, errConflict) && !e.blocked(p) {
+		if e.managed.SyncGroup().NoteConflict(p.MemberID) != nil {
+			e.logf("could not save source conflict")
+		}
+	}
+}
+
 func (e *Engine) contact(p netx.Peer, err error) {
 	if p.MemberID == "" {
 		return
 	}
+	e.rememberConflict(p, err)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.recordLocked(e.stateLocked(p), err)

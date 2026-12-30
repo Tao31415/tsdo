@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// Format 3 describes a never-grouped replica. Before an outbound request the
-// proof and attempt are durable. Clearing a rejected attempt or committing a
-// successful one needs just one atomic replacement, never a second key write.
+// Format 3 has no live membership. A pending return retains its previous
+// affiliation until the result is known. Each outcome takes one atomic
+// record replacement without rewriting the separate replica proof.
 const standalone = 3
 
 type delivery struct {
@@ -33,7 +33,8 @@ func (r *record) localMessage(node string) []byte {
 		Node, MemberID string
 		Roster         Roster
 		Delivery       *delivery
-	}{r.Format, node, keyID(r.MemberSeed), r.Roster, r.Delivery})
+		Previous       *record `json:",omitempty"`
+	}{r.Format, node, keyID(r.MemberSeed), r.Roster, r.Delivery, r.Previous})
 }
 
 func (r *record) signLocal(node string) {
@@ -69,7 +70,11 @@ func (a *JoinAttempt) Request() JoinRequest {
 		copy := *a.local.Delivery.Sync
 		syncInfo = &copy
 	}
-	return JoinRequest{Node: a.node, MemberID: keyID(a.local.MemberSeed), Proof: keyID(a.local.proofSeed), Sync: syncInfo}
+	req := JoinRequest{Node: a.node, MemberID: keyID(a.local.MemberSeed), Proof: keyID(a.local.proofSeed), Sync: syncInfo}
+	if a.local.Previous != nil && a.RequestID() != "" {
+		req.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(a.local.proofSeed), req.returnMessage(a.local.Roster, a.RequestID()))
+	}
+	return req
 }
 
 func (a *JoinAttempt) Issuer() string { return a.local.Delivery.Issuer }
@@ -117,69 +122,65 @@ func (a *JoinAttempt) Prove(q ResultQuery, c ResultChallenge) (ResultProof, erro
 // CheckInvitation rejects invalid input and old loopback destinations
 // before starting any network work. PrepareJoin repeats the checks on commit.
 func (s *Store) CheckInvitation(token string) error {
-	v := s.Status()
-	if v.State == Unavailable {
-		return ErrUnavailable
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _, err := s.checkInvitation(token, true)
+	return err
+}
+
+func (s *Store) checkInvitation(token string, tunnel bool) (*record, invitationPayload, error) {
+	var empty invitationPayload
+	r, err := s.read()
+	if err != nil {
+		return nil, empty, ErrUnavailable
 	}
-	if v.State != Independent || v.PreviousGroup {
-		return ErrAlreadyGrouped
+	if s.currentWindow() != nil {
+		return nil, empty, ErrWindowBusy
 	}
-	if v.Nearby != nil {
-		return ErrWindowBusy
+	if s.joining != nil {
+		return nil, empty, ErrJoinPending
 	}
-	if v.PendingJoin != "" {
-		return ErrJoinPending
+	if err := r.canApply(); err != nil {
+		return nil, empty, err
 	}
 	p, err := decodeInvitation(token)
-	if err != nil || !strings.HasPrefix(p.Issuer, "tailcat:") {
-		return ErrInvite
+	if err != nil || strings.HasPrefix(p.Issuer, "tailcat:") != tunnel {
+		return nil, empty, ErrInvite
 	}
 	if !s.now().Before(p.ExpiresAt) {
-		return ErrInviteExpired
+		return nil, empty, ErrInviteExpired
 	}
-	if p.Roster.hasSource(s.node) {
-		return ErrSourceConflict
+	return r, p, r.checkProposal(s.node, p.Roster)
+}
+
+// Both pairing paths rotate the authorization key, never the replica proof.
+func (s *Store) newAttempt(old *record) *record {
+	r := &record{Format: standalone, MemberSeed: make([]byte, ed25519.SeedSize), Delivery: &delivery{Sync: s.syncInfo}}
+	rand.Read(r.MemberSeed)
+	if old == nil {
+		r.proofSeed = make([]byte, ed25519.SeedSize)
+		rand.Read(r.proofSeed)
+	} else {
+		r.proofSeed = old.proofSeed
+		if old.returning() {
+			r.Previous = old
+		}
 	}
-	return nil
+	return r
 }
 
 func (s *Store) PrepareJoin(token string) (*JoinAttempt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := s.read()
+	old, p, err := s.checkInvitation(token, s.syncInfo != nil)
 	if err != nil {
-		return nil, ErrUnavailable
+		return nil, err
 	}
-	if r != nil && r.Format != standalone {
-		return nil, ErrAlreadyGrouped
-	}
-	if s.joining != nil || r != nil && r.Delivery != nil {
-		return nil, ErrJoinPending
-	}
-	p, err := decodeInvitation(token)
-	if err != nil {
-		return nil, ErrInvite
-	}
-	if strings.HasPrefix(p.Issuer, "tailcat:") != (s.syncInfo != nil) {
-		return nil, ErrInvite
-	}
-	if !s.now().Before(p.ExpiresAt) {
-		return nil, ErrInviteExpired
-	}
-	if p.Roster.hasSource(s.node) {
-		return nil, ErrSourceConflict
-	}
-	first := r == nil
-	if first {
-		r = &record{Format: standalone, proofSeed: make([]byte, ed25519.SeedSize)}
-		rand.Read(r.proofSeed)
-	}
-	r.MemberSeed = make([]byte, ed25519.SeedSize)
-	rand.Read(r.MemberSeed)
+	r := s.newAttempt(old)
 	r.Roster, r.Signature = p.Roster, p.RosterSig
-	r.Delivery = &delivery{InvitationID: p.ID, Issuer: p.Issuer, Sync: s.syncInfo}
+	r.Delivery.InvitationID, r.Delivery.Issuer = p.ID, p.Issuer
 	r.signLocal(s.node)
-	if s.write(r, first) != nil {
+	if s.write(r, old == nil) != nil {
 		return nil, ErrSave
 	}
 	s.nearbyError = ""
@@ -230,8 +231,11 @@ func (s *Store) checkAttempt(a *JoinAttempt, pending bool) (*record, error) {
 }
 
 func (s *Store) clearJoin(r *record) (Status, error) {
-	next := &record{Format: standalone, Roster: roster{Node: s.node}, proofSeed: r.proofSeed}
-	next.signLocal(s.node)
+	next := r.Previous
+	if next == nil {
+		next = &record{Format: standalone, Roster: roster{Node: s.node}, proofSeed: r.proofSeed}
+		next.signLocal(s.node)
+	}
 	if s.write(next, false) != nil {
 		return Status{}, ErrSave
 	}
@@ -299,6 +303,10 @@ func (s *Store) CommitJoin(a *JoinAttempt, result JoinResult) (Status, error) {
 		return Status{}, ErrResultProof
 	}
 	next := *a.local
+	if next.Previous != nil {
+		next.Pause = next.Previous.Pause
+		next.Previous = nil
+	}
 	next.Format, next.Roster, next.Signature, next.Sync = 2, v, result.Signature, result.Sync
 	next.Revocation = result.Removed
 	if next.Revocation != nil {

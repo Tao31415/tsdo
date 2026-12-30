@@ -360,3 +360,51 @@ func TestRosterAckPanel(t *testing.T) {
 		})
 	}
 }
+
+func TestRejoinPanel(t *testing.T) {
+	defer i18n.Init(string(i18n.Current()))
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			i18n.Init(lang)
+			for _, g := range []group.Status{
+				{State: group.Independent, PreviousGroup: true, Left: true},
+				{State: group.Removed, AckPending: true},
+			} {
+				view := func(g group.Status) app {
+					return app{width: 60, height: 18, mode: modeDevices, devices: devicePanel{view: g}}
+				}
+				press := func(ui app, k string) app {
+					t.Helper()
+					m, _ := ui.handleDeviceKey(k, "")
+					if v := m.View().Content; lipgloss.Height(v) > 18 || lipgloss.Width(v) > 60 {
+						t.Fatal("panel overflow")
+					}
+					return m.(app)
+				}
+				ui := view(g)
+				for _, label := range []string{"group.rejoin", "near.find"} {
+					if !strings.Contains(ui.View().Content, i18n.T(label)) {
+						t.Fatal("missing", label)
+					}
+				}
+				ui = press(ui, "j")
+				away := "while apart"
+				if lang == "zh" {
+					away = "离组期间"
+				}
+				if !strings.Contains(ui.View().Content, away) || !strings.Contains(ui.View().Content, i18n.T("tui.devices.input", 0)) {
+					t.Fatal("missing merge warning or paste controls")
+				}
+				ui = press(ui, "esc")
+				if ui.devices.joining || !strings.Contains(ui.View().Content, i18n.T("group.cancelled")) {
+					t.Fatal("could not cancel rejoin")
+				}
+				g.RejoinBlocked = true
+				ui = press(view(g), "j")
+				if ui.devices.joining || strings.Contains(ui.View().Content, i18n.T("group.rejoin")) {
+					t.Fatal("rejoin offered after conflict")
+				}
+			}
+		})
+	}
+}

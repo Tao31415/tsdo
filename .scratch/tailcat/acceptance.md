@@ -42,10 +42,10 @@
 
 | 编号 | 场景 | 负责项 | 结果 | 证据或受阻原因 |
 | --- | --- | --- | --- | --- |
-| <a id="record-s23"></a>[S23](spec.md#story-s23) | [B 主动退组或被移除，离组期间产生修改，再用原目录回到原组](../../docs/tailcat.md#s23) | [T13](issues/13-leave-rejoin.md) | 待验 | — |
+| <a id="record-s23"></a>[S23](spec.md#story-s23) | [B 主动退组或被移除，离组期间产生修改，再用原目录回到原组](../../docs/tailcat.md#s23) | [T13](issues/13-leave-rejoin.md) | 通过 | [T13 实测](issues/13-leave-rejoin.md#本次验证结果) 主动退组与已被移除两条路径均通过。原目录重配后换成员身份，删除和恢复保留来源与连续序号。中英文 CLI、伪终端和 Chromium 通过，另验附近配对、丢响应及重启。 |
 | <a id="record-s24"></a>[S24](spec.md#story-s24) | [A 仍列有 B₁，B 用原副本重配（Q42、Q49）](../../docs/tailcat.md#s24) | [T14](issues/14-replace-member.md) | 待验 | — |
 | <a id="record-s25"></a>[S25](spec.md#story-s25) | [C 误用 B₁ 的替换邀请，或兑换前 B₁ 被移除、已换成 B₂（Q42）](../../docs/tailcat.md#s25) | [T14](issues/14-replace-member.md) | 待验 | — |
-| <a id="record-s26"></a>[S26](spec.md#story-s26) | [原副本证明仍在、缺失、已发现副本冲突（Q49）](../../docs/tailcat.md#s26) | [T13](issues/13-leave-rejoin.md) | 待验 | — |
+| <a id="record-s26"></a>[S26](spec.md#story-s26) | [原副本证明仍在、缺失、已发现副本冲突（Q49）](../../docs/tailcat.md#s26) | [T13](issues/13-leave-rejoin.md) | 通过 | [T13 实测](issues/13-leave-rejoin.md#本次验证结果) 单持证明不能恢复访问。证明缺失、来源冲突、仍有旧登记和跨组申请均未改变名单或合并历史。同名同地址的空目录只能以新来源加入。 |
 | <a id="record-s27"></a>[S27](spec.md#story-s27) | [新增电脑、原地升级、发现冲突各走一次](../../docs/tailcat.md#s27) | [T06](issues/06-offline-member.md) | 通过 | [T06 真实回环与三端双语](issues/06-offline-member.md#本次验证结果) 旧版目录沿用节点号，空目录多批补齐 1,003 条转交记录。同名、无操作和间接来源分开显示。重复来源与历史冲突均被阻止，合法转交去重。 |
 | <a id="record-s28"></a>[S28](spec.md#story-s28) | [两端各有历史，或一端已在另一个组](../../docs/tailcat.md#s28) | [T03](issues/03-ordinary-invitation.md) | 部分通过 | 两个独立目录各有本地待办时可加入，已入组副本和结束组副本被拒绝且失败端历史不变。T05 复验独立历史双向合并及已入组者拒绝并组。 |
 | <a id="record-s29"></a>[S29](spec.md#story-s29) | [同机两个状态目录指向同一个本地端口](../../docs/tailcat.md#s29) | [T01](issues/01-local-replica.md) | 通过 | [T01 实测](issues/01-local-replica.md#本次验证结果) · [T02 实测](issues/02-create-group.md#本次验证结果) 补测错目录创建、结束和旧页，均未改变另一副本。[T09 实测](issues/09-pause.md#本次验证结果)验证错目录邀请、暂停与恢复均被拒。[T11 实测](issues/11-revoke.md#本次验证结果)已复验错目录加入、移除、退组及未核验实例拒绝。 |

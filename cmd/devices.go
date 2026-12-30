@@ -176,6 +176,9 @@ func newDevicesCmd() *cobra.Command {
 				if g.PendingJoin != "" {
 					return errors.New(i18n.T("api.group_join_pending"))
 				}
+				if g.RejoinBlocked {
+					return errors.New(i18n.T("api.source_conflict"))
+				}
 				fmt.Fprint(out, i18n.T("group.mergeWarning"), "\n", i18n.T("group.invitePrompt"))
 				data, readErr := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 16384))
 				if readErr != nil {
@@ -206,14 +209,14 @@ func newDevicesCmd() *cobra.Command {
 					printNearby(out, g)
 				} else if g.CanInvite() {
 					fmt.Fprintln(out, "  tsdo devices nearby  "+i18n.T("near.open"))
-				} else if g.State == group.Independent && !g.PreviousGroup && g.PendingJoin == "" {
+				} else if g.CanPair() {
 					fmt.Fprintln(out, "  tsdo devices nearby  "+i18n.T("near.find"))
+				}
+				if g.CanPair() && g.Nearby == nil {
+					fmt.Fprintln(out, "  tsdo devices join    "+apiclient.JoinLabel(g))
 				}
 				if g.State == group.Independent && g.PendingJoin == "" && g.Nearby == nil {
 					fmt.Fprintln(out, "  tsdo devices create  "+i18n.T("group.create"))
-					if !g.PreviousGroup {
-						fmt.Fprintln(out, "  tsdo devices join    "+i18n.T("group.join"))
-					}
 				} else if g.CanEnd() {
 					fmt.Fprintln(out, "  tsdo devices end     "+i18n.T("group.end"))
 				}
@@ -267,9 +270,9 @@ func printGroup(w io.Writer, g group.Status) {
 	switch g.State {
 	case group.Independent:
 		fmt.Fprintln(w, i18n.T("group.independent"))
-		if g.Left {
+		if g.Left && !g.RejoinBlocked {
 			fmt.Fprintln(w, i18n.T("group.leftHelp"))
-		} else if g.PreviousGroup {
+		} else if g.PreviousGroup && !g.Left && g.PendingJoin == "" {
 			fmt.Fprintln(w, i18n.T("group.previous"))
 		}
 	case group.Active:
@@ -285,6 +288,9 @@ func printGroup(w io.Writer, g group.Status) {
 	default:
 		fmt.Fprintln(w, i18n.T("cli.err.group"))
 		return
+	}
+	if g.RejoinBlocked {
+		fmt.Fprintln(w, i18n.T("api.source_conflict"))
 	}
 	if g.PendingJoin != "" {
 		fmt.Fprintln(w, i18n.T("group.pending"))

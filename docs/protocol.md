@@ -1,6 +1,6 @@
 # Sync protocol
 
-T12 exposes local UI and management routes on loopback. Paired devices
+T13 exposes local UI and management routes on loopback. Paired devices
 use [Tailcat](tailcat.md) with separate pairing, roster verification and
 replication services.
 
@@ -255,7 +255,7 @@ the approved nearby redemption described in [Nearby pairing](#nearby-pairing). T
 
 | Request | Result |
 | --- | --- |
-| `GET /group` | 200 with state `independent`, `active` or `unavailable`. An ended group reports `previous_group: true`. An unresolved application exposes a public `pending_join` identifier. A joined device may report `ack_pending: true`. |
+| `GET /group` | 200 with state `independent`, `active`, `removed` or `unavailable`. An ended group reports `previous_group: true`. An unresolved application exposes a public `pending_join` identifier. A joined device may report `ack_pending: true`. |
 | `POST /group/create` with `{}` | 201 with a new group ID, roster version 1, role `admin`, the local member ID and one roster entry. Repeated creation returns 409. |
 | `POST /group/invite` with `{}` | 201 with an opaque five-minute invitation and a full merge warning. Only the current administrator can issue one. |
 | `POST /group/join` with `{"invitation":"…"}` | 201 after the issuer consumes the invitation and the joining replica verifies the signed roster. |
@@ -268,7 +268,7 @@ the approved nearby redemption described in [Nearby pairing](#nearby-pairing). T
 | `POST /group/end` with `{"id":"…","version":1,"confirm":true}` | 200 with independent status. Send the exact ID and version displayed before confirmation. Cancellation sends no request. |
 
 `POST /group/invite` returns a five-minute bearer token and a warning covering
-lists, todos, deletions, transfer history, machine information and the
+lists, todos, deletions, relayed history, edits made while apart, machine information and the
 irreversibility of delivered data. The token is signed by the current
 administrator and includes the private pairing address and roster commitments.
 The two permanent group addresses are released only after authorization. Only a hash, expiry
@@ -315,6 +315,42 @@ refresh hint. An asynchronous failure may set a local `nearby_error`.
    the administrator, the administrator can close the window or let it expire.
    Issuing or cancelling an ordinary invitation leaves the window alone and
    vice versa. A new roster invalidates both kinds of old-version requests.
+
+## Rejoining the original group
+
+Both `POST /group/join` and approved nearby applications accept a locally
+departed or verifiably removed replica. The applicant verifies the original
+group ID and administrator, the extension of its last trusted roster, and the
+removal of its exact prior member ID. A locally held removal must match the
+one in that history. The check runs before sending a redemption.
+
+The two private redemption routes accept an additional `join.return_proof`
+for a returning replica. It is an Ed25519 signature by the original proof key
+over the domain-separated [rejoin message](../internal/group/rejoin.go).
+The message binds the group, roster version, invitation ID or nearby request
+nonce, source node, proof key, new membership key and service addresses.
+For nearby pairing the initial digest covers the application before attaching
+this signature. The issuer verifies both the digest and the signature at
+redemption. Public keys in a roster cannot substitute for the signature.
+
+The issuer checks active members and signed removals under the same lock as
+admission. An old member ID cannot be reused. An accepted return advances
+the roster once. The new ID starts without the old signer's confirmations.
+The original source and its operation sequence are unchanged. Local pauses
+remain bound to the replica proof.
+
+| Condition | Result |
+| --- | --- |
+| Matching current registration | `group_replace_required`. No automatic replacement or second registration. |
+| Different group or administrator | `group_wrong_group`. The original affiliation stays intact. |
+| Missing or invalid return signature, or unverifiable affiliation | `group_replica_proof`. No registration. Missing local key material gives `group_unavailable` and preserves the directory. |
+| Conflicting node and proof bindings or a known history fork | `source_conflict`. The local conflict record names the peer proof and stays out of invitations and rosters. A blocked returning device reports `rejoin_blocked: true`. |
+
+An uncertain rejoin keeps `previous_group: true` alongside `pending_join`.
+A definitive rejection or local cancellation restores the earlier
+disconnected state. Only a successful result commits the new membership.
+The administrator may need to remove a residual registration after
+cancellation or expiry. Full directory cloning remains unsupported.
 
 ## Result recovery
 

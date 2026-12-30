@@ -1,6 +1,6 @@
 # Architecture
 
-T12 runs a local service per replica. One-time pairing, roster exchange
+T13 runs a local service per replica. One-time pairing, roster exchange
 and operation replication each have their own Tailcat listener. A
 [nearby window](#nearby-pairing) adds a temporary listener on demand. Released v0.1.4
 uses Tailscale.
@@ -118,6 +118,23 @@ then discards the member key, private peer directory and pending delivery.
 The signed roster and independent replica proof remain available for
 future identity checks. The replica starts independently after a restart.
 See the [local and verification protocols](protocol.md#device-removal).
+
+## Returning to the original group
+
+[Re-pairing](../internal/group/rejoin.go) uses the same admission path for
+an invitation and an approved nearby application. A returning directory
+checks the original administrator, signed roster ancestry and removal of
+its former identity. The issuer checks the original proof key's signature
+over this application and issues a new membership. A retained proof alone
+cannot open the verification or replication channel.
+
+While the result is uncertain, the [local application](../internal/group/join.go)
+preserves the disconnected affiliation in the same atomic record. A rejection
+or cancellation restores it. Successful admission keeps local pause choices,
+discards the old membership material and leaves the operation log untouched.
+A signed local record of detected peer conflicts survives removal, departure
+and restart. A new application cannot clear that record. See the
+[rejoin protocol](protocol.md#rejoining-the-original-group).
 
 ## Confirming a removal
 

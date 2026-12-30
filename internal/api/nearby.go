@@ -63,12 +63,20 @@ func (a *API) nearbyLocal(mux *http.ServeMux) {
 			return
 		}
 		v := a.groups.Status()
-		if v.State != group.Independent || v.PreviousGroup {
-			a.groupError(w, group.ErrAlreadyGrouped)
+		if v.State == group.Unavailable {
+			a.groupError(w, group.ErrUnavailable)
 			return
 		}
-		if v.PendingJoin != "" || v.Nearby != nil {
+		if v.RejoinBlocked {
+			a.groupError(w, group.ErrSourceConflict)
+			return
+		}
+		if v.PendingJoin != "" || v.Nearby != nil && v.State != group.Active {
 			a.groupError(w, group.ErrWindowBusy)
+			return
+		}
+		if !v.CanPair() {
+			a.groupError(w, group.ErrAlreadyGrouped)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)

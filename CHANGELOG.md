@@ -32,6 +32,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   advertises an ephemeral Tailcat endpoint. Compare both screens and approve
   on the administrator before registration. Private invitations remain
   available when multicast is blocked.
+- T13 re-pairing from the original directory after local departure or
+  verified removal. A fresh invitation or approved nearby application
+  restores sync under a new member ID. Offline edits keep their original
+  sources and sequence numbers. The CLI, TUI and Web explain when an
+  existing registration, missing proof or conflict prevents rejoining.
 - T12 per-removal confirmations on the administrator in the CLI, TUI
   and Web. Remaining members can relay signed receipts. Confirmations
   show the actual roster version applied, survive restarts and remain

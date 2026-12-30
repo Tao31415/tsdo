@@ -130,3 +130,10 @@ func RemovalLines(g group.Status, event group.RemovalProgress) (string, []string
 	}
 	return title, lines
 }
+
+func JoinLabel(g group.Status) string {
+	if g.Left || g.State == group.Removed {
+		return i18n.T("group.rejoin")
+	}
+	return i18n.T("group.join")
+}

@@ -1,4 +1,4 @@
-# tsdo 免登录同步交接 · T11、T12 本地验收完成
+# tsdo 免登录同步交接 · T13 本地验收完成
 
 ## 1. 当前总目标与验收标准
 
@@ -6,11 +6,20 @@
 
 完成 [T12 名单确认](.scratch/tailcat/issues/12-roster-ack.md) 的 [S42](docs/tailcat.md#s42)、[S43](docs/tailcat.md#s43)、[S44](docs/tailcat.md#s44)。管理设备逐次显示留组对端的确认版本，支持其他成员代转、跳版和清理过期结果后的核验。未收到确认时不推断对方未执行。
 
-用户最后要求暂不发布，只把本轮改动合成一个提交更新本地 `main`。基线 `5414c8d`，用 `git log -1 --oneline` 读取本地提交。未推送、未打标签、未发布，未改外部工单。远端 CI 仅覆盖基线。T01–T09、T11、T12 已交付当前范围，剩余 12 项。T07 的 S30 双机同名、Wi-Fi 组播隔离仍待真机验证，T10 保留。
+完成 [T13 原目录重配](.scratch/tailcat/issues/13-leave-rejoin.md)的 [S23](docs/tailcat.md#s23)、[S26](docs/tailcat.md#s26)。主动退组或已被移除后，原目录重新获准时取得新成员身份，合并离组期间的操作，保留来源及连续序号。原身份仍在、跨组、证明缺失或已知冲突时不能普通重配。
+
+本次以 `5414c8d` 为基线，一并交付 T11、T12（原本地提交 `40cc742`）和 T13。合并范围包含三项实现和验收记录，不含打标签或发布。T01–T09、T11–T13 已交付当前范围，剩余 11 项。T07 的 S30 双机同名、Wi-Fi 组播隔离仍待真机验证。
 
 ## 2. 已完成改动清单
 
-本轮共 53 个文件。完整测试证据见 [T11 实测](.scratch/tailcat/issues/11-revoke.md#本次验证结果)和 [T12 实测](.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)。精确路径清单用 `git diff --name-status 5414c8d HEAD` 获取。
+T13 的改动与[验收记录](.scratch/tailcat/issues/13-leave-rejoin.md#本次验证结果)如下。T13 的三个新文件见下列清单。
+
+- 新增 `internal/group/rejoin.go`，用 `CanPair`、`checkProposal`、`checkApplicant` 和 `NoteConflict` 判定重配条件并保留冲突记录。`internal/group/{group,record,join,invite,nearby}.go` 在普通邀请和附近配对两条路径核对原副本证明。待取回时保存上一次归属，拒绝或取消时恢复。获准时保留原暂停设置。
+- `internal/sync/engine.go` 的 `rememberConflict` 保存已发现的历史冲突。`internal/netx/tailcat.go` 的 `ensure` 区分显式配对与日常同步。`internal/api/{delivery,nearby}.go` 和 `internal/apiclient/{client,devices}.go` 处理重配、结果取回和拒绝原因。
+- `cmd/{devices,nearby}.go`、`internal/tui/devices.go`、`internal/i18n/i18n.go`、`internal/api/web/app.js` 提供中英文提示和重配入口。新增 `cmd/rejoin_test.go`、`internal/group/rejoin_test.go`，更新 `cmd/revoke_test.go`、`internal/group/ack_test.go`、`internal/api/delivery_test.go`、`internal/tui/devices_test.go`。
+- 更新 `README.md`、`CHANGELOG.md`、`docs/{README.zh-CN,architecture,protocol,tailcat}.md`、`HANDOFF.md`、`.scratch/tailcat/{README,spec,acceptance}.md` 和 `.scratch/tailcat/issues/{11-revoke,12-roster-ack,13-leave-rejoin}.md`。
+
+此前 T11、T12 共 53 个文件。完整测试证据见 [T11 实测](.scratch/tailcat/issues/11-revoke.md#本次验证结果)和 [T12 实测](.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)。
 
 - `internal/group/revoke.go` 的 Removal、admissions、extends、Remove、AcceptRemoval、Leave、CanRemove、CanLeave 负责版本延续、单独签名证明、管理端撤销和本机退组。退组保留签名归属与原副本证明，清除成员私钥、私有目录和待确认回调。
 - `internal/group/record.go`、`internal/group/group.go` 的 Roster、record.valid、status 和 End 分开持久化名单、个人移除证明和退组签名。管理端 LastRemoval 和 Member.Unconfirmed 只标记最近一次移除时已在组内的留组对端。不会根据在线推测确认。
@@ -27,6 +36,8 @@
 
 ## 3. 已运行验证与真实结果
 
+2026-12-30，[T13 命令与结果](.scratch/tailcat/issues/13-leave-rejoin.md#复现命令与结果)。macOS arm64、Go 1.27.5、Tailcat v0.8.0。`make check`、模块和 Web 语法检查通过。full、lite、full 竞态、lite 竞态四轮均关闭测试缓存，每轮 13 个包、119 个顶层测试、103 个子测试通过，未跳过用例。五轮重点竞态共 55 个顶层测试、145 个子测试通过。两种构建另用临时 overlay 验证 8 路并发的重配、兑换、重启恢复及实际本机接口，每次只登记一次。6 个主程序和 78 个测试程序交叉编译及架构核对通过，Linux 与 Windows 未运行。前序中英文 CLI、伪终端与 Chromium 已验证两条重配路径，网页覆盖 320、375、720、1200 像素。无遗留测试失败。
+
 2026-12-29，macOS arm64、Go 1.27.5、Tailcat v0.8.0。仅隔离目录、合成资料和本机回环 DERP/STUN。交接记录中 T11 阶段的[复现命令与结果](.scratch/tailcat/issues/11-revoke.md#复现命令与结果)如下。
 
 - 设 `GOPROXY=off GOFLAGS=-mod=readonly`。T11 的 `make check`、`go test -count=1 -timeout=240s ./...` 及加 `-tags lite`、`-race`、两者同时添加均通过。四轮各 105 个顶层测试、72 个子测试。五轮重点竞态合计 155 个顶层测试、105 个子测试。均无跳过。
@@ -39,9 +50,9 @@ T12 复验见[命令与结果](.scratch/tailcat/issues/12-roster-ack.md#复现�
 
 ## 4. 未完成事项与下一步第一条指令
 
-1. 本轮到本地 `main` 为止。继续前执行 `git status --short --branch && git log -2 --oneline`。保留本地领先提交，未经用户新指示不要推送、打标签、发布或新建外部工单。
-2. 下一项建议 [T13 原目录重新配对](.scratch/tailcat/issues/13-leave-rejoin.md)。先核对[任务总表](.scratch/tailcat/README.md)、[规格](.scratch/tailcat/spec.md)、[验收清单](.scratch/tailcat/acceptance.md)、[S23](docs/tailcat.md#s23)、[S26](docs/tailcat.md#s26) 和 [ADR 0007](docs/adr/0007-separate-replica-proof-from-membership.md)。
-3. 先用两个隔离目录复现 B 退组、A 移除旧登记、两端各自离线编辑后 B 原目录重配。再测 B 先被移除、证明缺失或冲突、旧身份仍在名单等分支。旧身份仍在时不得普通加入，指定替换留给 T14。新成员身份不得继承旧名单确认。
+1. 继续前执行 `git status --short --branch && git log -2 --oneline`。核对 T11–T13 的合并记录和当前工作区。未经新指示不要打标签、发布或新建外部工单。
+2. [任务总表](.scratch/tailcat/README.md)中 T10、T14、T15 均依赖 T07。复核 [S30](.scratch/tailcat/issues/07-nearby-pairing.md#本次验证结果) 的双机同名与 Wi-Fi 组播隔离证据。回环验证不能替代真机。
+3. [T14 指定替换](.scratch/tailcat/issues/14-replace-member.md)尚未实现。继续这一项时先读 [S24](docs/tailcat.md#s24)、[S25](docs/tailcat.md#s25)、[S46](docs/tailcat.md#s46) 和 [ADR 0007](docs/adr/0007-separate-replica-proof-from-membership.md)。T13 的普通邀请重复登记拒绝用例应继续通过。
 
 ## 5. 关键约束与已排雷结论
 

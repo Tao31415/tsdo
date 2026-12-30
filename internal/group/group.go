@@ -41,6 +41,7 @@ var (
 
 // Status is the public view. Never expose stored credentials to clients.
 type Status struct {
+	RejoinBlocked bool              `json:"rejoin_blocked,omitempty"`
 	Removals      []RemovalProgress `json:"removals,omitempty"`
 	Left          bool              `json:"left,omitempty"`
 	LastRemoval   uint64            `json:"last_removal,omitempty"`
@@ -132,11 +133,12 @@ func (r *record) status() Status {
 		v := Status{State: Independent}
 		if r != nil && r.Delivery != nil {
 			v.PendingJoin = keyID(r.MemberSeed)
+			v.PreviousGroup = r.Previous != nil
 		}
 		return v
 	}
 	if len(r.LeaveSignature) != 0 {
-		return Status{State: Independent, PreviousGroup: true, Left: true}
+		return Status{State: Independent, PreviousGroup: true, Left: true, RejoinBlocked: len(r.Conflicts) != 0}
 	}
 	if len(r.EndSignature) != 0 {
 		return Status{State: Independent, PreviousGroup: true}
@@ -149,7 +151,7 @@ func (r *record) status() Status {
 		memberID = hex.EncodeToString(ed25519.NewKeyFromSeed(r.MemberSeed).Public().(ed25519.PublicKey))
 	}
 	if x := r.Revocation; x != nil {
-		return Status{State: Removed, AckPending: r.Delivery != nil, ID: v.ID, Version: x.Version, MemberID: memberID, LastRemoval: x.Version}
+		return Status{State: Removed, RejoinBlocked: len(r.Conflicts) != 0, AckPending: r.Delivery != nil, ID: v.ID, Version: x.Version, MemberID: memberID, LastRemoval: x.Version}
 	}
 	var last uint64
 	var progress []RemovalProgress

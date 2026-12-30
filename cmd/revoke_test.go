@@ -272,8 +272,13 @@ func TestTailcatLeaveLocally(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err = b.JoinGroup(inv.Token); err == nil {
-				t.Fatal("ordinary invitation restored previous affiliation")
+			rejoined, err := b.JoinGroup(inv.Token)
+			if state == "unconfirmed" {
+				if err == nil || !reflect.DeepEqual(snapshot(t, b), after) || !nearbyState(t, b).Left {
+					t.Fatal("ordinary invitation duplicated a still-listed member")
+				}
+			} else if err != nil || rejoined.MemberID == gb.MemberID || rejoined.Version != 5 {
+				t.Fatal("removed, then departed member did not obtain a new identity", err)
 			}
 		})
 	}

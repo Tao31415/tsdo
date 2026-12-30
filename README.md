@@ -6,7 +6,7 @@ The development build syncs paired replicas over Tailcat without a login.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Working tree · T12
+## Working tree · T13
 
 The development build runs offline on this machine. Before switching, stop
 the old daemon with its original binary. Use a separate loopback port for
@@ -111,8 +111,29 @@ case you can keep editing or run `tsdo devices leave`. In the TUI press
 `v`, then `l` and confirm. On the Web choose **Leave on this device**.
 Leaving stops all contact, including roster updates. It preserves your
 history and replica proof and leaves the administrator’s roster unchanged.
-Use an empty directory to join another group. Re-pairing the original
-directory is planned for T13.
+
+<a id="rejoin"></a>
+
+**Rejoin the original group.** After leaving locally or receiving a verified
+removal, keep using the same state directory. Pairing again merges both
+histories, including edits, deletions and restorations made while apart.
+
+1. On the administrator, check `tsdo devices`. If the old ID is still listed,
+   an ordinary invitation cannot replace it. For now, explicitly
+   [remove that ID](#remove-device) before issuing a fresh invitation or
+   opening a [nearby window](#nearby-pairing).
+2. On the returning device, run `tsdo devices join` and paste the invitation
+   on standard input. In the TUI use `v`, then `j`. On the Web choose
+   **Rejoin the original group**. You can also pair nearby.
+3. Check the new member ID with `tsdo devices`. The source node and operation
+   sequence continue. Old roster confirmations stay with their original
+   signer. Check [pause settings](#pause-sync) if sync is still paused.
+
+If interrupted, use `tsdo devices recover`. Cancelling the request locally
+keeps the original group restriction. Ask the administrator to check for
+a registration before trying again. For a different group, a missing
+replica proof or a detected source conflict, **keep the original directory**
+and pair from a new empty directory with its own local port.
 
 <a id="pause-sync"></a>
 
@@ -202,7 +223,7 @@ Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
 and `install.sh --lite` for the smaller build. Downloads are verified with
 `checksums.txt` when available.
 
-To build the development version from source, see [T12](#working-tree--t12).
+To build the development version from source, see [T13](#working-tree--t13).
 
 ### Quick start
 
