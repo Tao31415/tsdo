@@ -118,10 +118,9 @@ history and replica proof and leaves the administrator’s roster unchanged.
 removal, keep using the same state directory. Pairing again merges both
 histories, including edits, deletions and restorations made while apart.
 
-1. On the administrator, check `tsdo devices`. If the old ID is still listed,
-   an ordinary invitation cannot replace it. For now, explicitly
-   [remove that ID](#remove-device) before issuing a fresh invitation or
-   opening a [nearby window](#nearby-pairing).
+1. Check `tsdo devices` on the administrator. If the old ID is still listed,
+   [replace that exact member](#replace-device). If it has already been
+   removed, use an ordinary invitation or [nearby pairing](#nearby-pairing).
 2. On the returning device, run `tsdo devices join` and paste the invitation
    on standard input. In the TUI use `v`, then `j`. On the Web choose
    **Rejoin the original group**. You can also pair nearby.
@@ -134,6 +133,24 @@ keeps the original group restriction. Ask the administrator to check for
 a registration before trying again. For a different group, a missing
 replica proof or a detected source conflict, **keep the original directory**
 and pair from a new empty directory with its own local port.
+
+<a id="replace-device"></a>
+
+**Replace a listed member.** Use the original directory on the returning
+device. Check the old member ID on the administrator, even if you recognize
+the hostname. Choose one of the following paths.
+
+| Path | On the administrator |
+| --- | --- |
+| Remote | Run `tsdo devices replace <member-id>` and confirm the displayed ID. In the TUI press `v`, select the member and press `b`, then `y`. On the Web choose **Replace** beside the member and confirm. Send the five-minute invitation privately. Redemption from the original directory completes the replacement without another approval. |
+| Nearby | [Open a window and select it on the returning device](#nearby-pairing). Compare both screens, then run `tsdo devices approve-replacement <member-id>`. In the TUI use ↑/↓ to select the old member, then `b` and `y`. On the Web select the old member, check that the codes match and confirm **Approve replacement**. |
+
+Cancel unused invitations with `tsdo devices cancel-invite` or close the
+window with `tsdo devices cancel-nearby`. An ordinary invitation or ordinary
+approval cannot create a duplicate. If the directory differs or the old ID
+has changed, check the roster again. A successful replacement advances it
+once without changing the member count. Each peer cuts off the old identity
+on receipt. Pauses follow the verified directory. Resume manually when ready.
 
 <a id="pause-sync"></a>
 
