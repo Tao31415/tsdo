@@ -41,6 +41,7 @@ var (
 
 // Status is the public view. Never expose stored credentials to clients.
 type Status struct {
+	Transfer      *AdminTransfer    `json:"transfer,omitempty"`
 	RejoinBlocked bool              `json:"rejoin_blocked,omitempty"`
 	Removals      []RemovalProgress `json:"removals,omitempty"`
 	Left          bool              `json:"left,omitempty"`
@@ -60,11 +61,11 @@ type Status struct {
 }
 
 func (v Status) CanEnd() bool {
-	return v.State == Active && v.Role == Admin && len(v.Members) == 1 && v.Members[0].ID == v.MemberID
+	return v.Transfer == nil && v.State == Active && v.Role == Admin && len(v.Members) == 1 && v.Members[0].ID == v.MemberID
 }
 
 func (v Status) CanInvite() bool {
-	return v.State == Active && v.Role == Admin && len(v.Members) >= 1
+	return v.Transfer == nil && v.State == Active && v.Role == Admin && len(v.Members) >= 1
 }
 
 type Member struct {
@@ -156,7 +157,8 @@ func (r *record) status() Status {
 	var last uint64
 	var progress []RemovalProgress
 	pending := make(map[string]bool)
-	if memberID == v.Admin && len(v.Removals) > 0 {
+	released := r.Transfer != nil && len(r.Transfer.Release) > 0
+	if memberID == v.Admin && !released && len(v.Removals) > 0 {
 		last = v.Removals[len(v.Removals)-1].Version
 		progress = r.progress(v.admissions())
 		for _, c := range progress[len(progress)-1].Confirmations {
@@ -167,9 +169,13 @@ func (r *record) status() Status {
 		public = append(public, Member{ID: m.ID, Node: m.Node, Role: m.Role, Unconfirmed: pending[m.ID], Paused: r.Pause != nil && slices.Contains(r.Pause.Proofs, m.Proof)})
 		if m.ID == memberID {
 			role = m.Role
+			if released {
+				role = "member"
+				public[len(public)-1].Role = role
+			}
 		}
 	}
-	return Status{State: Active, Removals: progress, LastRemoval: last, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
+	return Status{State: Active, Transfer: r.transferView(memberID), Removals: progress, LastRemoval: last, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
 		MemberID: memberID, Members: public, AckPending: r.Delivery != nil}
 }
 
@@ -240,6 +246,7 @@ func (s *Store) End(id string, version uint64, confirm bool) (Status, error) {
 	}
 	// Retain proof of the previous affiliation, but discard the authority
 	// to sign as this member. An absent key alone is not evidence of ending.
+	r.Delivery, r.LocalSignature, r.Results = nil, nil, nil
 	r.EndSignature = ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), r.endMessage())
 	r.MemberSeed = nil
 	r.Sync = nil

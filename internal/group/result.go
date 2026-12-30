@@ -163,12 +163,34 @@ func (r *record) resultIndex(q ResultQuery) int {
 	})
 }
 
+// A former issuer keeps the same membership key for result challenges.
+// Authority to redeem new invitations is checked separately under the lock.
+func (r *record) canDeliver() bool {
+	v := r.status()
+	if v.State != Active {
+		return false
+	}
+	if v.MemberID == r.Roster.Admin {
+		return true
+	}
+	return slices.ContainsFunc(r.Roster.Transfers, func(x succession) bool { return x.From == v.MemberID })
+}
+
+func (s *Store) CanServePairing() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, err := s.read()
+	// A lost final reply may leave the applicant waiting even after the
+	// last result was deleted. The original issuer can still sign absence.
+	return err == nil && r != nil && r.canDeliver()
+}
+
 func (s *Store) deliveryRecord(id string) (*record, error) {
 	r, err := s.read()
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	if r == nil || r.Roster.ID != id || r.status().Role != Admin {
+	if r == nil || r.Roster.ID != id || !r.canDeliver() {
 		return nil, ErrResultProof
 	}
 	if r.prune(s.now()) && s.write(r, false) != nil {
@@ -241,7 +263,7 @@ func (s *Store) Deliver(p ResultProof) (*JoinResult, error) {
 	}
 	if q.Action == "fetch" {
 		out := *j
-		out.Removed = r.Roster.removal(q.MemberID)
+		out.Removed = r.Roster.removalProof(r.Roster.removal(q.MemberID))
 		return &out, nil
 	}
 	r.Results = slices.Delete(r.Results, i, i+1)
@@ -249,7 +271,7 @@ func (s *Store) Deliver(p ResultProof) (*JoinResult, error) {
 		return nil, ErrSave
 	}
 	if x := r.Roster.removal(q.MemberID); x != nil {
-		return &JoinResult{Removed: x}, nil
+		return &JoinResult{Removed: r.Roster.removalProof(x)}, nil
 	}
 	return nil, nil
 }

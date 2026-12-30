@@ -16,13 +16,14 @@ import (
 // only to identify the local replica. It is separate from member ID, which is
 // the authorization key.
 type Roster struct {
-	Removals []Removal      `json:"removals,omitempty"`
-	ID       string         `json:"id"`
-	Version  uint64         `json:"version"`
-	Node     string         `json:"node"`
-	Admin    string         `json:"admin"`
-	Proof    string         `json:"proof,omitempty"` // format 1 founding proof
-	Members  []RosterMember `json:"members,omitempty"`
+	Transfers []succession   `json:"transfers,omitempty"`
+	Removals  []Removal      `json:"removals,omitempty"`
+	ID        string         `json:"id"`
+	Version   uint64         `json:"version"`
+	Node      string         `json:"node"`
+	Admin     string         `json:"admin"`
+	Proof     string         `json:"proof,omitempty"` // format 1 founding proof
+	Members   []RosterMember `json:"members,omitempty"`
 }
 
 type RosterMember struct {
@@ -41,6 +42,9 @@ func (v Roster) message() []byte {
 }
 
 type record struct {
+	Abandoned         *registration       `json:"abandoned,omitempty"`
+	TransferSeq       map[string]uint64   `json:"transfer_seq,omitempty"`
+	Transfer          *succession         `json:"transfer,omitempty"`
 	Previous          *record             `json:"previous,omitempty"`
 	Conflicts         []string            `json:"conflicts,omitempty"`
 	ConflictSignature []byte              `json:"conflict_signature,omitempty"`
@@ -69,6 +73,9 @@ func (r *record) valid(node string) bool {
 		!r.validConflicts() || !r.validPause() || !r.validLocal(node) {
 		return false
 	}
+	if !r.validTransferState() {
+		return false
+	}
 	if r.Format != 2 && (len(r.Acks) != 0 || len(r.Sync) != 0 || r.Revocation != nil || len(r.LeaveSignature) != 0) {
 		return false
 	}
@@ -87,12 +94,12 @@ func (r *record) valid(node string) bool {
 		return false
 	}
 	for _, result := range r.Results {
-		if result.Removed != nil || result.Roster.ID != v.ID || result.Roster.Version > v.Version || !result.valid(v.Admin) {
+		if result.Removed != nil || result.Roster.ID != v.ID || result.Roster.Version > v.Version || !result.valid(v.adminAt(result.Roster.Version)) {
 			return false
 		}
 	}
 	if r.Format == 1 {
-		if len(v.Removals) != 0 || v.Version != 1 || v.Node != node || v.Admin == v.Proof || v.Proof != hex.EncodeToString(proof) {
+		if len(v.Transfers) != 0 || len(v.Removals) != 0 || v.Version != 1 || v.Node != node || v.Admin == v.Proof || v.Proof != hex.EncodeToString(proof) {
 			return false
 		}
 	} else {
@@ -116,7 +123,7 @@ func (r *record) valid(node string) bool {
 			seenID[m.ID], seenNode[m.Node], seenProof[m.Proof] = true, true, true
 			if m.Role == Admin {
 				adminCount++
-				if m.ID != v.Admin || m.Node != v.Node {
+				if m.ID != v.Admin || len(v.Transfers) == 0 && m.Node != v.Node {
 					return false
 				}
 			}
@@ -137,7 +144,7 @@ func (r *record) valid(node string) bool {
 			}
 		}
 		if len(r.LeaveSignature) != 0 {
-			return local != v.Admin && len(r.MemberSeed) == 0 && len(r.EndSignature) == 0 &&
+			return (local != v.Admin || r.Revocation != nil) && len(r.MemberSeed) == 0 && len(r.EndSignature) == 0 &&
 				len(r.Sync) == 0 && len(r.Results) == 0 && r.Delivery == nil &&
 				verify(local, r.leaveMessage(), r.LeaveSignature)
 		}

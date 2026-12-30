@@ -58,9 +58,7 @@ func (v Roster) ackHistory(joined map[string]uint64) ackHistory {
 	}
 	for _, m := range v.Members {
 		admission(joined[m.ID], m.ID, m.Node, m.Proof)
-		if m.ID != v.Admin {
-			h.current[m.ID] = joined[m.ID]
-		}
+		h.current[m.ID] = joined[m.ID]
 	}
 	for _, x := range v.Removals {
 		admission(x.Joined, x.MemberID, x.Node, x.Proof)
@@ -74,6 +72,9 @@ func (v Roster) ackHistory(joined map[string]uint64) ackHistory {
 			h.prefix[x.Version] = signedMessage("removal", x.Signature)
 		}
 		h.removals[x.Version] = x.Signature
+	}
+	for _, x := range v.Transfers {
+		h.prefix[x.Version] = signedMessage("succession", x.Receipt)
 	}
 	digest := sha256.New()
 	for i := 1; i < len(h.prefix); i++ {
@@ -172,7 +173,7 @@ func (s *Store) acknowledge(r *record, self string) error {
 			h = v.ackHistory(v.admissions())
 			signer = ed25519.NewKeyFromSeed(r.MemberSeed)
 		}
-		if h.current[self] >= x.Version {
+		if h.current[self] >= x.Version || self == v.adminAt(x.Version) {
 			continue
 		}
 		a := removalAck{MemberID: self, Removal: x.Version, Version: v.Version}
@@ -191,7 +192,7 @@ func (r *record) progress(joined map[string]uint64) []RemovalProgress {
 	for _, x := range r.Roster.Removals {
 		event := RemovalProgress{Version: x.Version, MemberID: x.MemberID, Confirmations: []Confirmation{}}
 		for _, m := range r.Roster.Members {
-			if m.ID != r.Roster.Admin && joined[m.ID] < x.Version {
+			if m.ID != r.Roster.Admin && m.ID != r.Roster.adminAt(x.Version) && joined[m.ID] < x.Version {
 				event.Confirmations = append(event.Confirmations, Confirmation{m.ID, known[ackKey{m.ID, x.Version}]})
 			}
 		}

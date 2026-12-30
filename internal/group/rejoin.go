@@ -98,7 +98,7 @@ func (r *record) checkProposal(node string, v Roster, target string) error {
 	if r != nil {
 		proof = keyID(r.proofSeed)
 	}
-	if r.returning() && (r.Roster.ID != v.ID || r.Roster.Admin != v.Admin) {
+	if r.returning() && (r.Roster.ID != v.ID || !v.continues(r.Roster)) {
 		return ErrWrongGroup
 	}
 	known, err := v.matchReplica(node, proof, target)
@@ -106,7 +106,7 @@ func (r *record) checkProposal(node string, v Roster, target string) error {
 		return err
 	}
 	if !r.returning() {
-		if known {
+		if known && (r == nil || !r.Abandoned.matches(v, target)) {
 			return ErrReplicaProof
 		}
 		return nil
