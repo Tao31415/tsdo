@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -29,6 +30,12 @@ import (
 // active. Then lose the first private redemption reply, restart both
 // replicas and recover the single registration with the original proof.
 func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
+	t.Run("ordinary", func(t *testing.T) { nearbyRecovery(t, false) })
+	t.Run("replacement", func(t *testing.T) { nearbyRecovery(t, true) })
+}
+
+func nearbyLoopback(t *testing.T) discovery.MDNS {
+	t.Helper()
 	ifs, _ := net.Interfaces()
 	var mdns discovery.MDNS
 	for _, i := range ifs {
@@ -40,6 +47,66 @@ func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
 	if mdns.Interface == "" {
 		t.Skip("no loopback")
 	}
+	return mdns
+}
+
+// A client may time out while the transport is still preparing a window.
+// Cancel at the moment the store reserves the window, before publication.
+func TestTailcatNearbyCanceledOpen(t *testing.T) {
+	mdns := nearbyLoopback(t)
+	dir := t.TempDir()
+	c, err := core.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var armed atomic.Bool
+	g := group.NewWithClock(dir, c.NodeID(), func() time.Time {
+		if armed.Swap(false) {
+			cancel()
+		}
+		return time.Now()
+	})
+	n := netx.NewTailcat(t.Context(), netx.TailcatConfig{StateDir: dir, Groups: g, DERPMapURL: testrelay.New(t), Discovery: mdns})
+	defer n.Close()
+	shown, err := g.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.Pairing(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	armed.Store(true)
+	changed := func() {}
+	err = n.OpenNearby(ctx, shown, nil, changed)
+	if ctx.Err() == nil || err != group.ErrWindow || !reflect.DeepEqual(g.Status(), shown) {
+		t.Fatal("canceled opening left a live nearby window")
+	}
+	// Reopening is allowed. Once the call succeeds its request can end
+	// without taking down the daemon-owned window.
+	retry, finish := context.WithCancel(t.Context())
+	err = n.OpenNearby(retry, shown, nil, changed)
+	finish()
+	w := g.Status().Nearby
+	if err != nil || w == nil {
+		t.Fatal("could not reopen after cancellation", err)
+	}
+	scan, stop := context.WithTimeout(t.Context(), 500*time.Millisecond)
+	defer stop()
+	entries, err := mdns.Browse(scan)
+	if err != nil || !slices.ContainsFunc(entries, func(e discovery.Entry) bool { return e.ID() == w.ID }) {
+		t.Fatal("successful window disappeared when the request ended")
+	}
+	if err := g.CancelWindow(w.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func nearbyRecovery(t *testing.T, replace bool) {
+	t.Helper()
+	mdns := nearbyLoopback(t)
 	relay := testrelay.New(t)
 	var lost atomic.Bool
 	start := func(dir string) *replica {
@@ -70,6 +137,22 @@ func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
 	}
 	a, b, c := start(t.TempDir()), start(t.TempDir()), start(t.TempDir())
 	inv := pair(t, a, c)
+	var target string
+	if replace {
+		initial, err := a.CreateInvitation()
+		if err != nil {
+			t.Fatal(err)
+		}
+		old, err := b.JoinGroup(initial.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.LeaveGroup(old); err != nil {
+			t.Fatal(err)
+		}
+		target = old.MemberID
+	}
+	before := a.groups.Status()
 	if _, err := a.CreateTodo("", "private", "", 1, ""); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +191,7 @@ func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stop()
-	for _, route := range []string{"GET /", "GET /web/", "GET /todos", "GET /group", "GET /nodes", "GET /origins", "GET /events", "GET /health", "GET /sync/status", "POST /group/remove", "POST /group/leave", "POST /group/pause", "POST /group/approve", "POST /group/nearby/open", "POST /group/invite", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge", "POST /nearby/redeem", "POST /verify", "POST /verify/challenge", "POST /sync/push", "POST /sync/pull", "POST /sync/range", "POST /shutdown"} {
+	for _, route := range []string{"GET /", "GET /web/", "GET /todos", "GET /group", "GET /nodes", "GET /origins", "GET /events", "GET /health", "GET /sync/status", "POST /group/replace", "POST /group/approve-replacement", "POST /group/remove", "POST /group/leave", "POST /group/pause", "POST /group/approve", "POST /group/nearby/open", "POST /group/invite", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge", "POST /nearby/redeem", "POST /verify", "POST /verify/challenge", "POST /sync/push", "POST /sync/pull", "POST /sync/range", "POST /shutdown"} {
 		request(t, pub, "http://window", route, nil, 404)
 		request(t, pub, "http://window", strings.Replace(route, " /", " /local/test/", 1), nil, 404)
 	}
@@ -120,7 +203,7 @@ func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
 	if _, err := c.ApproveNearby(shown, shown.Code); err == nil {
 		t.Fatal("member approved")
 	}
-	if a.groups.Status().Version != 2 || len(b.core.Vector()) != 0 || b.net.Ready() {
+	if a.groups.Status().Version != before.Version || len(b.core.Vector()) != 0 || b.net.Ready() {
 		t.Fatal("admitted prematurely")
 	}
 	q := map[string]any{"id": w.ID, "request": shown.Request, "digest": strings.Repeat("0", 64), "cancel": false}
@@ -133,11 +216,16 @@ func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
 			}
 		}
 	}
-	if _, err := a.ApproveNearby(shown, shown.Code); err != nil {
+	if replace {
+		_, err = a.ApproveReplacement(shown, shown.Code, target)
+	} else {
+		_, err = a.ApproveNearby(shown, shown.Code)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "nearby redemption interrupted", func() bool {
-		return lost.Load() && a.groups.Status().Version == 3 && b.groups.Status().PendingJoin != ""
+		return lost.Load() && a.groups.Status().Version == before.Version+1 && b.groups.Status().PendingJoin != ""
 	})
 	if a.groups.Status().Nearby != nil || b.groups.Status().State != group.Independent || len(b.core.Vector()) != 0 {
 		t.Fatal("lost reply granted access")
@@ -153,7 +241,8 @@ func TestTailcatNearbyIsolationAndRecovery(t *testing.T) {
 	a.engine.Start(t.Context())
 	waitFor(t, "restarted administrator", func() bool { return a.net.Ready() })
 	got, err := b.RecoverJoin()
-	if err != nil || got.Version != 3 || got.AckPending || a.groups.Status().Version != 3 {
+	if err != nil || got.Version != before.Version+1 || got.AckPending || a.groups.Status().Version != got.Version ||
+		len(got.Members) != 3 || got.MemberID == target || got.Members[2].ID != got.MemberID {
 		t.Fatal("recovery did not restore original receipt", err)
 	}
 	b.engine.Start(t.Context())
