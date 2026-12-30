@@ -2,7 +2,7 @@
 
 [任务总表](../README.md) · [首版规格](../spec.md) · [共同验收要求](../README.md#共同验收要求) · [术语表](../../../GLOSSARY.md)
 
-**状态**　已实现，回环验收通过（2026-12-29，macOS arm64）。S31 通过，S30 部分通过。双机真机和 Wi-Fi 组播隔离待验。
+**状态**　已实现，2026-12-30 完成 [Mac 与 WSL 双机复验](#s30-双机复验)。S31 通过，S30 部分通过。同名与进程级隔离通过，Wi-Fi 接入点隔离待验。
 
 **直接前置**　[T05 让两个已配对副本通过独立入口同步](05-authorized-sync.md)
 
@@ -17,7 +17,8 @@
 - [x] 仅在管理设备主动开窗时用 mDNS 和 DNS-SD 公布临时标识、协议版本和配对入口。浏览不会建组或签发邀请。已入组设备重连无需广播。
 - [x] 两台同名设备同时开窗，选择其中一台，核对码只对应本次申请。展示双方历史及机器信息的合并范围。码一致仍须管理设备明确批准，批准前没有待办或授权。
 - [x] 分别验证核对码不符、用户取消和默认 5 分钟超时。关闭后停止广播，不再接受申请。成功立即关窗，第二台不能沿用。局域网窗口和远程邀请互不连带开启或取消。
-- [ ] 通过后两端能实际同步。隔离组播时允许改用私密邀请，发现列表为空或发现成功均不代表隧道或成员资格状态。
+- [x] 两台设备实际同步。仅隔离验收进程的组播时，允许改用私密邀请。发现列表为空或发现成功均不代表隧道或成员资格状态。
+- [ ] Wi-Fi 接入点隔离组播时，使用正常套接字设置复验空列表、私密邀请和双向同步。
 
 ## 验证方式
 
@@ -68,4 +69,66 @@ git diff --check
 - 按[中文说明](../../../docs/README.zh-CN.md#nearby-pairing)和[英文说明](../../../README.md#nearby-pairing)演练两个实际进程。CLI 检查选择、取消、批准、成员限制以及诊断和日志不含核对码。真实 60×18 伪终端完成选择、核对和批准。另有[双语面板回归](../../../internal/tui/nearby_test.go)检查合并提示、滚动选择、确认期间通知和取消。
 - Chromium 两种语言、两个管理窗口和一个申请窗口，检查未勾选不能批准，另一窗口取消后清除原确认，重新选择、批准、显示成员及同步。320、375、720、1200 像素下对话框无横向溢出。两边独立创建的 Inbox 有不同列表 ID，分别打开两个列表后双方均看到两条合成待办。
 - 初次丢回包测试重开管理端后没有启动同步引擎，取回报 `Cannot reach the issuer or relay`。按正式后台顺序启动引擎并等候组服务就绪后，单独在竞态检测下连续 4 轮通过。初次 CLI 并行演练使用上一次扫描的序号，其他测试窗口开关可能改变下一次排序。复测按当次屏幕上的临时编号选择。
-- 当前只实测本机回环。为了继续验收 S30，在两台同名真机上同时开窗，用另一个独立副本先后选中两者，核对只有目标显示相同的码，抓取并脱敏检查字段及撤回。再用允许两端访问 DERP、隔离组播的 Wi-Fi，复验列表为空、私密邀请入组及双向同步。只记录匿名设备和结论，不保存原始广播、邀请、私有地址或真实主机信息。
+- 2026-12-29 当次只实测本机回环。为了继续验收 S30，在两台同名真机上同时开窗，用另一个独立副本先后选中两者，核对只有目标显示相同的码，抓取并脱敏检查字段及撤回。再用允许两端访问 DERP、隔离组播的 Wi-Fi，复验列表为空、私密邀请入组及双向同步。只记录匿名设备和结论，不保存原始广播、邀请、私有地址或真实主机信息。
+
+## S30 双机复验
+
+2026-12-30，基线 `61d5f71` 加 T14 工作区和本次修正。A 在 macOS arm64 的 Wi-Fi 网卡上运行。B、C 在同一子网另一台电脑的 Ubuntu 24.04 WSL 2 镜像网卡上运行。两种测试程序均由 Go 1.27.5 以 `CGO_ENABLED=0` 构建，Tailcat v0.8.0 使用默认 DERP 目录。Linux 端实际执行了验收程序。这里只记录端到端结果，没有判定最终数据走直连或中继。
+
+[双机程序](../../../cmd/s30_test.go)在三个临时目录启动正式后台，用绑定到各自目录的本机 API 操作。所有副本使用同一合成机器名，各自在监听启动前创建一条合成待办。SSH 只承载测试协调和私密邀请，不转发本机 API、发现报文或同步服务。程序在内存比对核对码、申请号、名单、向量、清单和待办，不打印这些值。两屏核对采用两端本机 API 返回值自动比对。三端人工交互的覆盖范围见上次回环记录。
+
+| 分支 | 实测结果 |
+| --- | --- |
+| 双机同名 `shared` | A 和 C 同时开窗，双方都能看到两个窗口。B 先选 C，只有 B 和 C 显示同一组八位码，A 没有申请。取消后历史不变，B 仍独立。再次浏览只剩 A，B 选择 A，新申请与上次不同。两端核对一致且批准前没有合并。A 批准后 B 入组，C 保持一人和自己的待办。 |
+| DNS-SD 实包 | [只读观察器](../../../internal/discovery/s30.go)逐个窗口在两端检查真实组播。解码后逐字节核对 PTR、SRV、TXT 及 TTL 15 的公告和 TTL 0 的撤回。关窗后重新浏览，不再收到该窗口的有效答复。未保存原始报文。 |
+| 双机进程隔离 `host-only` | 仅两个测试进程将 mDNS 套接字的 IPv4 组播 TTL 设为 0，保留本机回送。双方能看到本机窗口，观察不到另一台的公告或撤回。B 选择本机 C 并取消，此时 A 仍在广播。B 连续两次浏览成功且列表为空，直接申请未发现的 A 被拒绝。A 私下签发普通邀请、关窗，B 经标准输入取得邀请后加入。未调整系统防火墙、路由或接入点。 |
+| 两条成功路径 | A、B 都采用同一组第 2 版两人名单，确认已完成。双方各自拥有 A、B 两条待办，两个来源的向量和内容相同。C 的历史未混入，名单未变。 |
+| 仍待实测 `isolated` | 当前 Wi-Fi 允许跨机组播。需在接入点确实隔离组播、双方仍能访问 DERP 且有独立 SSH 控制通道时，按下方命令使用正常组播 TTL 重跑。环境条件和实测结果缺一不可。S30 保持部分通过。 |
+
+### 双机复现
+
+仅在两台可信设备、允许发布测试窗口的网络中执行。准备已核验主机身份且支持非交互登录的 SSH 别名，使用本机 Wi-Fi 与对端同网段的活动网卡。关闭其他 tsdo 测试窗口。以下命令从仓库根目录执行，变量由操作者在当前终端提供。`TSDO_S30_SSH` 是 SSH 别名，`TSDO_MDNS_INTERFACE` 是本机网卡，`TSDO_S30_PEER_INTERFACE` 是对端网卡。命令适用于 macOS 和 Linux x86-64 对端。
+
+```sh
+export GOPROXY=off GOFLAGS=-mod=readonly
+go test -tags s30 -count=1 -timeout=180s -run '^TestS30$' ./cmd
+
+(
+  set -eu
+  : "${TSDO_S30_SSH:?}" "${TSDO_MDNS_INTERFACE:?}" "${TSDO_S30_PEER_INTERFACE:?}"
+  export TSDO_S30_SSH TSDO_MDNS_INTERFACE TSDO_S30_PEER_INTERFACE
+  work=$(mktemp -d)
+  remote=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" 'umask 077 && mktemp -d /tmp/tsdo-s30.XXXXXXXX')
+  printf '%s\n' "$remote" | grep -Eq '^/tmp/tsdo-s30\.[a-zA-Z0-9]{8}$'
+  export TSDO_S30_BIN="$remote/s30.test"
+  cleanup() {
+    rm -f "$work/local.test" "$work/linux.test"
+    rmdir "$work"
+    ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" "rm -f '$TSDO_S30_BIN' && rmdir '$remote'"
+  }
+  trap cleanup EXIT
+  CGO_ENABLED=0 go test -tags s30 -c -o "$work/local.test" ./cmd
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -trimpath -ldflags='-s -w' -tags s30 -c -o "$work/linux.test" ./cmd
+  ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" \
+    "umask 077 && cat > '$TSDO_S30_BIN' && chmod 700 '$TSDO_S30_BIN'" < "$work/linux.test"
+  expected=$(shasum -a 256 "$work/linux.test" | awk '{print $1}')
+  actual=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" "sha256sum '$TSDO_S30_BIN'" | awk '{print $1}')
+  test "$expected" = "$actual"
+  for mode in shared host-only; do
+    "$work/local.test" -test.run '^TestS30$' -test.v -test.timeout=190s -s30-mode "$mode"
+  done
+)
+```
+
+无双机条件时只运行第一条 `go test`。它在回环上使用两个进程、测试 DERP/STUN 和独立组播端口模拟隔离。双机命令默认按普通网络、进程隔离各跑一次。在接入点开启隔离后将循环改为 `for mode in isolated; do`，再执行双机命令。此模式使用标准 UDP 5353、IPv4 组播 TTL 255，不修改发送范围。不要把同机演练、进程隔离或 SSH 可达当成接入点隔离证据。
+
+### 开窗取消与冷启动
+
+- 首次联测两次在对端开窗阶段报 `S30 peer did not complete opening the other administrator`。仅凭该信息不能断定具体原因。另做 WSL 冷启动计时，三次成功开窗用时 7.39–8.43 秒，其中等待常驻服务初始化约 5.30–6.38 秒。验收程序现等待常驻同步与核验地址出现，最长 30 秒，随后只发一次开窗请求。服务的超时和窗口期限未延长。
+- 在回环单独复现一个取消问题。`go test -count=3 -run '^TestTailcatNearbyCanceledOpen$' ./internal/netx` 修复前三次均报 `canceled opening left a live nearby window`。两轮独立扫描均能在取消后看到该窗口。[OpenNearby](../../../internal/netx/nearby.go) 现在在启动和发布过程中检查请求是否已经结束，回收本次临时服务和窗口。[回归](../../../internal/netx/nearby_test.go)验证立即重新开窗、成功返回后结束 HTTP 请求仍可被发现，最后手动关窗。`go test -race -count=5 -run '^TestTailcatNearbyCanceledOpen$' ./internal/netx` 通过。
+
+### 复测汇总
+
+- 最终双机运行 `shared` 41.65 秒，`host-only` 38.72 秒，两轮均通过。上传的 Linux 测试程序通过 SHA-256 比对。调试测试入口时远端 shell 一度把测试名正则解释成命令语法，出现 `S30 control channel closed`，给固定正则加引号后两轮复测通过。已移除两台机器上的临时程序和诊断覆盖层。
+- `make check`、`go mod tidy -diff`、`go mod verify`、`git diff --check` 通过。`go test -count=1 -timeout=300s` 分别配合 `-tags lite`、`-race` 和 `-race -tags lite` 运行 `./...`，与默认测试一样，每轮均通过 13 个有测试的包。
+- `go test -race -tags s30 -count=1 -timeout=200s -run '^TestS30$' ./cmd` 及 `go test -tags 'lite s30' -count=1 -timeout=200s -run '^TestS30$' ./cmd` 均通过。另以 `s30` 和 `lite s30` 两组标签对 `./cmd ./internal/discovery ./internal/netx` 运行 `go vet`，均通过。

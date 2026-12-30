@@ -65,6 +65,9 @@ func (n *TailcatNet) OpenNearby(ctx context.Context, shown group.Status, serve f
 	if shown.Nearby != nil {
 		return group.ErrWindowBusy
 	}
+	if ctx.Err() != nil {
+		return group.ErrWindow
+	}
 	issuer, err := n.Pairing(ctx)
 	if err != nil {
 		return err
@@ -72,6 +75,9 @@ func (n *TailcatNet) OpenNearby(ctx context.Context, shown group.Status, serve f
 	n.mu.Lock()
 	region := n.state.Region
 	n.mu.Unlock()
+	if ctx.Err() != nil {
+		return group.ErrWindow
+	}
 	if region == nil || region.RegionID <= 0 || region.RegionID > 65535 {
 		return group.ErrDiscovery
 	}
@@ -92,6 +98,14 @@ func (n *TailcatNet) OpenNearby(ctx context.Context, shown group.Status, serve f
 	if err != nil {
 		srv.Close()
 		return err
+	}
+	// Starting listeners and acquiring the group lock can outlast the
+	// opening request. Never advertise a canceled reservation. A successful
+	// window, however, must outlive its initiating HTTP request.
+	if ctx.Err() != nil {
+		n.cfg.Groups.ExpireWindow(id)
+		srv.Close()
+		return group.ErrWindow
 	}
 	stop, err := n.cfg.Discovery.Publish(e)
 	if err != nil {
@@ -114,6 +128,10 @@ func (n *TailcatNet) OpenNearby(ctx context.Context, shown group.Status, serve f
 		h.Close()
 		srv.Close()
 		changed()
+	}
+	if ctx.Err() != nil {
+		closeWindow()
+		return group.ErrWindow
 	}
 	if !n.RunNearby(func(ctx context.Context) {
 		defer closeWindow()

@@ -174,7 +174,12 @@ the former member ID, node, replica proof, admission version and removal
 version. The administrator signs it separately so a former member can
 verify it without the current directory. Extension checks preserve all
 earlier removals, admission versions and unchanged member records. Skipped
-versions can include admissions and removals.
+versions can include admissions and removals. For a replacement the
+administrator also signs `replaced: true` on the removal. This version
+must admit exactly one successor with the same node and replica proof.
+An ordinary removal admits nobody in its version. Retained members stay
+in admission order. If the successor later leaves the roster, its signed
+`joined` field still identifies the original replacement version.
 
 A verified stale presentation from a removed peer receives HTTP 410 on
 `POST /verify` with only the signed removal. The recipient checks the
@@ -207,7 +212,9 @@ for the session. A relay preserves the member's original signature.
 2. Reconstruct the ordered admissions and removals from that trusted
    roster. Each admission contributes the member ID, source node and
    replica proof. Each removal contributes the administrator's signature
-   over that exact event. The SHA-256 prefix through the applied version
+   over that exact event. A replacement contributes both the old member's
+   removal signature and the successor's admission in the `replacement`
+   domain at one version. The SHA-256 prefix through the applied version
    commits to these changes even after later departures.
 3. Check the original member signature over the group ID, signer,
    administrator's event signature, applied version and history prefix
@@ -258,13 +265,14 @@ the approved nearby redemption described in [Nearby pairing](#nearby-pairing). T
 | `GET /group` | 200 with state `independent`, `active`, `removed` or `unavailable`. An ended group reports `previous_group: true`. An unresolved application exposes a public `pending_join` identifier. A joined device may report `ack_pending: true`. |
 | `POST /group/create` with `{}` | 201 with a new group ID, roster version 1, role `admin`, the local member ID and one roster entry. Repeated creation returns 409. |
 | `POST /group/invite` with `{}` | 201 with an opaque five-minute invitation and a full merge warning. Only the current administrator can issue one. |
+| `POST /group/replace` with current group `id`, `version`, full old member ID `target` and `confirm: true` | 201 with a private five-minute invitation for this registration only. Only the administrator can select another current member. |
 | `POST /group/join` with `{"invitation":"…"}` | 201 after the issuer consumes the invitation and the joining replica verifies the signed roster. |
 | **Pairing only** `POST /group/redeem` with a token, applicant keys and private service addresses | Issuer callback that publishes the next roster and returns the signed result. |
 | `POST /group/recover` with `{}` | 200 with the original registration, or the current local membership after an acknowledgment retry. |
 | `POST /group/join/cancel` with `{"pending_join":"…","confirm":true}` | 200 after discarding only the displayed pending application. No request goes to the issuer. |
 | **Pairing only** `POST /group/result/challenge` | Issuer returns a signed challenge for one fetch or acknowledgment. |
 | **Pairing only** `POST /group/result` | Issuer returns the original signed result (200) or confirms receipt cleanup (204) after checking both signatures. |
-| `POST /group/invite/cancel` with `{}` | 200 after all unused ordinary invitations for the current group are invalidated. |
+| `POST /group/invite/cancel` with `{}` | 200 after all unused ordinary and replacement invitations for the current group are invalidated. |
 | `POST /group/end` with `{"id":"…","version":1,"confirm":true}` | 200 with independent status. Send the exact ID and version displayed before confirmation. Cancellation sends no request. |
 
 `POST /group/invite` returns a five-minute bearer token and a warning covering
@@ -278,7 +286,7 @@ persists the signed result and roster together, even if the HTTP response is los
 
 ## Nearby pairing
 
-All five actions below use POST on the instance-bound loopback API. Read
+All actions below use POST on the instance-bound loopback API. Read
 `GET /group` for the local `nearby` view, including `id`, `expires_at`, and
 when present `request`, `code` and `approved`. The event stream sends only a
 refresh hint. An asynchronous failure may set a local `nearby_error`.
@@ -289,6 +297,7 @@ refresh hint. An asynchronous failure may set a local `nearby_error`.
 | `/group/nearby/browse` | Empty object | 200. A fresh array of temporary IDs. No identity, group or invitation is created. |
 | `/group/nearby/apply` | Selected full window `id`, `confirm: true` | 202. The independent applicant can compare the code while awaiting approval. |
 | `/group/approve` | Window `id`, `request`, displayed `code`, `confirm: true` | 202. Approves that request only. Check the new roster for completion. A mismatch closes the window. |
+| `/group/approve-replacement` | Window `id`, `request`, displayed `code`, full old member ID `target`, `confirm: true` | 202. Pins the target to this approval. The applicant must prove it owns the original replica before the roster changes. |
 | `/group/nearby/cancel` | Window `id`, `request` or the empty string before an application | 200. Close the matching window or stop applying and attempt withdrawal. |
 
 1. A fresh IPv4 mDNS scan asks for `_tsdo-pair._tcp.local.` on UDP 5353.
@@ -310,25 +319,37 @@ refresh hint. An asynchronous failure may set a local `nearby_error`.
    the request digest, window, roster version, approval and deadline under
    the membership lock. The next signed roster and receipt are one write.
    An interrupted response follows [Result recovery](#result-recovery).
-4. Cancellation, timeout, shutdown or successful admission retire the window.
+4. If the opening request expires during setup, discard the temporary
+   listener and reservation. Once open, the window belongs to the daemon.
+   Cancellation, timeout, shutdown or successful admission retire the window.
    A disconnected applicant can stop locally. If its withdrawal cannot reach
    the administrator, the administrator can close the window or let it expire.
-   Issuing or cancelling an ordinary invitation leaves the window alone and
+   Issuing or cancelling a remote invitation leaves the window alone and
    vice versa. A new roster invalidates both kinds of old-version requests.
 
 ## Rejoining the original group
 
 Both `POST /group/join` and approved nearby applications accept a locally
 departed or verifiably removed replica. The applicant verifies the original
-group ID and administrator, the extension of its last trusted roster, and the
-removal of its exact prior member ID. A locally held removal must match the
+group ID and administrator. The proposal must match the last trusted
+roster or verifiably extend it. An ordinary return needs an explicit
+removal of the previous member ID. A locally held removal must match the
 one in that history. The check runs before sending a redemption.
+
+For a listed identity, the administrator selects the old member ID before
+issuing a replacement invitation or after comparing both nearby screens.
+The signed invitation or approved nearby proposal carries `replace`. The
+applicant stores this target in its proof-signed delivery record. The
+issuer uses the target from the invitation or its approved window. A
+missing target on a replacement action fails closed. Ordinary endpoints
+reject a `target` field. The private issuer performs no further approval.
 
 The two private redemption routes accept an additional `join.return_proof`
 for a returning replica. It is an Ed25519 signature by the original proof key
 over the domain-separated [rejoin message](../internal/group/rejoin.go).
 The message binds the group, roster version, invitation ID or nearby request
-nonce, source node, proof key, new membership key and service addresses.
+nonce, source node, proof key, new membership key, service addresses and
+the exact replacement target when present.
 For nearby pairing the initial digest covers the application before attaching
 this signature. The issuer verifies both the digest and the signature at
 redemption. Public keys in a roster cannot substitute for the signature.
@@ -341,7 +362,8 @@ remain bound to the replica proof.
 
 | Condition | Result |
 | --- | --- |
-| Matching current registration | `group_replace_required`. No automatic replacement or second registration. |
+| Matching current registration with ordinary invitation or approval | `group_replace_required`. No automatic replacement or second registration. |
+| Wrong applicant or obsolete replacement target | `group_replace_target`. Check the original directory and current roster. A stale or consumed invitation can also fail earlier. |
 | Different group or administrator | `group_wrong_group`. The original affiliation stays intact. |
 | Missing or invalid return signature, or unverifiable affiliation | `group_replica_proof`. No registration. Missing local key material gives `group_unavailable` and preserves the directory. |
 | Conflicting node and proof bindings or a known history fork | `source_conflict`. The local conflict record names the peer proof and stays out of invitations and rosters. A blocked returning device reports `rejoin_blocked: true`. |
@@ -349,8 +371,10 @@ remain bound to the replica proof.
 An uncertain rejoin keeps `previous_group: true` alongside `pending_join`.
 A definitive rejection or local cancellation restores the earlier
 disconnected state. Only a successful result commits the new membership.
-The administrator may need to remove a residual registration after
-cancellation or expiry. Full directory cloning remains unsupported.
+After cancellation or expiry, the administrator can explicitly select
+a residual registration for another replacement. The original application
+cannot follow a successor automatically. Full directory cloning remains
+unsupported.
 
 ## Result recovery
 

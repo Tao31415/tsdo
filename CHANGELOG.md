@@ -32,6 +32,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   advertises an ephemeral Tailcat endpoint. Compare both screens and approve
   on the administrator before registration. Private invitations remain
   available when multicast is blocked.
+- T14 lets administrators replace a specific listed identity with a private
+  invitation or after comparing both nearby screens. The roster advances
+  once. Pauses follow the verified directory and confirmations remain
+  specific to each membership. Interrupted requests can recover the result.
 - T13 re-pairing from the original directory after local departure or
   verified removal. A fresh invitation or approved nearby application
   restores sync under a new member ID. Offline edits keep their original

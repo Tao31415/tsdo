@@ -67,29 +67,8 @@ func (a *API) groupRoutes(mux *http.ServeMux) {
 		view, err := a.groups.End(id, version, confirm)
 		a.groupResult(w, http.StatusOK, view, err)
 	})
-	mux.HandleFunc("POST /group/invite", func(w http.ResponseWriter, r *http.Request) {
-		if !groupRequest(w, r, nil) {
-			return
-		}
-		issuer := "http://" + r.Host + "/local/" + a.instance
-		if a.pairing != nil {
-			if !a.groups.Status().CanInvite() {
-				a.groupError(w, group.ErrNotAdmin)
-				return
-			}
-			var err error
-			if issuer, err = a.pairing.Pairing(r.Context()); err != nil {
-				a.groupError(w, err)
-				return
-			}
-		}
-		invite, err := a.groups.IssueInvitation(issuer)
-		if err != nil {
-			a.groupError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusCreated, invite)
-	})
+	mux.HandleFunc("POST /group/invite", a.issueInvitation(false))
+	mux.HandleFunc("POST /group/replace", a.issueInvitation(true))
 	mux.HandleFunc("POST /group/invite/cancel", func(w http.ResponseWriter, r *http.Request) {
 		if !groupRequest(w, r, nil) {
 			return
@@ -232,4 +211,47 @@ func (a *API) groupError(w http.ResponseWriter, err error) {
 	// Error tokens are stable protocol values. Never echo the invitation or
 	// request body, since either can contain a bearer credential.
 	http.Error(w, err.Error(), status)
+}
+
+func (a *API) issueInvitation(replace bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var id, target string
+		var version uint64
+		var confirm bool
+		var fields map[string]any
+		if replace {
+			fields = map[string]any{"id": &id, "version": &version, "target": &target, "confirm": &confirm}
+		}
+		if !groupRequest(w, r, fields) {
+			return
+		}
+		if replace && !confirm {
+			a.groupError(w, group.ErrConfirm)
+			return
+		}
+		issuer := "http://" + r.Host + "/local/" + a.instance
+		if a.pairing != nil {
+			if !a.groups.Status().CanInvite() {
+				a.groupError(w, group.ErrNotAdmin)
+				return
+			}
+			var err error
+			if issuer, err = a.pairing.Pairing(r.Context()); err != nil {
+				a.groupError(w, err)
+				return
+			}
+		}
+		var invite group.Invitation
+		var err error
+		if replace {
+			invite, err = a.groups.IssueReplacement(issuer, id, version, target, confirm)
+		} else {
+			invite, err = a.groups.IssueInvitation(issuer)
+		}
+		if err != nil {
+			a.groupError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, invite)
+	}
 }

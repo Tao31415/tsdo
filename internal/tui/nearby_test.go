@@ -120,3 +120,97 @@ func TestNearbyPanel(t *testing.T) {
 		})
 	}
 }
+
+func TestReplacementPanel(t *testing.T) {
+	defer i18n.Init(string(i18n.Current()))
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			i18n.Init(lang)
+			target := strings.Repeat("a", 64)
+			admin := group.Status{State: group.Active, Role: group.Admin, ID: "group", Version: 3, MemberID: "admin",
+				Members: []group.Member{{ID: "admin", Role: group.Admin}, {ID: "aaaaaaaa1", Role: "member", Node: "one"}, {ID: target, Role: "member", Node: "two"}}}
+			window := group.Nearby{ID: strings.Repeat("c", 32), Request: "request", Code: "12345678", ExpiresAt: time.Now().Add(time.Minute)}
+			var posts []string
+			h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					json.NewEncoder(w).Encode(admin)
+					return
+				}
+				var body map[string]any
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body["target"] != target || body["confirm"] != true {
+					t.Error("wrong target")
+				}
+				posts = append(posts, r.URL.Path)
+				switch r.URL.Path {
+				case "/group/replace":
+					if body["id"] != admin.ID || body["version"] != float64(admin.Version) {
+						t.Error("wrong roster")
+					}
+					json.NewEncoder(w).Encode(group.Invitation{Token: "synthetic"})
+				case "/group/approve-replacement":
+					if body["id"] != window.ID || body["code"] != window.Code || body["request"] != window.Request {
+						t.Error("wrong request")
+					}
+					json.NewEncoder(w).Encode(admin)
+				default:
+					t.Error("wrong endpoint")
+				}
+			}))
+			defer h.Close()
+			ui := app{client: apiclient.New(h.URL), width: 60, height: 18, mode: modeDevices}
+			press := func(key string) {
+				m, cmd := ui.handleDeviceKey(key, "")
+				if cmd != nil {
+					m, _ = m.Update(cmd())
+				}
+				ui = m.(app)
+			}
+			check := func(parts ...string) {
+				t.Helper()
+				body := ui.View().Content
+				if lipgloss.Width(body) > 60 || lipgloss.Height(body) > 18 {
+					t.Fatal("overflow")
+				}
+				for _, part := range parts {
+					if !strings.Contains(body, part) {
+						t.Fatalf("missing %q", part)
+					}
+				}
+			}
+			for _, near := range []bool{false, true} {
+				ui.devices = devicePanel{view: admin}
+				if near {
+					ui.devices.view.Nearby = &window
+				}
+				press("b")
+				if ui.devices.confirm || ui.devices.approving {
+					t.Fatal("selected self")
+				}
+				press("down")
+				press("down")
+				check(target[:9])
+				press("b")
+				check(target[:9], "[y/N]")
+				if near {
+					check(window.Code)
+				}
+				m, _ := ui.Update(eventMsg{typ: "group"})
+				ui = m.(app)
+				if ui.devices.busy || ui.devices.replaceTarget != target {
+					t.Fatal("selection changed while confirming")
+				}
+				if !near {
+					press("n")
+					if len(posts) != 0 || ui.devices.replaceTarget != "" {
+						t.Fatal("issued on cancellation")
+					}
+					press("b")
+				}
+				press("y")
+			}
+			if len(posts) != 2 || posts[0] != "/group/replace" || posts[1] != "/group/approve-replacement" {
+				t.Fatal("missing replacement actions")
+			}
+		})
+	}
+}

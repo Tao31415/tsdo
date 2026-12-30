@@ -90,6 +90,12 @@ const I18N = {
     'near.mismatch': 'Codes did not match. Window closed without pairing.',
     'near.unavailable': 'Discovery unavailable. Try a private invitation.',
     'group.remove': 'Remove', 'group.removeTarget': 'Remove device {0}',
+    'group.replace': 'Replace', 'group.replaceTarget': 'Issue replacement invitation for {0}',
+    'group.confirmReplace': 'Issue a private invitation to replace {0}? Redemption retires this identity without further approval.',
+    'group.issueReplacement': 'Issue replacement invitation', 'group.replacementIssued': 'Replacement invitation created. Send it privately to the original device.',
+    'near.target': 'Which member should this device replace?', 'near.ordinary': 'None · ordinary pairing',
+    'near.replace': 'Approve replacement', 'near.confirmReplace': 'Both screens show {0}. Retire {1} and approve its replacement?',
+    'group.err.replace_target': 'The selected identity has changed or this is a different replica. Check the roster and the original directory.',
     'group.confirmRemove': 'Remove member {0}? They keep received history. Other members may still sync with them until they receive the new roster.',
     'group.removed': 'Device removed from this group.', 'group.removedState': 'Removed from the group',
     'group.removedHelp': 'Group sync has stopped. You can still view history and edit offline.',
@@ -117,7 +123,7 @@ const I18N = {
     'pause.all': 'Pause all', 'pause.lift': 'Lift global pause', 'pause.global': 'All sync paused',
     'pause.stop': 'Pause', 'pause.resume': 'Resume', 'pause.device': '{0} device {1}',
     'group.paused': 'Paused individually', 'group.globalOnly': 'Global pause',
-    'pause.help': 'Rosters still update. Other devices can relay edits. Lifting the global pause keeps individual pauses.',
+    'pause.help': 'Rosters still update. Other devices can relay edits. Individual pauses survive a global resume or re-pairing the same directory. Resume each device manually.',
     'pause.held': 'Saved. Global pause is still on.', 'pause.saved': 'Sync preferences saved.',
     'pause.error': 'Sync is paused. Resume it in Devices.',
     'group.members': 'Current members', 'group.adminLabel': 'Admin', 'group.memberLabel': 'Member',
@@ -216,6 +222,12 @@ const I18N = {
     'near.busy': '已有申请正在办理。请核对两台设备。', 'near.mismatch': '核对码不一致，已关窗，未配对。',
     'near.unavailable': '附近发现不可用，请改用私密邀请。',
     'group.remove': '移除', 'group.removeTarget': '移除设备 {0}',
+    'group.replace': '替换', 'group.replaceTarget': '签发替换 {0} 的邀请',
+    'group.confirmReplace': '确认签发替换 {0} 的私密邀请？兑换时旧身份失效，无需再次批准。',
+    'group.issueReplacement': '签发替换邀请', 'group.replacementIssued': '已创建替换邀请，请私下发送给原设备。',
+    'near.target': '这台设备要替换哪位成员？', 'near.ordinary': '不替换，普通配对',
+    'near.replace': '批准替换', 'near.confirmReplace': '两屏核对码均为 {0}，确认批准替换并撤销旧身份 {1}？',
+    'group.err.replace_target': '指定的旧身份已变化，或申请方并非原副本。请核对名单和原目录。',
     'group.confirmRemove': '确认移除成员 {0}？对方仍保留已收到的历史。其他成员收到新名单前仍可能与它同步。',
     'group.removed': '设备已从本组移除。', 'group.removedState': '已被移除',
     'group.removedHelp': '已停止组同步。仍可查看历史、离线编辑。',
@@ -242,7 +254,7 @@ const I18N = {
     'pause.all': '暂停全部', 'pause.lift': '解除全局暂停', 'pause.global': '已全局暂停',
     'pause.stop': '暂停', 'pause.resume': '恢复', 'pause.device': '{0}设备 {1}',
     'group.paused': '逐台暂停', 'group.globalOnly': '全局暂停',
-    'pause.help': '暂停不影响名单更新，其他设备仍可转交修改。解除全局暂停后，逐台暂停仍生效。',
+    'pause.help': '暂停不影响名单更新，其他设备仍可转交修改。解除全局暂停或原目录重配后，逐台暂停仍生效，可手动恢复。',
     'pause.held': '已保存。全局暂停仍生效。', 'pause.saved': '已保存同步设置。',
     'pause.error': '同步已暂停。可在设备页恢复。',
     'group.members': '当前成员', 'group.adminLabel': '管理设备', 'group.memberLabel': '普通成员',
@@ -962,8 +974,21 @@ function renderNearby(g, admin, canApply) {
   const w = g?.nearby;
   const canApprove = admin && !!w?.code && !w.approved;
   const key = canApprove ? [w.id, w.request, w.code].join('/') : null;
-  if (key !== comparedRequest) $('#nearby-match').checked = false;
+  const target = $('#nearby-target');
+  const choices = canApprove ? g.members.filter(m => m.role === 'member') : [];
+  $('#nearby-replacement').hidden = choices.length === 0;
+  const options = [new Option(tr('near.ordinary'), '')];
+  for (const m of choices) options.push(new Option(memberLabel(g, m.id) + ' · ' + m.node, m.id));
+  const previous = key === comparedRequest ? target.value : '';
+  if (target.options.length !== options.length ||
+      options.some((o, i) => o.value !== target.options[i].value || o.text !== target.options[i].text)) {
+    target.replaceChildren(...options);
+  }
+  target.value = previous;
+  target.disabled = deviceSaving || instanceChanged;
+  if (key !== comparedRequest || target.value !== previous) $('#nearby-match').checked = false;
   comparedRequest = key;
+  $('#nearby-approve').textContent = tr(target.value ? 'near.replace' : 'near.approve');
   $('#nearby').hidden = !!confirmTarget || !(admin || canApply || w);
   $('#nearby-open').hidden = !admin || !!w;
   $('#nearby-find').hidden = !canApply || !!w;
@@ -1015,10 +1040,16 @@ async function nearbyAction(action, body) {
 $('#nearby-find').onclick = () => nearbyAction('nearby/browse', {});
 $('#nearby-open').onclick = () => nearbyAction('nearby/open', { id: deviceGroup.id, version: deviceGroup.version });
 $('#nearby-match').onchange = () => renderDevices();
+$('#nearby-target').onchange = () => {
+  $('#nearby-match').checked = false;
+  renderDevices();
+};
 $('#nearby-approve').onclick = () => {
   const w = deviceGroup?.nearby;
   if (w && $('#nearby-match').checked && comparedRequest === [w.id, w.request, w.code].join('/')) {
-    nearbyAction('approve', { id: w.id, request: w.request, code: w.code, confirm: true });
+    const target = $('#nearby-target').value;
+    if (target) confirmDevice(deviceGroup, 'approve-replacement', target, memberLabel(deviceGroup, target));
+    else nearbyAction('approve', { id: w.id, request: w.request, code: w.code, confirm: true });
   }
 };
 $('#nearby-cancel').onclick = () => {
@@ -1167,6 +1198,14 @@ function renderDeviceSync() {
       btn.onclick = () => setPause(g, m.id, !m.paused);
       actions.append(btn);
       if (g.role === 'admin' && m.role === 'member') {
+        const replace = document.createElement('button');
+        replace.type = 'button';
+        replace.dataset.replace = m.id;
+        replace.textContent = tr('group.replace');
+        replace.setAttribute('aria-label', tr('group.replaceTarget', short));
+        replace.disabled = deviceSaving || instanceChanged;
+        replace.onclick = () => confirmDevice(g, 'replace', m.id, short);
+        actions.append(replace);
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.dataset.remove = m.id;
@@ -1180,6 +1219,7 @@ function renderDeviceSync() {
     row.append(id, actions);
     memberList.append(row);
     if (focused?.pause === m.id) actions.querySelector('[data-pause]')?.focus({ preventScroll: true });
+    if (focused?.replace === m.id) actions.querySelector('[data-replace]')?.focus({ preventScroll: true });
     if (focused?.remove === m.id) actions.querySelector('[data-remove]')?.focus({ preventScroll: true });
   }
   for (const origin of origins) {
@@ -1235,13 +1275,17 @@ function renderDevices() {
   $('#device-recover').textContent = tr(pending ? 'group.recover' : 'group.retryAck');
   $('#device-discard').hidden = !pending || !!confirmTarget;
   const action = confirmTarget?.action;
-  $('#device-confirm-text').textContent = action === 'remove' ? tr('group.confirmRemove', confirmTarget.label) :
+  $('#device-confirm-text').textContent = action === 'replace' ? tr('group.confirmReplace', confirmTarget.label) :
+    action === 'approve-replacement' ? tr('near.confirmReplace', confirmTarget.nearby.code, confirmTarget.label) :
+    action === 'remove' ? tr('group.confirmRemove', confirmTarget.label) :
     tr(action === 'leave' ? 'group.confirmLeave' : pending ? 'group.confirmDiscard' : 'group.confirm');
-  $('#device-accept').textContent = tr(action === 'remove' ? 'group.remove' :
+  $('#device-accept').textContent = tr(action === 'replace' ? 'group.issueReplacement' :
+    action === 'approve-replacement' ? 'near.replace' : action === 'remove' ? 'group.remove' :
     action === 'leave' ? 'group.leave' : pending ? 'group.discard' : 'group.accept');
   $('#device-leave').hidden = !canLeave || !!g?.nearby || !!confirmTarget;
   $('#device-pairing').hidden = !(pair || active) || !!confirmTarget;
-  $('#device-warning').hidden = !(pair || admin || g?.nearby) || !!confirmTarget;
+  $('#device-warning').hidden = !(pair || admin || g?.nearby) ||
+    (!!confirmTarget && action !== 'replace' && action !== 'approve-replacement');
   $('#device-invitation').readOnly = admin;
   $('#device-invitation').hidden = !(pair || (admin && deviceInviteToken)) || !!confirmTarget;
   $('#device-create').hidden = !canStart;
@@ -1282,6 +1326,7 @@ function groupNoticeForError(error) {
     group_wrong_group: 'group.err.wrong_group',
     group_replica_proof: 'group.err.replica_proof',
     group_replace_required: 'group.err.replace_required',
+    group_replace_target: 'group.err.replace_target',
     group_not_admin: 'group.err.notAdmin',
   })[code] || 'group.retryHint';
 }
@@ -1298,7 +1343,10 @@ function acceptGroup(g) {
     deviceInviteToken = '';
     $('#device-invitation').value = '';
   }
-  if (confirmTarget && (g.state !== confirmTarget.state || g.member_id !== confirmTarget.member_id || g.id !== confirmTarget.id || g.version !== confirmTarget.version || g.pending_join !== confirmTarget.pending_join)) {
+  const staleApproval = confirmTarget?.action === 'approve-replacement' &&
+    (!g.nearby || g.nearby.approved || g.nearby.id !== confirmTarget.nearby.id ||
+      g.nearby.request !== confirmTarget.nearby.request || g.nearby.code !== confirmTarget.nearby.code);
+  if (confirmTarget && (staleApproval || g.state !== confirmTarget.state || g.member_id !== confirmTarget.member_id || g.id !== confirmTarget.id || g.version !== confirmTarget.version || g.pending_join !== confirmTarget.pending_join)) {
     confirmTarget = null;
     deviceNotice = 'group.changed';
   }
@@ -1336,6 +1384,13 @@ function openDevices() {
 async function changeGroup(action) {
   if (deviceSaving || instanceChanged || !action) return;
   if (['remove', 'leave', 'end', 'join/cancel'].includes(action) && confirmTarget?.action !== action) return;
+  if (action === 'replace' || action === 'approve-replacement') {
+    if (confirmTarget?.action !== action) return;
+    const { id, version, target, nearby } = confirmTarget;
+    confirmTarget = null;
+    if (action === 'replace') return issueInvitation('replace', { id, version, target, confirm: true });
+    return nearbyAction(action, { id: nearby.id, request: nearby.request, code: nearby.code, target, confirm: true });
+  }
   const retryAck = deviceGroup?.ack_pending;
   let body = {};
   if (action === 'remove' || action === 'leave') {
@@ -1385,7 +1440,11 @@ function cancelDeviceConfirmation() {
   confirmTarget = null;
   deviceNotice = 'group.cancelled';
   renderDevices();
-  if (previous?.action === 'remove') {
+  if (previous?.action === 'approve-replacement') {
+    $('#nearby-approve').focus();
+  } else if (previous?.action === 'replace') {
+    [...deviceDialog.querySelectorAll('[data-replace]')].find((b) => b.dataset.replace === previous.target)?.focus();
+  } else if (previous?.action === 'remove') {
     [...deviceDialog.querySelectorAll('[data-remove]')].find((b) => b.dataset.remove === previous.target)?.focus();
   } else {
     $(previous?.action === 'leave' ? '#device-leave' : deviceGroup?.pending_join ? '#device-discard' : '#device-end').focus();
@@ -1397,18 +1456,26 @@ $('#device-close').onclick = () => deviceDialog.close();
 $('#device-retry').onclick = () => { deviceNotice = ''; refreshDevices(); };
 $('#device-create').onclick = () => changeGroup('create');
 $('#device-join').onclick = () => changeGroup('join');
-$('#device-invite').onclick = async () => {
-  if (deviceSaving) return;
-  deviceSaving = true; renderDevices();
+$('#device-invite').onclick = () => issueInvitation('invite', {});
+async function issueInvitation(action, body) {
+  if (deviceSaving || instanceChanged || confirmTarget) return;
+  const revision = ++deviceRevision;
+  deviceInviteToken = $('#device-invitation').value = '';
+  deviceSaving = true;
+  renderDevices();
   try {
-    const invite = await api('/group/invite', json('POST', {}));
-    $('#device-invitation').value = invite.token || '';
-    deviceInviteToken = invite.token || '';
-    deviceNotice = 'group.invited';
+    const invite = await api('/group/' + action, json('POST', body));
+    if (revision !== deviceRevision || !deviceDialog.open) return;
+    deviceInviteToken = $('#device-invitation').value = invite.token || '';
+    deviceNotice = action === 'replace' ? 'group.replacementIssued' : 'group.invited';
   } catch (e) {
     deviceNotice = groupNoticeForError(e);
-  } finally { deviceSaving = false; renderDevices(); }
-};
+  } finally {
+    deviceSaving = false;
+    renderDevices();
+    refreshDevices();
+  }
+}
 $('#device-cancel-invite').onclick = async () => {
   if (deviceSaving) return;
   deviceSaving = true; renderDevices();

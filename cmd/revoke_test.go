@@ -31,8 +31,10 @@ func TestRemoveOnlyCurrentMember(t *testing.T) {
 	body := removalRequest(va, vb.MemberID)
 	base, _, _ := strings.Cut(a.Base, "/local/")
 	for _, prefix := range []string{"", "/local/stale"} {
-		if groupAction(apiclient.New(base+prefix), "remove", body) != 412 {
-			t.Fatal("unverified local removal")
+		for _, action := range []string{"remove", "replace", "approve-replacement"} {
+			if groupAction(apiclient.New(base+prefix), action, body) != 412 {
+				t.Fatal("unverified local action", action)
+			}
 		}
 	}
 	for _, tc := range []struct {
@@ -51,8 +53,10 @@ func TestRemoveOnlyCurrentMember(t *testing.T) {
 		{a, strings.Replace(body, "true", `true,"confirm":false`, 1), 400},
 		{a, strings.Replace(body, `,"confirm":true`, "", 1), 400},
 	} {
-		if got := groupAction(tc.cl, "remove", tc.body); got != tc.want {
-			t.Fatalf("remove returned %d, want %d", got, tc.want)
+		for _, action := range []string{"remove", "replace"} {
+			if got := groupAction(tc.cl, action, tc.body); got != tc.want {
+				t.Fatalf("%s returned %d, want %d", action, got, tc.want)
+			}
 		}
 		if v, err := a.GetGroup(); err != nil || !reflect.DeepEqual(v, va) {
 			t.Fatal("invalid request changed membership")

@@ -8,6 +8,7 @@ import (
 )
 
 var (
+	ErrReplaceTarget   = errors.New("group_replace_target")
 	ErrReplaceRequired = errors.New("group_replace_required")
 	ErrWrongGroup      = errors.New("group_wrong_group")
 	ErrReplicaProof    = errors.New("group_replica_proof")
@@ -43,32 +44,53 @@ func (r *record) canApply() error {
 	return nil
 }
 
+// A replacement is always pinned to one live, non-administrator identity.
+// Never fall back to admission or follow the replica across a second change.
+func (r *record) checkTarget(target string) error {
+	for _, m := range r.Roster.Members {
+		if m.ID == target && m.Role == "member" {
+			if slices.Contains(r.Conflicts, m.Proof) {
+				return ErrSourceConflict
+			}
+			return nil
+		}
+	}
+	return ErrReplaceTarget
+}
+
 // Check both halves of the binding, including retired identities. A public
 // proof key is visible to other members and is never proof of possession.
-func (v Roster) formerReplica(node, proof string) (*Removal, error) {
+func (v Roster) matchReplica(node, proof, target string) (bool, error) {
+	known := false
 	for _, m := range v.Members {
 		if m.Node == node && m.Proof == proof {
-			return nil, ErrReplaceRequired
-		}
-		if m.Node == node || m.Proof == proof {
-			return nil, ErrSourceConflict
+			if target == "" {
+				return false, ErrReplaceRequired
+			}
+			if target != m.ID || m.Role != "member" {
+				return false, ErrReplaceTarget
+			}
+			known = true
+		} else if m.Node == node || m.Proof == proof {
+			return false, ErrSourceConflict
 		}
 	}
-	var last *Removal
-	for i := range v.Removals {
-		x := &v.Removals[i]
+	if target != "" && !known {
+		return false, ErrReplaceTarget
+	}
+	for _, x := range v.Removals {
 		if x.Node == node && x.Proof == proof {
-			last = x
+			known = true
 		} else if x.Node == node || x.Proof == proof {
-			return nil, ErrSourceConflict
+			return false, ErrSourceConflict
 		}
 	}
-	return last, nil
+	return known, nil
 }
 
 // The applicant already trusts a roster. An invitation signed by an
 // unrelated administrator must never replace it, even after local leave.
-func (r *record) checkProposal(node string, v Roster) error {
+func (r *record) checkProposal(node string, v Roster, target string) error {
 	if err := r.canApply(); err != nil {
 		return err
 	}
@@ -79,23 +101,29 @@ func (r *record) checkProposal(node string, v Roster) error {
 	if r.returning() && (r.Roster.ID != v.ID || r.Roster.Admin != v.Admin) {
 		return ErrWrongGroup
 	}
-	last, err := v.formerReplica(node, proof)
+	known, err := v.matchReplica(node, proof, target)
 	if err != nil {
 		return err
 	}
 	if !r.returning() {
-		if last != nil {
+		if known {
 			return ErrReplicaProof
 		}
 		return nil
 	}
-	if last == nil || !v.extends(r.Roster) {
+	// A local departure does not advance the administrator's roster.
+	// A replacement may thus start from exactly our last trusted version.
+	same := target != "" && v.Version == r.Roster.Version && bytes.Equal(v.message(), r.Roster.message())
+	if !known || (!same && !v.extends(r.Roster)) {
 		return ErrReplicaProof
 	}
 	// An interrupted return may have been registered, then removed
 	// again. Verify the removal we actually know, not just the latest.
 	for _, m := range r.Roster.Members {
 		if m.Node == node && m.Proof == proof {
+			if m.ID == target && r.Revocation == nil {
+				return nil
+			}
 			x := v.removal(m.ID)
 			if x != nil && (r.Revocation == nil || bytes.Equal(x.Signature, r.Revocation.Signature)) {
 				return nil
@@ -113,17 +141,18 @@ func (j JoinRequest) application() JoinRequest {
 	return j
 }
 
-func (j JoinRequest) returnMessage(v Roster, id string) []byte {
+func (j JoinRequest) returnMessage(v Roster, id, target string) []byte {
 	return signedMessage("rejoin", struct {
 		Group, Request string
 		Version        uint64
 		Application    JoinRequest
-	}{v.ID, id, v.Version, j.application()})
+		Target         string `json:",omitempty"`
+	}{v.ID, id, v.Version, j.application(), target})
 }
 
-func (r *record) checkApplicant(req JoinRequest, id string) error {
+func (r *record) checkApplicant(req JoinRequest, id, target string) error {
 	v := normalizedRoster(r)
-	last, err := v.formerReplica(req.Node, req.Proof)
+	known, err := v.matchReplica(req.Node, req.Proof, target)
 	if err != nil {
 		return err
 	}
@@ -137,16 +166,16 @@ func (r *record) checkApplicant(req JoinRequest, id string) error {
 			return ErrInvite
 		}
 	}
-	if last == nil {
+	if !known {
 		if len(req.ReturnProof) != 0 {
 			return ErrReplicaProof
 		}
 		return nil
 	}
-	if !verify(last.Proof, req.returnMessage(v, id), req.ReturnProof) {
+	if !verify(req.Proof, req.returnMessage(v, id, target), req.ReturnProof) {
 		return ErrReplicaProof
 	}
-	if slices.Contains(r.Conflicts, last.Proof) {
+	if slices.Contains(r.Conflicts, req.Proof) {
 		return ErrSourceConflict
 	}
 	return nil
@@ -163,7 +192,7 @@ func (r *record) validPrevious(node string) bool {
 		return false
 	}
 	old.proofSeed = r.proofSeed
-	return old.valid(node) && old.checkProposal(node, r.Roster) == nil
+	return old.valid(node) && old.checkProposal(node, r.Roster, r.Delivery.Replace) == nil
 }
 
 // A detected fork must not disappear when the engine forgets a peer on

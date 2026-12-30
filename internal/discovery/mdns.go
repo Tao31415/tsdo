@@ -24,6 +24,7 @@ const (
 )
 
 var (
+	multicastTTL   = 255
 	multicast      = &net.UDPAddr{IP: net.IPv4(224, 0, 0, 251), Port: 5353}
 	encoding       = base32.StdEncoding.WithPadding(base32.NoPadding)
 	errUnavailable = errors.New("multicast unavailable")
@@ -132,7 +133,7 @@ func (d MDNS) listen() (sockets, error) {
 			continue
 		}
 		p := ipv4.NewPacketConn(c)
-		if p.SetMulticastInterface(&i) != nil || p.SetMulticastLoopback(true) != nil || p.SetMulticastTTL(255) != nil {
+		if p.SetMulticastInterface(&i) != nil || p.SetMulticastLoopback(true) != nil || p.SetMulticastTTL(multicastTTL) != nil {
 			c.Close()
 			continue
 		}
@@ -167,7 +168,7 @@ func read(c *net.UDPConn, f func([]byte)) {
 		if err != nil {
 			return
 		}
-		if n <= 1500 && from.Port == 5353 {
+		if n <= 1500 && from.Port == multicast.Port {
 			f(buf[:n])
 		}
 	}

@@ -34,12 +34,12 @@ type Nearby struct {
 
 type window struct {
 	Nearby
-	groupID, issuer      string
-	version              uint64
-	peer, commit, digest string
-	attempt              *JoinAttempt
-	first                bool
-	done                 chan struct{}
+	groupID, issuer, replace string
+	version                  uint64
+	peer, commit, digest     string
+	attempt                  *JoinAttempt
+	first                    bool
+	done                     chan struct{}
 }
 
 // Closing the channel retires the corresponding listener or outbound poll.
@@ -107,7 +107,7 @@ func (s *Store) FinishNearby(a *JoinAttempt, err error) {
 	s.closeWindow()
 	s.joining = nil
 	switch err {
-	case ErrReplaceRequired, ErrWrongGroup, ErrReplicaProof, ErrSourceConflict, ErrResultProof, ErrSave, ErrUnavailable, ErrInviteOffline, ErrWindow:
+	case ErrReplaceTarget, ErrReplaceRequired, ErrWrongGroup, ErrReplicaProof, ErrSourceConflict, ErrResultProof, ErrSave, ErrUnavailable, ErrInviteOffline, ErrWindow:
 		s.nearbyError = err.Error()
 	}
 }
@@ -179,6 +179,7 @@ func (s *Store) RequestWindow(id, peer, commit string) (ChallengeReply, error) {
 // A proposal is not a bearer credential. Only the exact approved
 // application can redeem it, while this window is live.
 type Proposal struct {
+	Replace   string `json:"replace,omitempty"`
 	Roster    Roster `json:"roster"`
 	Signature []byte `json:"signature"`
 	Issuer    string `json:"issuer"`
@@ -207,13 +208,25 @@ func (s *Store) CheckWindow(id, request, peer, digest string, cancel bool) (*Pro
 		return nil, false, nil
 	}
 	v := normalizedRoster(r)
-	return &Proposal{v, ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), v.message()), w.issuer}, false, nil
+	return &Proposal{Roster: v, Signature: ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), v.message()),
+		Issuer: w.issuer, Replace: w.replace}, false, nil
 }
 
 func (s *Store) ApproveWindow(id, request, code string, confirm bool) error {
+	return s.approve(id, request, code, "", confirm)
+}
+
+func (s *Store) ApproveReplacement(id, request, code, target string, confirm bool) error {
+	if target == "" {
+		return ErrReplaceTarget
+	}
+	return s.approve(id, request, code, target, confirm)
+}
+
+func (s *Store) approve(id, request, code, target string, confirm bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	w, _, err := s.adminWindow(id)
+	w, r, err := s.adminWindow(id)
 	if err != nil {
 		return err
 	}
@@ -224,13 +237,24 @@ func (s *Store) ApproveWindow(id, request, code string, confirm bool) error {
 		s.closeWindow()
 		return ErrCode
 	}
-	w.Approved = true
+	if target != "" {
+		if err := r.checkTarget(target); err != nil {
+			return err
+		}
+	}
+	w.Approved, w.replace = true, target
 	return nil
 }
 
 func (s *Store) RedeemWindow(id, request string, req JoinRequest) (JoinResult, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var notify func()
+	defer func() {
+		s.mu.Unlock()
+		if notify != nil {
+			notify()
+		}
+	}()
 	w, r, err := s.adminWindow(id)
 	if err != nil {
 		return JoinResult{}, ErrWindow
@@ -240,7 +264,8 @@ func (s *Store) RedeemWindow(id, request string, req JoinRequest) (JoinResult, e
 		return JoinResult{}, ErrWindow
 	}
 	defer s.closeWindow()
-	return s.addMember(r, req, request, w.ExpiresAt)
+	result, notify, err := s.addMember(r, req, request, w.replace, w.ExpiresAt)
+	return result, err
 }
 
 // Keep the applicant's new key in memory while comparing screens. This
@@ -309,7 +334,7 @@ func (s *Store) PrepareNearby(a *JoinAttempt, proposal Proposal) error {
 	if err != nil || (old == nil) != w.first || old != nil && keyID(old.proofSeed) != a.Request().Proof {
 		return ErrUnavailable
 	}
-	if err := old.checkProposal(s.node, v); err != nil {
+	if err := old.checkProposal(s.node, v, proposal.Replace); err != nil {
 		return err
 	}
 	if old.returning() {
@@ -317,7 +342,7 @@ func (s *Store) PrepareNearby(a *JoinAttempt, proposal Proposal) error {
 	}
 	r := a.local
 	r.Roster, r.Signature = v, proposal.Signature
-	r.Delivery.InvitationID, r.Delivery.Issuer = w.Request, proposal.Issuer
+	r.Delivery.InvitationID, r.Delivery.Issuer, r.Delivery.Replace = w.Request, proposal.Issuer, proposal.Replace
 	r.signLocal(s.node)
 	if s.write(r, w.first) != nil {
 		return ErrSave

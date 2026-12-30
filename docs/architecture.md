@@ -123,10 +123,21 @@ See the [local and verification protocols](protocol.md#device-removal).
 
 [Re-pairing](../internal/group/rejoin.go) uses the same admission path for
 an invitation and an approved nearby application. A returning directory
-checks the original administrator, signed roster ancestry and removal of
-its former identity. The issuer checks the original proof key's signature
-over this application and issues a new membership. A retained proof alone
-cannot open the verification or replication channel.
+checks the original administrator and signed roster ancestry. Ordinary
+admission requires a verified removal of the previous identity. If it is
+still listed, the administrator can select the exact old ID when issuing a
+private invitation or approving a nearby request. The original proof key
+signs the application including this target. It cannot open a replication
+channel on its own.
+
+[Replacement](../internal/group/revoke.go) stages the old identity's
+removal, drops its directory entry and confirmations, then appends the new
+member in admission order. The issuer publishes the signed roster and
+receipt together. Both changes occupy the same version. Verification
+reconstructs each admission, including a successor that has since been
+removed, and checks that a replacement preserves the node and replica
+proof. [Confirmation history](../internal/group/ack.go) commits to both
+facts at that version. Only members admitted earlier can confirm it.
 
 While the result is uncertain, the [local application](../internal/group/join.go)
 preserves the disconnected affiliation in the same atomic record. A rejection
@@ -256,6 +267,9 @@ durable join and receipt protocol. Closing the window withdraws its mDNS
 record and retires the disposable service. Reconnection never reopens it.
 
 ## Ordinary invitation flow
+
+[Replacement invitations](protocol.md#rejoining-the-original-group) use
+the same flow with a mandatory target selected before issuance.
 
 The [group handlers](../internal/api/group.go) accept one JSON object with no
 extra or repeated fields. [Unused invitations](../internal/group/invite.go)

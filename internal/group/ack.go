@@ -35,7 +35,7 @@ type ackKey struct {
 
 func (a removalAck) key() ackKey { return ackKey{a.MemberID, a.Removal} }
 
-// Every version is either an admission or a signed removal. Reconstruct
+// A version can contain both an admission and a signed removal. Reconstruct
 // the membership history from a validated roster, including admissions
 // of since-removed members. Endpoint secrets and old directories play no
 // part in this commitment. Each prefix stays stable across later changes.
@@ -64,7 +64,15 @@ func (v Roster) ackHistory(joined map[string]uint64) ackHistory {
 	}
 	for _, x := range v.Removals {
 		admission(x.Joined, x.MemberID, x.Node, x.Proof)
-		h.prefix[x.Version] = signedMessage("removal", x.Signature)
+	}
+	// Fill every admission first. An identity introduced by a replacement
+	// can have been retired in a later version. Commit to both changes.
+	for _, x := range v.Removals {
+		if x.Replaced {
+			h.prefix[x.Version] = signedMessage("replacement", [][]byte{x.Signature, h.prefix[x.Version]})
+		} else {
+			h.prefix[x.Version] = signedMessage("removal", x.Signature)
+		}
 		h.removals[x.Version] = x.Signature
 	}
 	digest := sha256.New()

@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"tsdo/internal/apiclient"
 	"tsdo/internal/i18n"
 )
 
@@ -29,13 +30,31 @@ func (a app) nearbyKey(key string) (tea.Model, tea.Cmd) {
 	if d.approving {
 		d.approving = false
 		if key == "y" || key == "Y" {
+			if d.replaceTarget != "" {
+				return a, a.deviceCmd("approve-replacement")
+			}
 			return a, a.deviceCmd("approve")
 		}
 		return a, a.deviceCmd("cancel-nearby")
 	}
+	w := d.view.Nearby
+	canApprove := d.view.CanInvite() && w != nil && w.Code != "" && !w.Approved
 	switch key {
+	case "up", "k", "down", "j":
+		if canApprove && len(d.view.Members) > 1 {
+			if key == "up" || key == "k" {
+				d.memberLine = max(1, d.memberLine-1)
+			} else {
+				d.memberLine = min(len(d.view.Members)-1, d.memberLine+1)
+			}
+		}
+	case "b":
+		if canApprove && d.view.CanRemoveAt(d.memberLine) {
+			d.replaceTarget = d.view.Members[d.memberLine].ID
+			d.approving = true
+		}
 	case "a":
-		if w := d.view.Nearby; d.view.CanInvite() && w.Code != "" && !w.Approved {
+		if canApprove {
 			d.approving = true
 		}
 	case "z":
@@ -87,13 +106,25 @@ func (d devicePanel) nearbyView(width, height int) tea.View {
 				lines = append(lines, i18n.T("near.pending"))
 			}
 		}
-		lines = append(lines, "", i18n.T("group.mergeWarning"), "")
+		lines = append(lines, i18n.T("group.mergeWarning"), "")
 		if d.approving {
-			lines = append(lines, accentStyle.Render(i18n.T("near.confirm")))
+			prompt := i18n.T("near.confirm")
+			if d.replaceTarget != "" {
+				prompt = i18n.T("near.confirmReplace", apiclient.MemberLabel(d.view, d.replaceTarget))
+			}
+			lines = append(lines, accentStyle.Render(prompt))
 			help = i18n.T("tui.devices.confirm")
 		} else {
 			if d.view.CanInvite() && w.Code != "" && !w.Approved {
 				lines = append(lines, "[a] "+i18n.T("near.approve"))
+				if len(d.view.Members) > 1 {
+					lines = append(lines, i18n.T("near.chooseMember"))
+					if d.view.CanRemoveAt(d.memberLine) {
+						m := d.view.Members[d.memberLine]
+						row := fmt.Sprintf("› %d/%d  %s · %s", d.memberLine, len(d.view.Members)-1, apiclient.MemberLabel(d.view, m.ID), m.Node)
+						lines = append(lines, accentStyle.Render(truncate(row, width-4)))
+					}
+				}
 			}
 			lines = append(lines, "[z] "+i18n.T("near.cancel"))
 		}

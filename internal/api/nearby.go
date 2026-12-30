@@ -92,15 +92,29 @@ func (a *API) nearbyLocal(mux *http.ServeMux) {
 		err := a.groups.CancelWindow(id, request)
 		a.groupResult(w, http.StatusOK, a.groups.Status(), err)
 	})
-	mux.HandleFunc("POST /group/approve", func(w http.ResponseWriter, r *http.Request) {
-		var id, request, code string
+	mux.HandleFunc("POST /group/approve", a.approveNearby(false))
+	mux.HandleFunc("POST /group/approve-replacement", a.approveNearby(true))
+}
+
+func (a *API) approveNearby(replace bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var id, request, code, target string
 		var confirm bool
-		if !groupRequest(w, r, map[string]any{"id": &id, "request": &request, "code": &code, "confirm": &confirm}) {
+		fields := map[string]any{"id": &id, "request": &request, "code": &code, "confirm": &confirm}
+		if replace {
+			fields["target"] = &target
+		}
+		if !groupRequest(w, r, fields) {
 			return
 		}
-		err := a.groups.ApproveWindow(id, request, code, confirm)
+		var err error
+		if replace {
+			err = a.groups.ApproveReplacement(id, request, code, target, confirm)
+		} else {
+			err = a.groups.ApproveWindow(id, request, code, confirm)
+		}
 		a.groupResult(w, http.StatusAccepted, a.groups.Status(), err)
-	})
+	}
 }
 
 type checkRequest struct {

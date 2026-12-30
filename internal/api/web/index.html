@@ -402,6 +402,9 @@
   #nearby-code { font-size: 24px; font-weight: 600; letter-spacing: .1em; color: var(--accent); }
   #nearby label { font-size: 14px; cursor: pointer; }
   #nearby .device-actions:not(:empty) { margin-top: var(--sp-3); }
+  #nearby-replacement:not([hidden]) { display: block; margin-top: var(--sp-3); font-size: 13px; }
+  #nearby-target { display: block; width: 100%; max-width: 100%; margin-top: var(--sp-2);
+    color: var(--fg); background: var(--bg-elev); padding: var(--sp-2); border: 1px solid var(--border); border-radius: 6px; }
   #nearby-results button { font-family: var(--font-mono); }
   #nearby-approve:enabled, #device-create, #device-recover { background: var(--accent); color: var(--accent-ink); }
   #device-confirm-text { color: var(--fg); overflow-wrap: anywhere; }
@@ -584,6 +587,10 @@
         <p id="nearby-note"></p>
       </div>
       <div id="nearby-results" class="device-actions"></div>
+      <label id="nearby-replacement" hidden>
+        <span data-i18n="near.target"></span>
+        <select id="nearby-target"></select>
+      </label>
       <label id="nearby-check" hidden><input type="checkbox" id="nearby-match"> <span data-i18n="near.match"></span></label>
       <div class="device-actions">
         <button id="nearby-open" type="button" data-i18n="near.open" hidden></button>

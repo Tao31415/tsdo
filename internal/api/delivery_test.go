@@ -489,3 +489,88 @@ func TestRejoinReceiptAfterRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestReplacementRecovery(t *testing.T) {
+	for _, path := range []string{"recover", "cancel", "removed", "stale"} {
+		t.Run(path, func(t *testing.T) {
+			a, b := deliveryPeers(t)
+			old, err := b.JoinGroup(a.invite(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			left, err := b.LeaveGroup(old)
+			if err != nil {
+				t.Fatal(err)
+			}
+			admin := a.status(t)
+			issue := func() string {
+				t.Helper()
+				g := a.status(t)
+				inv, err := a.CreateReplacement(g, g.Members[1].ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return inv.Token
+			}
+			body := map[string]any{"id": admin.ID, "version": admin.Version, "target": old.MemberID, "confirm": false}
+			a.post(t, "replace", body, http.StatusConflict)
+			body["confirm"] = true
+			a.post(t, "invite", body, http.StatusBadRequest)
+			delete(body, "target")
+			a.post(t, "replace", body, http.StatusBadRequest)
+			token := issue()
+			if path == "stale" {
+				v, err := a.RemoveMember(admin, old.MemberID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := b.JoinGroup(token); err == nil || !reflect.DeepEqual(a.status(t), v) || !reflect.DeepEqual(b.status(t), left) {
+					t.Fatal("removed target turned into an ordinary invitation")
+				}
+				return
+			}
+			a.drop.Store(dropRedemption)
+			if _, err := b.JoinGroup(token); err == nil || a.drop.Load() != 0 {
+				t.Fatal("failed to interrupt committed replacement")
+			}
+			a.start(t)
+			b.start(t)
+			current, pending := a.status(t), b.status(t)
+			if current.Version != 3 || len(current.Members) != 2 || current.Members[1].ID != pending.PendingJoin || !pending.PreviousGroup || pending.PendingJoin == old.MemberID {
+				t.Fatal("lost replacement application")
+			}
+			if path == "cancel" {
+				if v, err := b.CancelJoin(pending); err != nil || !reflect.DeepEqual(v, left) {
+					t.Fatal("lost original departure", err)
+				}
+				if _, err := b.JoinGroup(a.invite(t)); err == nil {
+					t.Fatal("ordinary invitation covered a residual registration")
+				}
+				if v, err := b.JoinGroup(issue()); err != nil || v.Version != 4 || len(v.Members) != 2 || v.MemberID == pending.PendingJoin {
+					t.Fatal("could not explicitly replace the residual registration", err)
+				}
+				return
+			}
+			want := group.Active
+			if path == "removed" {
+				current, err = a.RemoveMember(current, pending.PendingJoin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = group.Removed
+			}
+			a.clock.Add(int64(6 * time.Minute))
+			a.drop.Store(dropFetch)
+			if _, err := b.RecoverJoin(); err == nil || a.drop.Load() != 0 || !reflect.DeepEqual(b.status(t), pending) {
+				t.Fatal("truncated fetch changed the application")
+			}
+			v, err := b.RecoverJoin()
+			if err != nil || v.State != want || v.AckPending || v.MemberID != pending.PendingJoin || v.Version != current.Version || !reflect.DeepEqual(a.status(t), current) {
+				t.Fatal("recovery changed the roster or restored access", err)
+			}
+			if _, err := b.RecoverJoin(); err == nil {
+				t.Fatal("duplicate recovery")
+			}
+		})
+	}
+}
