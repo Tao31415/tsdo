@@ -20,60 +20,65 @@ const (
 )
 
 var (
-	ErrUnavailable     = errors.New("group_unavailable")
-	ErrChanged         = errors.New("group_changed")
-	ErrConfirm         = errors.New("group_confirm")
-	ErrExists          = errors.New("group_exists")
-	ErrSave            = errors.New("group_save")
-	ErrInvite          = errors.New("group_invitation")
-	ErrInviteUsed      = errors.New("group_invitation_used")
-	ErrInviteExpired   = errors.New("group_invitation_expired")
-	ErrInviteCancelled = errors.New("group_invitation_cancelled")
-	ErrInviteOffline   = errors.New("group_invitation_offline")
-	ErrAlreadyGrouped  = errors.New("group_already_grouped")
-	ErrJoinPending     = errors.New("group_join_pending")
-	ErrJoinChanged     = errors.New("group_join_changed")
-	ErrResultGone      = errors.New("group_result_gone")
-	ErrResultProof     = errors.New("group_result_proof")
-	ErrSourceConflict  = errors.New("source_conflict")
-	ErrNotAdmin        = errors.New("group_not_admin")
+	ErrUnavailable        = errors.New("group_unavailable")
+	ErrChanged            = errors.New("group_changed")
+	ErrConfirm            = errors.New("group_confirm")
+	ErrExists             = errors.New("group_exists")
+	ErrSave               = errors.New("group_save")
+	ErrInvite             = errors.New("group_invitation")
+	ErrInviteUsed         = errors.New("group_invitation_used")
+	ErrInviteExpired      = errors.New("group_invitation_expired")
+	ErrInviteCancelled    = errors.New("group_invitation_cancelled")
+	ErrInviteOffline      = errors.New("group_invitation_offline")
+	ErrAlreadyGrouped     = errors.New("group_already_grouped")
+	ErrJoinPending        = errors.New("group_join_pending")
+	ErrJoinChanged        = errors.New("group_join_changed")
+	ErrResultGone         = errors.New("group_result_gone")
+	ErrResultProof        = errors.New("group_result_proof")
+	ErrSourceConflict     = errors.New("source_conflict")
+	ErrSuccessionPending  = errors.New("group_succession_pending")
+	ErrSuccessionConflict = errors.New("group_succession_conflict")
+	ErrNotAdmin           = errors.New("group_not_admin")
 )
 
 // Status is the public view. Never expose stored credentials to clients.
 type Status struct {
-	Transfer      *AdminTransfer    `json:"transfer,omitempty"`
-	RejoinBlocked bool              `json:"rejoin_blocked,omitempty"`
-	Removals      []RemovalProgress `json:"removals,omitempty"`
-	Left          bool              `json:"left,omitempty"`
-	LastRemoval   uint64            `json:"last_removal,omitempty"`
-	PausedAll     bool              `json:"paused_all,omitempty"`
-	State         string            `json:"state"`
-	Nearby        *Nearby           `json:"nearby,omitempty"`
-	NearbyError   string            `json:"nearby_error,omitempty"`
-	PendingJoin   string            `json:"pending_join,omitempty"`
-	AckPending    bool              `json:"ack_pending,omitempty"`
-	PreviousGroup bool              `json:"previous_group,omitempty"`
-	ID            string            `json:"id,omitempty"`
-	Version       uint64            `json:"version,omitempty"`
-	Role          string            `json:"role,omitempty"`
-	MemberID      string            `json:"member_id,omitempty"`
-	Members       []Member          `json:"members,omitempty"`
+	Transfer           *AdminTransfer    `json:"transfer,omitempty"`
+	RejoinBlocked      bool              `json:"rejoin_blocked,omitempty"`
+	SuccessionPending  bool              `json:"succession_pending,omitempty"`
+	SuccessionConflict bool              `json:"succession_conflict,omitempty"`
+	Removals           []RemovalProgress `json:"removals,omitempty"`
+	Left               bool              `json:"left,omitempty"`
+	LastRemoval        uint64            `json:"last_removal,omitempty"`
+	PausedAll          bool              `json:"paused_all,omitempty"`
+	State              string            `json:"state"`
+	Nearby             *Nearby           `json:"nearby,omitempty"`
+	NearbyError        string            `json:"nearby_error,omitempty"`
+	PendingJoin        string            `json:"pending_join,omitempty"`
+	AckPending         bool              `json:"ack_pending,omitempty"`
+	PreviousGroup      bool              `json:"previous_group,omitempty"`
+	ID                 string            `json:"id,omitempty"`
+	Version            uint64            `json:"version,omitempty"`
+	Role               string            `json:"role,omitempty"`
+	MemberID           string            `json:"member_id,omitempty"`
+	Members            []Member          `json:"members,omitempty"`
 }
 
 func (v Status) CanEnd() bool {
-	return v.Transfer == nil && v.State == Active && v.Role == Admin && len(v.Members) == 1 && v.Members[0].ID == v.MemberID
+	return v.CanInvite() && len(v.Members) == 1 && v.Members[0].ID == v.MemberID
 }
 
 func (v Status) CanInvite() bool {
-	return v.Transfer == nil && v.State == Active && v.Role == Admin && len(v.Members) >= 1
+	return v.Transfer == nil && !v.SuccessionPending && !v.SuccessionConflict && v.State == Active && v.Role == Admin && len(v.Members) >= 1
 }
 
 type Member struct {
-	Unconfirmed bool   `json:"unconfirmed,omitempty"`
-	Paused      bool   `json:"paused,omitempty"`
-	ID          string `json:"id"`
-	Node        string `json:"node"`
-	Role        string `json:"role"`
+	SuccessionPending bool   `json:"succession_pending,omitempty"`
+	Unconfirmed       bool   `json:"unconfirmed,omitempty"`
+	Paused            bool   `json:"paused,omitempty"`
+	ID                string `json:"id"`
+	Node              string `json:"node"`
+	Role              string `json:"role"`
 }
 
 // The daemon holds the directory lease. Serialize each read/check/commit
@@ -166,7 +171,8 @@ func (r *record) status() Status {
 		}
 	}
 	for _, m := range members {
-		public = append(public, Member{ID: m.ID, Node: m.Node, Role: m.Role, Unconfirmed: pending[m.ID], Paused: r.Pause != nil && slices.Contains(r.Pause.Proofs, m.Proof)})
+		_, missing := r.SuccessionPending[m.ID]
+		public = append(public, Member{SuccessionPending: missing, ID: m.ID, Node: m.Node, Role: m.Role, Unconfirmed: pending[m.ID], Paused: r.Pause != nil && slices.Contains(r.Pause.Proofs, m.Proof)})
 		if m.ID == memberID {
 			role = m.Role
 			if released {
@@ -176,7 +182,8 @@ func (r *record) status() Status {
 		}
 	}
 	return Status{State: Active, Transfer: r.transferView(memberID), Removals: progress, LastRemoval: last, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
-		MemberID: memberID, Members: public, AckPending: r.Delivery != nil}
+		MemberID: memberID, Members: public, AckPending: r.Delivery != nil,
+		SuccessionPending: len(r.SuccessionPending) != 0, SuccessionConflict: r.SuccessionConflict != nil}
 }
 
 func (s *Store) Create() (Status, error) {

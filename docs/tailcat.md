@@ -1,6 +1,6 @@
 # tsdo 的免登录设备同步设计
 
-**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组，T03 已实现本机 API 的普通邀请入组，T04 支持双方重启后取回同一次申请的结果，T05 已接入真实 Tailcat，验证了两个独立副本的配对、授权同步和重启重连。T06 已验证管理设备下线后新旧成员首次互联、转交历史及阻止来源冲突。T07 已在 Mac 与 WSL 两台设备上验证同名配对与进程级组播隔离回退，Wi-Fi 接入点隔离待验。T08 已在本机验证按操作查看来源及地址刷新期间的附近配对。T09 已验证按设备和全局暂停、在途请求中断、名单更新与恢复。T11 已验证按名单到达时间移除、历史转交、可信移除证明和本机退组。T12 已验证逐次移除的签名确认、跨版本代转和重启追溯。T13 已验证退组或被移除后用原目录重新配对、合并离组修改，以及证明缺失和已知冲突时保留原目录。T14 已验证远程和附近指定替换、目标变化时拒绝兑换，以及暂停与确认的不同归属。T15 已验证双方确认、交出后重启续办、旧结果交付和由接任者核对重配。文末场景按项记录验证进度。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
+**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组，T03 已实现本机 API 的普通邀请入组，T04 支持双方重启后取回同一次申请的结果，T05 已接入真实 Tailcat，验证了两个独立副本的配对、授权同步和重启重连。T06 已验证管理设备下线后新旧成员首次互联、转交历史及阻止来源冲突。T07 已在 Mac 与 WSL 两台设备上验证同名配对与进程级组播隔离回退，Wi-Fi 接入点隔离待验。T08 已在本机验证按操作查看来源及地址刷新期间的附近配对。T09 已验证按设备和全局暂停、在途请求中断、名单更新与恢复。T11 已验证按名单到达时间移除、历史转交、可信移除证明和本机退组。T12 已验证逐次移除的签名确认、跨版本代转和重启追溯。T13 已验证退组或被移除后用原目录重新配对、合并离组修改，以及证明缺失和已知冲突时保留原目录。T14 已验证远程和附近指定替换、目标变化时拒绝兑换，以及暂停与确认的不同归属。T15 已验证双方确认、交出后重启续办、旧结果交付和由接任者核对重配。T16 已验证接任记录代转、连续交接、缺件补齐与可信冲突。文末场景按项记录验证进度。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
 
 代码基线为 tsdo `v0.1.4`（`6cb6db9`），Tailcat 核对版本为 [v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0)。[现有架构](architecture.md)和[同步协议](protocol.md)区分工作树与旧版。本机 API 仅监听回环，远端分设限时附近窗口、私有配对、名单核验和同步服务。
 
@@ -298,7 +298,14 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 - [交接状态](../internal/group/handoff.go)随组目录保存。[核验通道](../internal/group/sync.go)只向指定对端发送进行中的交接。双方在当前名单上记住各自与对方的请求顺序，迟到的旧响应不能撤销同意或恢复已取消的提议。
 - A 写入交出凭证后不能取消或退组。B 同时保存接任记录和新版名单后独占管理权，A 核对回执后可按普通成员退组。新名单保留原成员顺序、移除签发者和确认归属。离线设备重连时验证交接，无需重新配对。
 - [原签发端](../internal/group/result.go)只按原期限交付已生效的结果。首次兑换丢回包且无法联系 A 时，先由 B 核对待取回短号，申请端确认放弃后再用原目录指定替换。曾被移除的身份不能凭旧结果同步。
-- 见[三端操作](README.zh-CN.md#transfer-admin)、[协议](protocol.md#administrator-transfer)和 [T15 验收](../.scratch/tailcat/issues/15-transfer.md#本次验证结果)。第三方代转接任记录、连续交接、缺件和可信冲突留给 T16，迁移入口接入后另验冻结与取消。
+- 见[三端操作](README.zh-CN.md#transfer-admin)、[协议](protocol.md#administrator-transfer)和 [T15 验收](../.scratch/tailcat/issues/15-transfer.md#本次验证结果)。迁移入口接入后另验冻结与取消。
+
+## T16 已实现的交接历史核验
+
+- [核验通道](../internal/group/sync.go)允许普通成员代转已签名的完整名单。A 只在核对与自己交出凭证匹配的接任记录后才能退组。离线成员可沿 A → B → D 逐段核验，前任无需在线。
+- [缺件与冲突](../internal/group/succession.go)按证据区分。只有末段可信时，保留原名单，暂停与提供者的待办交换，[后台继续核验](../internal/sync/engine.go)。完整记录可由其他成员提供。补齐后保留两层用户暂停。
+- 若补齐后证明确有两个可信接任者，保留原名单，停止组内待办交换与成员变更。重启后复验，不能按版本号或人数选边。仍可本地编辑。三端提示保留目录并手动重建。重建流程由 T17 实现，卸载删除检查由 T22 复验。
+- 见[三端状态](README.zh-CN.md#transfer-admin)、[协议](protocol.md#handoff-history)和 [T16 验收](../.scratch/tailcat/issues/16-succession.md#本次验证结果)。
 
 ## Tailcat 提供的能力与限制
 
@@ -395,7 +402,7 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 
 ## 已运行的验证
 
-工作树验证见 [T02 建组](../.scratch/tailcat/issues/02-create-group.md#本次验证结果)、[T03 普通邀请](../.scratch/tailcat/issues/03-ordinary-invitation.md#本次验证结果)、[T04 中断恢复](../.scratch/tailcat/issues/04-redemption-result.md#本次验证结果)、[T05 授权同步](../.scratch/tailcat/issues/05-authorized-sync.md#本次验证结果)、[T06 旧名单互联](../.scratch/tailcat/issues/06-offline-member.md#本次验证结果)、[T07 附近配对](../.scratch/tailcat/issues/07-nearby-pairing.md#本次验证结果)、[T08 操作来源](../.scratch/tailcat/issues/08-origin-info.md#本次验证结果)、[T09 暂停](../.scratch/tailcat/issues/09-pause.md#本次验证结果)、[T11 移除](../.scratch/tailcat/issues/11-revoke.md#本次验证结果)、[T12 名单确认](../.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)、[T13 原目录重配](../.scratch/tailcat/issues/13-leave-rejoin.md#本次验证结果)、[T14 指定替换](../.scratch/tailcat/issues/14-replace-member.md#本次验证结果)和 [T15 管理权转交](../.scratch/tailcat/issues/15-transfer.md#本次验证结果)。以下为此前设计阶段在 macOS arm64、Go 1.27.5 上完成的验证。Tailcat 测试在临时目录复制基线模块清单后执行，保留当时项目的 `tailscale.com v1.106.4`，没有向项目添加依赖。下文标明“临时”的测试仅供设计验证，未作为仓库测试提交。
+工作树验证见 [T02 建组](../.scratch/tailcat/issues/02-create-group.md#本次验证结果)、[T03 普通邀请](../.scratch/tailcat/issues/03-ordinary-invitation.md#本次验证结果)、[T04 中断恢复](../.scratch/tailcat/issues/04-redemption-result.md#本次验证结果)、[T05 授权同步](../.scratch/tailcat/issues/05-authorized-sync.md#本次验证结果)、[T06 旧名单互联](../.scratch/tailcat/issues/06-offline-member.md#本次验证结果)、[T07 附近配对](../.scratch/tailcat/issues/07-nearby-pairing.md#本次验证结果)、[T08 操作来源](../.scratch/tailcat/issues/08-origin-info.md#本次验证结果)、[T09 暂停](../.scratch/tailcat/issues/09-pause.md#本次验证结果)、[T11 移除](../.scratch/tailcat/issues/11-revoke.md#本次验证结果)、[T12 名单确认](../.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)、[T13 原目录重配](../.scratch/tailcat/issues/13-leave-rejoin.md#本次验证结果)、[T14 指定替换](../.scratch/tailcat/issues/14-replace-member.md#本次验证结果)、[T15 管理权转交](../.scratch/tailcat/issues/15-transfer.md#本次验证结果)和 [T16 交接历史核验](../.scratch/tailcat/issues/16-succession.md#本次验证结果)。以下为此前设计阶段在 macOS arm64、Go 1.27.5 上完成的验证。Tailcat 测试在临时目录复制基线模块清单后执行，保留当时项目的 `tailscale.com v1.106.4`，没有向项目添加依赖。下文标明“临时”的测试仅供设计验证，未作为仓库测试提交。
 
 | 项目 | 结果 |
 | --- | --- |

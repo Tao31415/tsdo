@@ -6,7 +6,7 @@ The development build syncs paired replicas over Tailcat without a login.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Working tree · T15
+## Working tree · T16
 
 The development build runs offline on this machine. Before switching, stop
 the old daemon with its original binary. Use a separate loopback port for
@@ -142,6 +142,10 @@ On the selected device confirm `tsdo devices accept-transfer` or use `decline-tr
 
 After release, keep both directories and reconnect to finish automatically. The old administrator cannot take control back. An interrupted join can still use `devices recover` with the original issuer until its original 24-hour deadline. If the issuer has left or cannot be reached, compare the pending member ID with the successor’s roster before discarding the application. If the registration is still there, have the successor [replace that exact member](#replace-device) from the original directory. An ordinary invitation cannot replace it.
 
+**Check the handoff history.** Another member can relay a lost receipt. The old administrator can leave once it verifies the matching receipt, even if the successor is offline. A returning device can verify several transfers in order without pairing again.
+
+Run `tsdo devices`, press `v` in the terminal UI or open the Web device panel. **Awaiting records** marks the affected peer. Keep the directory and let a member with the full history reconnect. Verification continues automatically and preserves both global and per-device pauses. **Handoff conflict** means two verified successors for the same handoff. The group stops exchanging todos and accepting membership changes. You can still edit locally. Keep the directory. Recovery requires an explicit rebuild, planned for T17.
+
 <a id="replace-device"></a>
 
 **Replace a listed member.** Use the original directory on the returning
@@ -248,7 +252,7 @@ Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
 and `install.sh --lite` for the smaller build. Downloads are verified with
 `checksums.txt` when available.
 
-To build the development version from source, see [T15](#working-tree--t15).
+To build the development version from source, see [T16](#working-tree--t16).
 
 ### Quick start
 

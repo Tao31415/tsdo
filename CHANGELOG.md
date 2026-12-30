@@ -7,6 +7,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- T16 lets members relay signed handoff receipts and verify several transfers
+  after working offline. Missing history holds the affected peer until repair.
+  Conflicting successors stop group sync across restarts. The CLI, TUI and
+  Web show both states in English and Chinese.
+
 - T15 administrator transfer in the CLI, TUI and Web. Both devices confirm.
   Reconnection resumes a released transfer, and earlier redemption receipts
   keep their original deadlines.

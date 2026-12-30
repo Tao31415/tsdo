@@ -114,7 +114,7 @@ func (s *Store) Network() Network {
 	for _, m := range r.Roster.Members {
 		if m.ID != n.Self {
 			n.Peers = append(n.Peers, SyncPeer{m.ID, m.Node, r.Sync[m.ID]})
-			if r.Pause != nil && (r.Pause.All || slices.Contains(r.Pause.Proofs, m.Proof)) {
+			if r.successionError(m.ID) != nil || r.Pause != nil && (r.Pause.All || slices.Contains(r.Pause.Proofs, m.Proof)) {
 				if n.Paused == nil {
 					n.Paused = make(map[string]bool)
 				}
@@ -132,19 +132,20 @@ func (s *Store) connected(r *record) bool {
 // Presentation binds both client keys to the exact member, recipient,
 // challenge and administrator-signed directory, separately for each direction.
 type Presentation struct {
-	TransferSeq uint64              `json:"transfer_seq,omitempty"`
-	Transfer    *succession         `json:"transfer,omitempty"`
-	Acks        []removalAck        `json:"removal_acks,omitempty"`
-	Roster      Roster              `json:"roster"`
-	Signature   []byte              `json:"signature"`
-	Sync        map[string]SyncInfo `json:"sync"`
-	From        string              `json:"from"`
-	To          string              `json:"to"`
-	VerifyKey   string              `json:"verify_key"`
-	SyncKey     string              `json:"sync_key"`
-	Challenge   string              `json:"challenge"`
-	Nonce       string              `json:"nonce"`
-	Proof       []byte              `json:"proof"`
+	TransferSeq        uint64              `json:"transfer_seq,omitempty"`
+	Transfer           *succession         `json:"transfer,omitempty"`
+	SuccessionConflict *successionFork     `json:"succession_conflict,omitempty"`
+	Acks               []removalAck        `json:"removal_acks,omitempty"`
+	Roster             Roster              `json:"roster"`
+	Signature          []byte              `json:"signature"`
+	Sync               map[string]SyncInfo `json:"sync"`
+	From               string              `json:"from"`
+	To                 string              `json:"to"`
+	VerifyKey          string              `json:"verify_key"`
+	SyncKey            string              `json:"sync_key"`
+	Challenge          string              `json:"challenge"`
+	Nonce              string              `json:"nonce"`
+	Proof              []byte              `json:"proof"`
 }
 
 func (p Presentation) message() []byte {
@@ -160,15 +161,18 @@ func (s *Store) Present(remote, verifyKey, syncKey, challenge string) (Presentat
 		return Presentation{}, ErrUnavailable
 	}
 	self := keyID(r.MemberSeed)
-	if err := s.acknowledge(r, self); err != nil {
-		return Presentation{}, err
+	if r.SuccessionConflict == nil {
+		if err := s.acknowledge(r, self); err != nil {
+			return Presentation{}, err
+		}
 	}
 	p := Presentation{Acks: r.Acks, Roster: r.Roster, Signature: r.Signature, Sync: r.Sync, From: self, To: remote,
-		VerifyKey: verifyKey, SyncKey: syncKey, Challenge: challenge, Nonce: nonce()}
-	if self == r.Roster.Admin {
+		SuccessionConflict: r.SuccessionConflict,
+		VerifyKey:          verifyKey, SyncKey: syncKey, Challenge: challenge, Nonce: nonce()}
+	if self == r.Roster.Admin && r.SuccessionConflict == nil {
 		p.TransferSeq = r.TransferSeq[remote]
 	}
-	if x := r.transferView(self); x != nil && remote == x.Peer {
+	if x := r.transferView(self); x != nil && remote == x.Peer && r.SuccessionConflict == nil {
 		// A previous rename may have completed just before an unsuccessful
 		// directory sync. Confirm durability before sending the release.
 		if x.Phase == "released" && syncDir(s.dir) != nil {
@@ -217,16 +221,44 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 		!verify(p.From, p.message(), p.Proof) || p.Sync[p.From].Port == 0 {
 		return "", ErrResultProof
 	}
+	if r.SuccessionConflict != nil {
+		return "", ErrSuccessionConflict
+	}
 	next := *r
+	next.SuccessionPending = nil
 	// Local delivery receipts may be newer than a stale peer's presentation.
 	// Validate the offered roster independently, retaining our own receipts
 	// on every durable advance.
 	next.Results, next.Acks, next.Transfer, next.TransferSeq = nil, nil, nil, nil
 	next.Roster, next.Signature, next.Sync = p.Roster, p.Signature, p.Sync
 	if next.Delivery != nil {
+		// A rejected candidate must not change the issuer in r. The
+		// original local signature is still needed to persist a hold.
+		delivery := *r.Delivery
+		next.Delivery = &delivery
 		next.preserveIssuer(r.Roster.Admin, s.node)
 	}
 	if !next.valid(s.node) || !s.connected(&next) {
+		step, missing := r.missingStep(p)
+		if !missing {
+			return "", ErrResultProof
+		}
+		if _, held := r.SuccessionPending[p.From]; held {
+			return "", ErrSuccessionPending
+		}
+		if r.SuccessionPending == nil {
+			r.SuccessionPending = make(map[string]succession)
+		}
+		r.SuccessionPending[p.From] = step
+		notify = s.onAdvance
+		return "", s.blockSuccession(r, p.From)
+	}
+	if fork := r.fork(p); fork != nil {
+		r.SuccessionPending, r.SuccessionConflict = nil, fork
+		notify = s.onAdvance
+		return "", s.blockSuccession(r, p.From)
+	}
+	if p.SuccessionConflict != nil {
 		return "", ErrResultProof
 	}
 	advance := !bytes.Equal(r.Signature, next.Signature)
@@ -256,12 +288,19 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 	if !advance {
 		next.Transfer, next.TransferSeq = r.Transfer, r.TransferSeq
 	}
-	changed, err := next.receiveHandoff(p)
-	if err != nil {
-		return "", err
+	next.SuccessionPending = r.SuccessionPending
+	if advance {
+		next.resolveSuccession()
 	}
-	if next.Roster.Admin != p.Roster.Admin {
-		next.preserveIssuer(p.Roster.Admin, s.node)
+	changed := false
+	if len(next.SuccessionPending) == 0 {
+		changed, err = next.receiveHandoff(p)
+		if err != nil {
+			return "", err
+		}
+		if next.Roster.Admin != p.Roster.Admin {
+			next.preserveIssuer(p.Roster.Admin, s.node)
+		}
 	}
 	if next.mergeAcks(p.Acks) || advance || changed {
 		if !next.valid(s.node) {
@@ -283,6 +322,9 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 			return "", ErrSave
 		}
 		notify = s.onAdvance
+	}
+	if err := next.successionError(p.From); err != nil {
+		return "", err
 	}
 	if !bytes.Equal(next.Signature, p.Signature) {
 		return "", nil

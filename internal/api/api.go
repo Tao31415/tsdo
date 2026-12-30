@@ -136,9 +136,22 @@ func (a *API) localRoutes() http.Handler {
 			http.Error(w, "sync_unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if a.groups != nil && a.groups.Status().SyncPaused() {
-			a.groupError(w, group.ErrPaused)
-			return
+		if a.groups != nil {
+			g := a.groups.Status()
+			if g.SuccessionConflict {
+				a.groupError(w, group.ErrSuccessionConflict)
+				return
+			}
+			if g.SyncPaused() {
+				a.groupError(w, group.ErrPaused)
+				return
+			}
+			if g.SuccessionPending {
+				// A manual retry also asks peers for the missing history.
+				a.sync.SyncNow()
+				a.groupError(w, group.ErrSuccessionPending)
+				return
+			}
 		}
 		if blocked, ok := a.sync.(interface{ SourceConflict() bool }); ok && blocked.SourceConflict() {
 			a.groupError(w, group.ErrSourceConflict)

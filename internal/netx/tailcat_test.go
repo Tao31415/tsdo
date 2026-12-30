@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -92,6 +93,34 @@ func pair(t *testing.T, a, b *replica) group.Invitation {
 		t.Fatal("pairing failed", err)
 	}
 	return inv
+}
+
+func TestPairAfterRelayMapPortReuse(t *testing.T) {
+	// Give consecutive fixtures the same map server address without
+	// relying on the OS to recycle a particular ephemeral port.
+	var active atomic.Value
+	alias := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, active.Load().(string), http.StatusFound)
+	}))
+	defer alias.Close()
+	next := func(t *testing.T) string {
+		t.Helper()
+		addr := testrelay.New(t)
+		active.Store(addr)
+		u, err := url.Parse(addr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return alias.URL + u.RequestURI()
+	}
+	t.Run("prime", func(t *testing.T) {
+		if _, err := tailcat.FetchDERPMap(t.Context(), tailcat.ExpandForServer, tailcat.DERPMapURL(next(t))); err != nil {
+			t.Fatal(err)
+		}
+	})
+	// The first relay has shut down. Pairing must use the new one.
+	relay := next(t)
+	pair(t, newReplica(t, relay), newReplica(t, relay))
 }
 
 func tunnelClient(t *testing.T, addr string, port uint16, k key.NodePrivate) *http.Client {

@@ -4,9 +4,11 @@ package testrelay
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"tailscale.com/derp/derpserver"
@@ -16,6 +18,8 @@ import (
 	"tailscale.com/types/logger"
 	"tailscale.com/types/nettype"
 )
+
+var mapID atomic.Uint64
 
 func New(t testing.TB) string {
 	t.Helper()
@@ -40,5 +44,7 @@ func New(t testing.TB) string {
 		json.NewEncoder(w).Encode(dm)
 	}))
 	t.Cleanup(srv.Close)
-	return srv.URL
+	// Tailcat caches maps by URL for an hour. A recycled loopback port
+	// must not point a new fixture at a previous fixture's closed relay.
+	return fmt.Sprintf("%s/derp/%d", srv.URL, mapID.Add(1))
 }

@@ -145,7 +145,7 @@ func (r *record) validTransferState() bool {
 }
 
 func (v Status) CanTransfer(action, target, id string) bool {
-	if v.State != Active || target == "" {
+	if v.State != Active || target == "" || v.SuccessionConflict || v.SuccessionPending {
 		return false
 	}
 	if action == "start" {

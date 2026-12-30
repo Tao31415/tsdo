@@ -42,26 +42,28 @@ func (v Roster) message() []byte {
 }
 
 type record struct {
-	Abandoned         *registration       `json:"abandoned,omitempty"`
-	TransferSeq       map[string]uint64   `json:"transfer_seq,omitempty"`
-	Transfer          *succession         `json:"transfer,omitempty"`
-	Previous          *record             `json:"previous,omitempty"`
-	Conflicts         []string            `json:"conflicts,omitempty"`
-	ConflictSignature []byte              `json:"conflict_signature,omitempty"`
-	Acks              []removalAck        `json:"removal_acks,omitempty"`
-	LeaveSignature    []byte              `json:"leave_signature,omitempty"`
-	Revocation        *Removal            `json:"revocation,omitempty"`
-	Pause             *pauseSettings      `json:"pause,omitempty"`
-	Format            int                 `json:"format"`
-	Roster            roster              `json:"roster"`
-	Signature         []byte              `json:"signature"`
-	proofSeed         []byte              // loaded separately, never serialized with membership
-	MemberSeed        []byte              `json:"member_seed,omitempty"`
-	EndSignature      []byte              `json:"end_signature,omitempty"`
-	Results           []JoinResult        `json:"results,omitempty"`
-	Sync              map[string]SyncInfo `json:"sync,omitempty"`
-	Delivery          *delivery           `json:"delivery,omitempty"`
-	LocalSignature    []byte              `json:"local_signature,omitempty"`
+	Abandoned          *registration         `json:"abandoned,omitempty"`
+	SuccessionPending  map[string]succession `json:"succession_pending,omitempty"`
+	SuccessionConflict *successionFork       `json:"succession_conflict,omitempty"`
+	TransferSeq        map[string]uint64     `json:"transfer_seq,omitempty"`
+	Transfer           *succession           `json:"transfer,omitempty"`
+	Previous           *record               `json:"previous,omitempty"`
+	Conflicts          []string              `json:"conflicts,omitempty"`
+	ConflictSignature  []byte                `json:"conflict_signature,omitempty"`
+	Acks               []removalAck          `json:"removal_acks,omitempty"`
+	LeaveSignature     []byte                `json:"leave_signature,omitempty"`
+	Revocation         *Removal              `json:"revocation,omitempty"`
+	Pause              *pauseSettings        `json:"pause,omitempty"`
+	Format             int                   `json:"format"`
+	Roster             roster                `json:"roster"`
+	Signature          []byte                `json:"signature"`
+	proofSeed          []byte                // loaded separately, never serialized with membership
+	MemberSeed         []byte                `json:"member_seed,omitempty"`
+	EndSignature       []byte                `json:"end_signature,omitempty"`
+	Results            []JoinResult          `json:"results,omitempty"`
+	Sync               map[string]SyncInfo   `json:"sync,omitempty"`
+	Delivery           *delivery             `json:"delivery,omitempty"`
+	LocalSignature     []byte                `json:"local_signature,omitempty"`
 }
 
 func (r *record) endMessage() []byte {
@@ -70,7 +72,7 @@ func (r *record) endMessage() []byte {
 
 func (r *record) valid(node string) bool {
 	if len(r.proofSeed) != ed25519.SeedSize || !r.validPrevious(node) ||
-		!r.validConflicts() || !r.validPause() || !r.validLocal(node) {
+		!r.validConflicts() || !r.validPause() || !r.validLocal(node) || !r.validSuccessionEvidence() {
 		return false
 	}
 	if !r.validTransferState() {

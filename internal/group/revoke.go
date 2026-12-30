@@ -299,6 +299,10 @@ func (s *Store) AcceptRemoval(x Removal) error {
 		s.mu.Unlock()
 		return ErrUnavailable
 	}
+	if r.SuccessionConflict != nil {
+		s.mu.Unlock()
+		return ErrSuccessionConflict
+	}
 	if r.Revocation != nil {
 		s.mu.Unlock()
 		if bytes.Equal(r.Revocation.Signature, x.Signature) && x.valid(r.Roster) {
@@ -313,6 +317,7 @@ func (s *Store) AcceptRemoval(x Removal) error {
 	r.Results = nil
 	r.Transfer = nil
 	r.TransferSeq = nil
+	r.SuccessionPending = nil
 	r.Revocation = &x
 	r.Sync = nil
 	if !r.valid(s.node) {
@@ -338,7 +343,7 @@ func (s *Store) AcceptRemoval(x Removal) error {
 }
 
 func (v Status) CanLeave() bool {
-	return v.State == Removed || v.Transfer == nil && v.State == Active && v.Role == "member"
+	return v.State == Removed || v.Transfer == nil && !v.SuccessionConflict && v.State == Active && v.Role == "member"
 }
 
 func (r *record) leaveMessage() []byte {
@@ -372,6 +377,7 @@ func (s *Store) Leave(id string, version uint64, member string, confirm bool) (S
 	}
 	r.Results = nil
 	r.TransferSeq = nil
+	r.SuccessionPending = nil
 	r.LeaveSignature = ed25519.Sign(ed25519.NewKeyFromSeed(r.MemberSeed), r.leaveMessage())
 	r.MemberSeed, r.Sync, r.Delivery, r.LocalSignature = nil, nil, nil, nil
 	if !r.valid(s.node) {

@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -10,6 +12,7 @@ import (
 	"tsdo/internal/apiclient"
 	"tsdo/internal/config"
 	"tsdo/internal/group"
+	"tsdo/internal/i18n"
 	"tsdo/internal/testrelay"
 )
 
@@ -306,4 +309,48 @@ func TestTailcatHandoffNearby(t *testing.T) {
 		t.Fatal("replacement lost original operation sequence")
 	}
 	waitSync(t, b, d, 2)
+}
+
+func TestSuccessionDeviceOutput(t *testing.T) {
+	defer i18n.Init(string(i18n.Current()))
+	for _, lang := range []string{"en", "zh"} {
+		i18n.Init(lang)
+		for _, kind := range []string{"pending", "conflict"} {
+			t.Run(lang+"/"+kind, func(t *testing.T) {
+				id, peer := strings.Repeat("a", 64), strings.Repeat("b", 64)
+				g := group.Status{State: group.Active, Role: group.Admin, ID: "group", Version: 7, MemberID: id,
+					SuccessionConflict: kind == "conflict", SuccessionPending: kind == "pending",
+					Members: []group.Member{{ID: id, Role: group.Admin, Node: "a"}, {ID: peer, Role: "member", Node: "b", SuccessionPending: kind == "pending"}}}
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/sync/now" {
+						http.Error(w, "group_succession_"+kind, http.StatusConflict)
+						return
+					}
+					if r.URL.Path != "/nodes" && r.URL.Path != "/sync/status" {
+						t.Error("unexpected request")
+					}
+					_, _ = w.Write([]byte("{}"))
+				}))
+				defer srv.Close()
+				cl := apiclient.New(srv.URL)
+				var out bytes.Buffer
+				if err := printDevices(&out, cl, g); err != nil {
+					t.Fatal(err)
+				}
+				text := out.String()
+				want := i18n.T("api.group_succession_" + kind)
+				badge := "group.missingHistory"
+				if kind == "conflict" {
+					badge = "group.handoffBlocked"
+				}
+				if !strings.Contains(text, want) || !strings.Contains(text, i18n.T(badge)) || strings.Contains(text, "group_succession") ||
+					strings.Contains(text, i18n.T("group.waiting")) || strings.Contains(text, i18n.T("transfer.usage")) {
+					t.Fatal("incorrect status or command hints")
+				}
+				if err := cl.SyncNow(); err == nil || err.Error() != want {
+					t.Fatal("untranslated retry")
+				}
+			})
+		}
+	}
 }
