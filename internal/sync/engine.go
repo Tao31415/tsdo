@@ -289,7 +289,13 @@ func (e *Engine) syncPeer(p netx.Peer) error {
 		return errConflict
 	}
 	ctx, done, err := e.begin(e.ctx, p)
-	if errors.Is(err, group.ErrPaused) {
+	if errors.Is(err, group.ErrSuccessionConflict) {
+		// Announce the verifiable fork to known peers without granting
+		// either side a data lease or adopting a disputed roster.
+		e.managed.VerifyPeer(e.ctx, p)
+		return err
+	}
+	if errors.Is(err, group.ErrPaused) || errors.Is(err, group.ErrSuccessionPending) {
 		if !e.managed.VerifyPeer(e.ctx, p) {
 			return group.ErrUnavailable
 		}
@@ -524,10 +530,11 @@ func (e *Engine) Status() Status {
 	st := Status{PausedAll: g.PausedAll, Node: e.core.NodeID(), Interval: e.interval.String()}
 	failed, connected := e.discoveryFailed, false
 	for _, ps := range e.peers {
-		current, paused := e.managed == nil, false
+		current, paused, held := e.managed == nil, false, g.SuccessionConflict
 		for _, m := range g.Members {
 			if m.ID == ps.peer.MemberID {
 				current, paused = true, m.Paused
+				held = held || m.SuccessionPending
 				break
 			}
 		}
@@ -535,7 +542,7 @@ func (e *Engine) Status() Status {
 			continue
 		}
 		failed = failed || ps.lastErr == "peer_unavailable"
-		online := !paused && !g.PausedAll && ps.lastErr == "" && !ps.lastOK.IsZero() && time.Since(ps.lastOK) < 3*e.interval
+		online := !held && !paused && !g.PausedAll && ps.lastErr == "" && !ps.lastOK.IsZero() && time.Since(ps.lastOK) < 3*e.interval
 		connected = connected || online || ps.lastErr == errConflict.Error() || time.Since(ps.verified) < 3*e.interval
 		last := ""
 		if !ps.lastOK.IsZero() {

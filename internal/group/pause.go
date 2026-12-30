@@ -149,6 +149,9 @@ func (s *Store) BeginTransfer(ctx context.Context, member string) (context.Conte
 		return nil, nil, ErrUnavailable
 	}
 	v := r.status()
+	if err := r.successionError(member); err != nil {
+		return nil, nil, err
+	}
 	for _, m := range v.Members {
 		if m.ID != member || m.ID == v.MemberID {
 			continue
