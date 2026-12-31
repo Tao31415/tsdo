@@ -3,18 +3,13 @@
 package cmd
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"io"
 	"log"
 	"net"
 	"os"
-	"os/exec"
 	"reflect"
-	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -35,74 +30,6 @@ var (
 type s30Run struct {
 	Adapter, Window, Relay string
 	Isolated, HostOnly     bool
-}
-
-type s30Pipe struct {
-	in  *json.Decoder
-	out *json.Encoder
-}
-
-func (p s30Pipe) send(t *testing.T, v any) {
-	t.Helper()
-	if p.out.Encode(v) != nil {
-		t.Fatal("S30 control channel closed")
-	}
-}
-
-func (p s30Pipe) receive(t *testing.T, stage string) string {
-	t.Helper()
-	var s string
-	if p.in.Decode(&s) != nil || s == "" {
-		t.Fatalf("S30 peer did not complete %s", stage)
-	}
-	return s
-}
-
-func s30Start(t *testing.T, local bool) s30Pipe {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
-	t.Cleanup(cancel)
-	args := []string{"-test.run=^TestS30$", "-test.timeout=120s", "-s30-worker"}
-	var cmd *exec.Cmd
-	if local {
-		cmd = exec.CommandContext(ctx, os.Args[0], args...)
-	} else {
-		host, bin := os.Getenv("TSDO_S30_SSH"), os.Getenv("TSDO_S30_BIN")
-		// SSH joins the remote command into a shell string. Only allow the
-		// temporary path documented in the runbook, never a shell command.
-		if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._@-]*$`).MatchString(host) ||
-			!regexp.MustCompile(`^/tmp/tsdo-s30\.[a-zA-Z0-9]+/s30\.test$`).MatchString(bin) {
-			t.Fatal("set TSDO_S30_SSH and TSDO_S30_BIN for the trusted test host")
-		}
-		args[0] = "'" + args[0] + "'" // keep the regexp literal in the remote shell
-		cmd = exec.CommandContext(ctx, "ssh", append([]string{"-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
-			"-oClearAllForwardings=yes", "-oConnectTimeout=8", host, bin}, args...)...)
-	}
-	in, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal("cannot open peer output")
-	}
-	out, err := cmd.StdinPipe()
-	if err != nil || cmd.Start() != nil {
-		t.Fatal("cannot start peer")
-	}
-	t.Cleanup(func() {
-		out.Close()
-		io.Copy(io.Discard, in)
-		if cmd.Wait() != nil && !t.Failed() {
-			t.Error("peer did not stop cleanly")
-		}
-	})
-	return s30Pipe{json.NewDecoder(in), json.NewEncoder(out)}
-}
-
-func s30Digest(values ...any) string {
-	b, err := json.Marshal(values)
-	if err != nil {
-		panic("invalid S30 comparison")
-	}
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
 }
 
 func s30Setup(t *testing.T, adapter string, local bool) {
@@ -151,22 +78,7 @@ func s30Open(t *testing.T, c *apiclient.Client) string {
 	if err != nil {
 		t.Fatal("cannot create isolated group")
 	}
-	// Group creation wakes the background engine. Separate slow initial
-	// relay selection from the bounded request to open a nearby window.
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		nodes, err := c.GetNodes()
-		if err == nil && nodes.Self.SyncIP != "" && nodes.Self.VerifyIP != "" {
-			if nodes.Self.Hostname != "test-device" {
-				t.Fatal("unexpected administrator hostname")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("permanent Tailcat listeners did not start")
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	waitPeerListeners(t, c)
 	v, err := c.OpenNearby(g)
 	if err != nil || v.Nearby == nil {
 		t.Fatal("cannot open nearby window")
@@ -194,7 +106,7 @@ func s30Result(t *testing.T, c *apiclient.Client, role string) string {
 			if !slices.Equal(titles, []string{"A", "B"}) {
 				t.Fatal("unexpected history")
 			}
-			return s30Digest(g.ID, g.Version, g.Members, s.Vector, s.Lists, s.Todos)
+			return peerDigest(g.ID, g.Version, g.Members, s.Vector, s.Lists, s.Todos)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -231,7 +143,7 @@ func s30Admin(t *testing.T, local, isolated bool) {
 	if run.HostOnly {
 		t.Cleanup(discovery.LimitS30ToHost())
 	}
-	peer := s30Start(t, local)
+	peer := startTestPeer(t, "S30", local)
 	a := s30Replica(t, run.Relay, "A")
 	before := snapshot(t, a)
 	run.Window = s30Open(t, a)
@@ -278,7 +190,7 @@ func s30Admin(t *testing.T, local, isolated bool) {
 		peer.send(t, inv.Token)
 	} else {
 		w := *g.Nearby
-		if len(w.Code) != 8 || w.Request == "" || proof != s30Digest(w.ID, w.Request, w.Code) {
+		if len(w.Code) != 8 || w.Request == "" || proof != peerDigest(w.ID, w.Request, w.Code) {
 			t.Fatal("comparison did not match")
 		}
 		t.Log("the second comparison matched, no history before approval")
@@ -301,7 +213,7 @@ func s30Admin(t *testing.T, local, isolated bool) {
 // The worker owns the applicant B and a second, same-name administrator C.
 // No API port is forwarded. Only the control dialogue uses the private pipe.
 func s30Peer(t *testing.T) {
-	p := s30Pipe{json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)}
+	p := testPeer{json.NewDecoder(os.Stdin), json.NewEncoder(os.Stdout)}
 	var run s30Run
 	if p.in.Decode(&run) != nil {
 		t.Fatal("missing peer configuration")
@@ -360,7 +272,7 @@ func s30Peer(t *testing.T) {
 			t.Fatal("wrong target or history before approval")
 		}
 		w := v.Nearby
-		p.send(t, s30Digest(w.ID, w.Request, w.Code))
+		p.send(t, peerDigest(w.ID, w.Request, w.Code))
 	}
 	if g := waitClosed(t, b); g.State != group.Active || g.Version != 2 {
 		t.Fatal("admission did not finish")

@@ -99,8 +99,8 @@ const I18N = {
     'transfer.released': 'Released to {0}. Waiting for confirmation. Reconnect to finish. Keep this directory.',
     'transfer.accepted': 'Accepted. Reconnect to {0} to finish the transfer.',
     'transfer.declined': 'Declined. Waiting for {0} to reconnect.',
-    'transfer.confirm.start': 'Transfer management to {0}? This closes pairing, voids unused invitations and freezes changes. Once handed over, this device cannot take control back.',
-    'transfer.confirm.accept': 'Take over from {0}? Only this device will manage members. Both devices keep syncing.',
+    'transfer.confirm.start': 'Transfer management to {0}? This closes pairing and migration, voids unused invitations and freezes changes. Once handed over, this device cannot take control back.',
+    'transfer.confirm.accept': 'Take over from {0}? Only this device will manage members. Both keep syncing. In a rebuilt group, verify migrations again.',
     'transfer.confirm.cancel': 'Cancel the transfer to {0}? Old invitations and requests will stay invalid.',
     'transfer.confirm.decline': 'Decline the transfer from {0}?',
     'group.err.transfer_offline': 'Could not verify the other device. Bring both devices online and retry.',
@@ -128,6 +128,44 @@ const I18N = {
     'group.err.wrong_group': 'This directory can only rejoin its original group. Keep it and use an empty directory for another group.',
     'group.err.replica_proof': 'Cannot verify this replica’s original membership. Keep this directory and join from an empty one.',
     'group.leftHelp': 'Left locally. Pair again for a new identity in the original group. Use an empty directory for another group.',
+    'group.rebuild': 'Rebuild group',
+    "migration.title": "Move to a rebuilt group",
+    "migration.open": "Open migration window",
+    "migration.input": "Paste private migration entry",
+    "migration.apply": "Verify previous group",
+    "migration.approve": "Approve migration",
+    "migration.confirm": "Disconnect and migrate",
+    "migration.cancel": "Cancel migration",
+    "migration.share": "Share this private entry only with the intended device. Verification closes in five minutes.",
+    "migration.wait": "Waiting for a verified request. Refresh to review or cancel and reopen for a new entry.",
+    "migration.review": "Check these identifiers on both devices before approving.",
+    "migration.ready": "Check both screens. Continue after the new administrator approves.",
+    "migration.approved": "Approved for five minutes. Confirm on the original device to finish.",
+    "migration.verifyBy": "Approve by {0}.",
+    "migration.redeemBy": "Redeem before {0}.",
+    "migration.received": "Approved. Check the target and confirm on this device.",
+    "migration.selection": "Old group {0}\nNew group {1}\nOriginal member {2}",
+    "migration.warning": "The old group still exists. Only known removals can be ruled out. All lists, todos, deletions, offline edits, machine information and relayed history merge both ways. Shared data cannot be recalled.",
+    "migration.ask.approve": "Approve this device for the new group?",
+    "migration.ask.confirm": "Disconnect from the old group first, even if migration fails?",
+    "migration.done": "Joined the rebuilt group. Sync follows your pause settings.",
+    "migration.closed": "Migration window closed. No data was moved.",
+    "migration.pending": "Migration incomplete. The old group is disconnected. Edit offline, resume the same request or cancel here. If the result has expired, cancel and verify again.",
+    "migration.resume": "Resume migration",
+    "migration.cancelPending": "Cancel here and work independently? The new group may still list this device. Canceling cannot revoke access already granted.",
+    "migration.stopped": "Migration canceled on this device. Neither group will reconnect automatically.",
+    "migration.residual": "The new group may still list this device as {0}. Ask its administrator to check, remove it or verify again for replacement after the result expires.",
+    "migration.detached": "The old group remains disconnected. Use a new migration entry to verify again.",
+    "migration.target": "Registration to replace {0}",
+    "migration.replace": "Replace this registration",
+    "migration.ask.replace": "Replace only this registration and retire its old identity?",
+    "migration.ask.retry": "Migrate with this replacement and merge both histories?",
+    "api.group_migration_retained": "The issuer still holds a result for this registration. Check with the administrator. Verify again after it expires.",
+    "api.group_migration": "Migration unavailable or expired. Check the group and reopen verification.",
+    "api.group_migration_proof": "Cannot verify the original identity in the direct predecessor. Keep this directory. Use an empty directory to join separately.",
+    "api.group_migration_waiting": "Waiting for approval on the new administrator.",
+    'group.confirmRebuild': 'If this is temporary, reconnect to finish. Rebuild only if the administrator is lost or the handoff cannot finish. This device will disconnect from group {0}, keep local todos and unsynced edits, and manage a new group alone. The old group still exists. Remaining devices may still sync with the lost device. A delayed handoff can still take effect there. Rebuild?',
+    'group.rebuilt': 'New group created. This device is the only member. Verify previous members for migration or pair from empty directories.',
     'group.confirmLeave': 'Leave this group on this device? All contact stops. Local edits and history stay. The administrator’s roster is unchanged.',
     'group.add': 'Add device', 'group.title': 'Device group', 'group.loading': 'Loading…',
     'group.independent': 'Independent · local edits only',
@@ -248,8 +286,8 @@ const I18N = {
     'transfer.released': '已交出管理权，正在等待 {0} 的接任记录。请保留目录，重连后自动续办。',
     'transfer.accepted': '已同意接任，重新连接 {0} 后自动续办。',
     'transfer.declined': '已拒绝，正在等待 {0} 重连。',
-    'transfer.confirm.start': '确认把管理权转交给 {0}？将关闭配对、作废未用邀请并冻结增删。交出后本机不能自行收回管理权。',
-    'transfer.confirm.accept': '确认接替 {0}？接任后只有本机可管理成员，双方继续同步。',
+    'transfer.confirm.start': '确认把管理权转交给 {0}？将关闭配对和迁移核验、作废未用邀请并冻结增删。交出后本机不能自行收回管理权。',
+    'transfer.confirm.accept': '确认接替 {0}？接任后只有本机可管理成员，双方继续同步。重建组的迁移需重新核验。',
     'transfer.confirm.cancel': '确认取消向 {0} 转交管理权？旧邀请和请求仍然失效。',
     'transfer.confirm.decline': '确认拒绝 {0} 的转交请求？',
     'group.err.transfer_offline': '未能核实对方在线。请让双方联网后重试。',
@@ -277,6 +315,44 @@ const I18N = {
     'group.err.wrong_group': '此目录只能回到原组。请保留原目录，另用空目录加入其他组。',
     'group.err.replica_proof': '无法核实原副本证明。请保留原目录，另用空目录加入。',
     'group.leftHelp': '已在本机退组。重新配对可用新身份回到原组。加入其他组请使用空目录。',
+    'group.rebuild': '重建组',
+    "migration.title": "迁入重建组",
+    "migration.open": "开启迁移核验",
+    "migration.input": "粘贴私密迁移入口",
+    "migration.apply": "核验前一组",
+    "migration.approve": "批准迁移",
+    "migration.confirm": "断开旧组并迁移",
+    "migration.cancel": "取消迁移",
+    "migration.share": "仅私下发给要迁移的设备。请在五分钟内核验并批准。",
+    "migration.wait": "等待核验申请。刷新查看，或取消后重新开启入口。",
+    "migration.review": "批准前，请在两台设备上核对以下标识。",
+    "migration.ready": "请核对两端标识，待新管理设备批准后继续。",
+    "migration.approved": "已批准，五分钟内请在原设备上确认迁移。",
+    "migration.verifyBy": "请于 {0} 前批准。",
+    "migration.redeemBy": "请于 {0} 前兑换。",
+    "migration.received": "已获批准，请核对目标并在本机确认迁移。",
+    "migration.selection": "旧组 {0}\n新组 {1}\n原成员 {2}",
+    "migration.warning": "旧组仍存在。双方只能排除已知的移除。双向合并全部清单、待办、删除记录、离线修改、机器信息和转交历史。已交付的数据无法收回。",
+    "migration.ask.approve": "批准此设备迁入新组？",
+    "migration.ask.confirm": "先断开旧组，即使中断也不自动回连。确认迁移？",
+    "migration.done": "已迁入重建组，按原暂停设置同步。",
+    "migration.closed": "已关闭迁移核验，未迁移数据。",
+    "migration.pending": "迁移未完成。旧组已断开，可离线编辑、续办原申请或在本机取消。结果过期后，请取消并重新核验。",
+    "migration.resume": "续办迁移",
+    "migration.cancelPending": "取消迁移并独立使用？新组可能仍列有本机。本机取消无法撤销新组已生效的授权。",
+    "migration.stopped": "本机已取消迁移，不会自动连接任一组。",
+    "migration.residual": "新组可能仍列有本机，待核对身份为 {0}。请新组管理设备核对、移除，或在结果过期后重新核验并指定替换。",
+    "migration.detached": "旧组已断开。可用新的迁移入口重新核验。",
+    "migration.target": "将替换的登记 {0}",
+    "migration.replace": "替换这条登记",
+    "migration.ask.replace": "仅替换这条登记并撤销原身份？",
+    "migration.ask.retry": "确认按此登记替换并合并双方历史？",
+    "api.group_migration_retained": "签发端仍保留此登记的结果。请联系管理设备核对，待结果过期后再重新核验。",
+    "api.group_migration": "无法迁移或入口已失效。请核实组状态，重新开启核验。",
+    "api.group_migration_proof": "无法核实直接前一组的原身份。请保留此目录，可另用空目录加入。",
+    "api.group_migration_waiting": "请先在新管理设备上批准。",
+    'group.confirmRebuild': '临时断网请先重连续办。仅在管理设备遗失或交接无法完成时重建。本机将断开组 {0}，保留本地待办和未同步修改，独自管理新组。旧组仍存在，未离开的成员仍可能与遗失设备同步，迟到的交接仍可在旧组生效。确认重建？',
+    'group.rebuilt': '已重建组，本机是唯一成员。可核验前组成员并迁移，或另用空目录配对。',
     'group.confirmLeave': '确认在本机退组？将停止全部联系，保留本地修改和历史。管理设备的名单不变。',
     'group.add': '添加设备', 'group.title': '个人设备组', 'group.loading': '加载中…',
     'group.independent': '独立使用 · 仅本地编辑', 'group.previous': '原组已结束。加入其他组请使用独立目录。',
@@ -1292,8 +1368,89 @@ function renderDeviceSync() {
 }
 
 function canPair(g) {
-  return !g?.pending_join && !g?.nearby && !g?.rejoin_blocked &&
+  return !g?.pending_join && !g?.migration && !g?.nearby && !g?.rejoin_blocked &&
     (g?.state === 'removed' || (g?.state === 'independent' && (!g.previous_group || g.left)));
+}
+
+let enteringMigration = false;
+function clearMigrationInput() {
+  enteringMigration = false;
+  $('#migration-entry').value = '';
+}
+
+function migrationSelection(m) {
+  const lines = [tr('migration.selection', m.source, m.target, m.member)];
+  if (m.replace) lines.push(tr('migration.target', m.replace));
+  return lines.join('\n');
+}
+
+function renderMigration(g) {
+  const m = g?.migration;
+  const host = !!g?.can_host_migration;
+  const entry = $('#migration-entry');
+  $('#migration').hidden = !!confirmTarget || !!g?.nearby || !(host || g?.can_migrate);
+  $('#migration-open').hidden = !host || !!m;
+  $('#migration-input').hidden = host || !!m || enteringMigration;
+  $('#migration-apply').hidden = !enteringMigration;
+  $('#migration-cancel').hidden = !m && !enteringMigration;
+  $('#migration-review').hidden = !m?.request || (host && m.approved);
+  $('#migration-review').textContent = tr(host ? (m?.replace ? 'migration.replace' : 'migration.approve') : 'migration.confirm');
+  $('#migration-selection').hidden = !m?.request;
+  $('#migration-selection').textContent = m?.request ? migrationSelection(m) : '';
+  entry.readOnly = host;
+  entry.hidden = !(enteringMigration || (host && m && !m.request && entry.value));
+  const note = enteringMigration ? 'migration.input' : !m ? '' : m.approved ? (host ? 'migration.approved' : 'migration.received') :
+    m.request ? (host ? 'migration.review' : 'migration.ready') : entry.value ? 'migration.share' : 'migration.wait';
+  $('#migration-note').hidden = !note;
+  const deadline = m ? tr(m.approved ? 'migration.redeemBy' : 'migration.verifyBy', new Date(m.expires_at).toLocaleTimeString(jsLang)) : '';
+  $('#migration-note').textContent = note ? [tr(note), deadline].filter(Boolean).join(' ') : '';
+}
+
+async function changeMigration(step) {
+  const g = deviceGroup;
+  if (!g || deviceSaving || instanceChanged) return;
+  const m = g.migration;
+  const entry = $('#migration-entry');
+  let body = { id: g.id, version: g.version };
+  if (step === 'apply') {
+    body = { ...body, member_id: g.member_id, entry: entry.value.trim() };
+  } else if (step !== 'open') {
+    if (!m || (step !== 'cancel' && confirmTarget?.action !== 'migration.' + step)) return;
+    const shown = step === 'cancel' ? m : confirmTarget.migration;
+    body = { id: shown.id, request: shown.request || '' };
+    if (step !== 'cancel') {
+      body.confirm = true;
+      if (shown.replace) body.replace = shown.replace;
+    }
+  }
+  ++deviceRevision;
+  deviceSaving = true;
+  confirmTarget = null;
+  deviceNotice = '';
+  clearMigrationInput();
+  renderDevices();
+  try {
+    const response = await api('/group/migration/' + step, json('POST', body));
+    if (step === 'open') {
+      const current = await api('/group');
+      if (!deviceDialog.open) return;
+      acceptGroup(current);
+      if (current.migration && !current.migration.request && current.migration.expires_at === response.expires_at) {
+        entry.value = response.token;
+      }
+    } else {
+      acceptGroup(response);
+      if (step === 'confirm' && response.state === 'active') deviceNotice = 'migration.done';
+      if (step === 'cancel') deviceNotice = 'migration.closed';
+    }
+  } catch (err) {
+    deviceNotice = groupNoticeForError(err);
+  } finally {
+    deviceSaving = false;
+    renderDevices();
+    if (!entry.hidden) entry.focus();
+    refreshDevices();
+  }
 }
 
 function renderDevices() {
@@ -1301,7 +1458,7 @@ function renderDevices() {
   const g = deviceGroup;
   const independent = g?.state === 'independent';
   const pending = !!g?.pending_join;
-  const canStart = independent && !pending && !g.nearby;
+  const canStart = independent && !pending && !g.nearby && !g.migration;
   const pair = canPair(g);
   const active = g?.state === 'active';
   const transfer = g?.transfer;
@@ -1330,22 +1487,33 @@ function renderDevices() {
   $('#device-roster').textContent = active ?
     tr('group.roster', g.id, g.version, g.member_id.slice(0, 8)) : '';
   $('#device-previous').hidden = pending || !(g?.previous_group || g?.rejoin_blocked);
-  $('#device-previous').textContent = tr(g?.rejoin_blocked ? 'group.conflictHelp' : g?.left ? 'group.leftHelp' : 'group.previous');
+  $('#device-previous').textContent = g?.rejoin_blocked ? tr('group.conflictHelp') :
+    g?.migration_residual ? tr('migration.residual', g.migration_residual) :
+    tr(g?.can_migrate ? 'migration.detached' : g?.left ? 'group.leftHelp' : 'group.previous');
   $('#device-pending').hidden = !pending && !g?.ack_pending;
-  $('#device-pending').textContent = pending ? tr('group.pending', g.pending_join.slice(0, 8)) : tr(removed ? 'group.removedAck' : 'group.ackPending');
+  $('#device-pending').textContent = g?.migration_pending ? tr('migration.pending') : pending ? tr('group.pending', g.pending_join.slice(0, 8)) : tr(removed ? 'group.removedAck' : 'group.ackPending');
   $('#device-recover').hidden = (!pending && !g?.ack_pending) || !!confirmTarget;
-  $('#device-recover').textContent = tr(pending ? 'group.recover' : 'group.retryAck');
+  $('#device-recover').textContent = tr(g?.migration_pending ? 'migration.resume' : pending ? 'group.recover' : 'group.retryAck');
+  const discard = g?.migration_pending ? 'migration.cancel' : 'group.discard';
+  $('#device-discard').textContent = tr(discard);
   $('#device-discard').hidden = !pending || !!confirmTarget;
   const action = confirmTarget?.action;
+  const moving = action?.startsWith('migration.');
+  const replacing = moving && !!confirmTarget.migration.replace;
+  const question = replacing ? (action === 'migration.approve' ? 'replace' : 'retry') : action?.slice('migration.'.length);
   const transferStep = action?.startsWith('transfer.') ? action.slice('transfer.'.length) : '';
-  $('#device-confirm-text').textContent = transferStep ? tr('transfer.confirm.' + transferStep, confirmTarget.label) :
+  $('#device-confirm-text').textContent = moving ?
+    [migrationSelection(confirmTarget.migration), tr('migration.warning'), tr('migration.ask.' + question)].join('\n\n') :
+    transferStep ? tr('transfer.confirm.' + transferStep, confirmTarget.label) :
+    action === 'rebuild' ? tr('group.confirmRebuild', confirmTarget.id) :
     action === 'replace' ? tr('group.confirmReplace', confirmTarget.label) :
     action === 'approve-replacement' ? tr('near.confirmReplace', confirmTarget.nearby.code, confirmTarget.label) :
     action === 'remove' ? tr('group.confirmRemove', confirmTarget.label) :
-    tr(action === 'leave' ? 'group.confirmLeave' : pending ? 'group.confirmDiscard' : 'group.confirm');
-  $('#device-accept').textContent = tr(transferStep ? action : action === 'replace' ? 'group.issueReplacement' :
+    tr(action === 'leave' ? 'group.confirmLeave' : g?.migration_pending ? 'migration.cancelPending' : pending ? 'group.confirmDiscard' : 'group.confirm');
+  $('#device-accept').textContent = tr(replacing && action === 'migration.approve' ? 'migration.replace' : moving || transferStep ? action : action === 'replace' ? 'group.issueReplacement' :
     action === 'approve-replacement' ? 'near.replace' : action === 'remove' ? 'group.remove' :
-    action === 'leave' ? 'group.leave' : pending ? 'group.discard' : 'group.accept');
+    action === 'rebuild' ? 'group.rebuild' : action === 'leave' ? 'group.leave' : pending ? discard : 'group.accept');
+  $('#device-rebuild').hidden = !active || !g.rebuild_revision || !!g.nearby || !!confirmTarget;
   $('#device-leave').hidden = !canLeave || !!g?.nearby || !!confirmTarget;
   $('#device-pairing').hidden = !(pair || active) || !!confirmTarget;
   $('#device-warning').hidden = !(pair || admin || g?.nearby) ||
@@ -1366,7 +1534,8 @@ function renderDevices() {
   for (const btn of deviceDialog.querySelectorAll('button')) {
     btn.disabled = deviceSaving || instanceChanged && btn.id !== 'device-close';
   }
-  renderNearby(g, admin, pair);
+  renderMigration(g);
+  renderNearby(g, admin && !g?.migration, pair);
 }
 
 function groupNoticeForError(error) {
@@ -1374,7 +1543,9 @@ function groupNoticeForError(error) {
   const code = error && error.message;
   if (code === 'group_changed' || code === 'group_exists') return 'group.changed';
   return ({
-    group_unavailable: 'group.unavailable', nearby_closed: 'near.error', nearby_busy: 'near.busy', nearby_mismatch: 'near.mismatch',
+    group_migration: 'api.group_migration', group_migration_waiting: 'api.group_migration_waiting',
+    group_migration_proof: 'api.group_migration_proof', group_migration_retained: 'api.group_migration_retained',
+    group_save: 'group.retryHint', group_unavailable: 'group.unavailable', nearby_closed: 'near.error', nearby_busy: 'near.busy', nearby_mismatch: 'near.mismatch',
     nearby_unavailable: 'near.unavailable',
     source_conflict: 'group.conflictHelp',
     group_succession_pending: 'group.successionPending',
@@ -1399,6 +1570,16 @@ function groupNoticeForError(error) {
 }
 
 function acceptGroup(g) {
+  if (g.id !== deviceGroup?.id || g.member_id !== deviceGroup?.member_id || g.migration?.request ||
+      deviceGroup?.migration?.id !== g.migration?.id || (!g.can_migrate && !g.can_host_migration)) {
+    clearMigrationInput();
+  }
+  if (confirmTarget?.action.startsWith('migration.') && (!g.migration || (g.can_host_migration && g.migration.approved) ||
+      g.migration.id !== confirmTarget.migration.id || g.migration.request !== confirmTarget.migration.request ||
+      g.migration.replace !== confirmTarget.migration.replace)) {
+    confirmTarget = null;
+    deviceNotice = 'group.changed';
+  }
   if (deviceGroup?.nearby && !g.nearby && !deviceSaving && g.state !== 'unavailable') {
     deviceNotice = g.state === 'active' && deviceGroup.state !== 'active' ? 'group.joined' : 'near.closed';
   }
@@ -1406,7 +1587,7 @@ function acceptGroup(g) {
     deviceNotice = groupNoticeForError({ message: g.nearby_error });
   }
   if (!canPair(g)) nearbyTargets = null;
-  const transferChanged = (a, b) => successionNotice(a) !== successionNotice(b) ||
+  const transferChanged = (a, b) => a?.rebuild_revision !== b?.rebuild_revision || successionNotice(a) !== successionNotice(b) ||
     a?.transfer?.id !== b?.transfer?.id || a?.transfer?.phase !== b?.transfer?.phase;
   if (deviceGroup && (transferChanged(g, deviceGroup) || g.id !== deviceGroup.id || g.version !== deviceGroup.version || g.pending_join !== deviceGroup.pending_join)) {
     deviceInviteToken = '';
@@ -1452,7 +1633,8 @@ function openDevices() {
 
 async function changeGroup(action) {
   if (deviceSaving || instanceChanged || !action) return;
-  if (['remove', 'leave', 'end', 'join/cancel'].includes(action) && confirmTarget?.action !== action) return;
+  if (action.startsWith('migration.')) return changeMigration(action.slice('migration.'.length));
+  if (['remove', 'leave', 'rebuild', 'end', 'join/cancel'].includes(action) && confirmTarget?.action !== action) return;
   if (action === 'replace' || action === 'approve-replacement') {
     if (confirmTarget?.action !== action) return;
     const { id, version, target, nearby } = confirmTarget;
@@ -1461,12 +1643,17 @@ async function changeGroup(action) {
     return nearbyAction(action, { id: nearby.id, request: nearby.request, code: nearby.code, target, confirm: true });
   }
   const retryAck = deviceGroup?.ack_pending;
+  const migrationPending = deviceGroup?.migration_pending;
   let body = {};
   if (action.startsWith('transfer.')) {
     if (confirmTarget?.action !== action) return;
     const { id, version, target, transfer } = confirmTarget;
     body = { id, version, target, request: transfer?.id || '', action: action.slice('transfer.'.length), confirm: true };
     action = 'transfer';
+  }
+  if (action === 'rebuild') {
+    const { id, version, member_id, rebuild_revision } = confirmTarget;
+    body = { id, version, member_id, rebuild_revision, confirm: true };
   }
   if (action === 'remove' || action === 'leave') {
     body = { id: confirmTarget.id, version: confirmTarget.version, confirm: true };
@@ -1491,9 +1678,9 @@ async function changeGroup(action) {
     deviceGroup = await api('/group/' + action, json('POST', body));
     nearbyTargets = null;
     deviceNotice = {
-      create: 'group.created', join: 'group.joined', end: 'group.ended', 'join/cancel': 'group.discarded',
-      remove: 'group.removed', leave: 'group.left', transfer: '',
-      recover: retryAck ? 'group.ackDone' : 'group.recovered',
+      create: 'group.created', join: 'group.joined', end: 'group.ended', 'join/cancel': migrationPending ? 'migration.stopped' : 'group.discarded',
+      remove: 'group.removed', leave: 'group.left', rebuild: 'group.rebuilt', transfer: '',
+      recover: retryAck ? 'group.ackDone' : migrationPending ? 'migration.done' : 'group.recovered',
     }[action];
     if (deviceGroup.state === 'removed') deviceNotice = '';
   } catch (err) {
@@ -1523,6 +1710,10 @@ function cancelDeviceConfirmation() {
     $('#nearby-approve').focus();
   } else if (previous?.action === 'replace') {
     [...deviceDialog.querySelectorAll('[data-replace]')].find((b) => b.dataset.replace === previous.target)?.focus();
+  } else if (previous?.action.startsWith('migration.')) {
+    $('#migration-review').focus();
+  } else if (previous?.action === 'rebuild') {
+    $('#device-rebuild').focus();
   } else if (previous?.action === 'remove') {
     [...deviceDialog.querySelectorAll('[data-remove]')].find((b) => b.dataset.remove === previous.target)?.focus();
   } else {
@@ -1530,6 +1721,19 @@ function cancelDeviceConfirmation() {
   }
 }
 
+$('#migration-open').onclick = () => changeMigration('open');
+$('#migration-input').onclick = () => {
+  enteringMigration = true;
+  renderDevices();
+  $('#migration-entry').focus();
+};
+$('#migration-apply').onclick = () => changeMigration('apply');
+$('#migration-review').onclick = () => confirmDevice(deviceGroup, deviceGroup.can_host_migration ? 'migration.approve' : 'migration.confirm');
+$('#migration-cancel').onclick = () => {
+  if (deviceGroup.migration) return changeMigration('cancel');
+  clearMigrationInput();
+  renderDevices();
+};
 $('#device-open').onclick = openDevices;
 $('#device-close').onclick = () => deviceDialog.close();
 $('#device-retry').onclick = () => { deviceNotice = ''; refreshDevices(); };
@@ -1570,6 +1774,7 @@ $('#device-cancel-invite').onclick = async () => {
 $('#device-recover').onclick = () => changeGroup('recover');
 $('#device-discard').onclick = () => confirmDevice(deviceGroup, 'join/cancel');
 $('#device-end').onclick = () => confirmDevice(deviceGroup, 'end');
+$('#device-rebuild').onclick = () => confirmDevice(deviceGroup, 'rebuild');
 $('#device-leave').onclick = () => confirmDevice(deviceGroup, 'leave');
 function confirmDevice(shown, action, target, label) {
   if (deviceSaving || instanceChanged || confirmTarget || shown !== deviceGroup) return;
@@ -1580,11 +1785,19 @@ function confirmDevice(shown, action, target, label) {
 }
 $('#device-cancel').onclick = cancelDeviceConfirmation;
 $('#device-accept').onclick = () => changeGroup(confirmTarget?.action);
+// A browser can make repeated native dialog cancellation non-cancelable.
+// Handle Escape on the inner prompt before it can dismiss the whole panel.
+deviceDialog.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.isComposing || !(deviceSaving || confirmTarget)) return;
+  event.preventDefault();
+  if (!deviceSaving && !event.repeat) cancelDeviceConfirmation();
+});
 deviceDialog.oncancel = (event) => {
   if (deviceSaving || confirmTarget) event.preventDefault();
   if (!deviceSaving && confirmTarget) cancelDeviceConfirmation();
 };
 deviceDialog.onclose = () => {
+  clearMigrationInput();
   ++deviceRevision;
   deviceInviteToken = '';
   $('#device-invitation').value = '';

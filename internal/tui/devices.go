@@ -15,6 +15,7 @@ import (
 const maxJoinInput = 16 * 1024
 
 type devicePanel struct {
+	rebuild, migrating             bool
 	transferAction, transferTarget string
 	targets                        []string
 	selected                       int
@@ -95,6 +96,22 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 		case "pause", "pause-all":
 			m.view, m.err = cl.SetPause(shown, target, pause)
 			m.note = apiclient.PauseNotice(m.view, target)
+		case "open-migration":
+			m.invitation, m.err = cl.OpenMigration(shown)
+			m.view, _ = cl.GetGroup()
+		case "migrate":
+			m.view, m.err = cl.ApplyMigration(shown, strings.TrimSpace(token))
+		case "approve-migration", "confirm-migration", "cancel-migration":
+			m.view, m.err = cl.ChangeMigration(shown, strings.TrimSuffix(action, "-migration"))
+			if action == "confirm-migration" {
+				m.note = i18n.T("migration.done")
+			}
+			if action == "cancel-migration" {
+				m.note = i18n.T("migration.closed")
+			}
+		case "rebuild":
+			m.view, m.err = cl.RebuildGroup(shown)
+			m.note = i18n.T("group.rebuilt")
 		case "leave":
 			m.view, m.err = cl.LeaveGroup(shown)
 			m.note = i18n.T("group.left")
@@ -128,12 +145,17 @@ func (a *app) deviceCmd(action string) tea.Cmd {
 		case "recover":
 			m.view, m.err = cl.RecoverJoin()
 			m.note = i18n.T("group.recovered")
-			if shown.AckPending {
+			if shown.MigrationPending {
+				m.note = i18n.T("migration.done")
+			} else if shown.AckPending {
 				m.note = i18n.T("group.ackDone")
 			}
 		case "cancel-join":
 			m.view, m.err = cl.CancelJoin(shown)
 			m.note = i18n.T("group.joinCancelled")
+			if shown.MigrationPending {
+				m.note = i18n.T("migration.stopped")
+			}
 		case "invite", "replace":
 			if action == "replace" {
 				m.invitation, m.err = cl.CreateReplacement(shown, target)
@@ -167,6 +189,9 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	d := &a.devices
 	if d.busy {
 		return a, nil
+	}
+	if d.view.Migration != nil {
+		return a.migrationKey(key)
 	}
 	if d.transferAction != "" {
 		var cmd tea.Cmd
@@ -206,7 +231,7 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	if d.joining {
 		switch key {
 		case "esc", "escape":
-			d.joining = false
+			d.joining, d.migrating = false, false
 			d.joinInput = nil
 			d.note = i18n.T("group.cancelled")
 			return a, nil
@@ -214,6 +239,9 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 			if len(d.joinInput) == 0 {
 				d.note = i18n.T("api.group_invitation")
 				return a, nil
+			}
+			if d.migrating {
+				return a, a.deviceCmd("migrate")
 			}
 			return a, a.deviceCmd("join")
 		case "backspace", "delete":
@@ -252,7 +280,13 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 		d.confirm = false
 		if key == "y" || key == "Y" {
 			action := "end"
-			if d.view.PendingJoin != "" {
+			if d.rebuild {
+				if _, fits := d.rebuildPrompt(a.width, a.height); !fits {
+					d.confirm = true
+					return a, nil
+				}
+				action = "rebuild"
+			} else if d.view.PendingJoin != "" {
 				action = "cancel-join"
 			} else if d.replaceTarget != "" {
 				action = "replace"
@@ -262,10 +296,10 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 				action = "leave"
 			}
 			cmd := a.deviceCmd(action)
-			d.removeTarget, d.replaceTarget = "", ""
+			d.removeTarget, d.replaceTarget, d.rebuild = "", "", false
 			return a, cmd
 		}
-		d.removeTarget, d.replaceTarget = "", ""
+		d.removeTarget, d.replaceTarget, d.rebuild = "", "", false
 		d.note = i18n.T("group.cancelled")
 		return a, nil
 	}
@@ -322,6 +356,19 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 			d.confirm = true
 			d.note = ""
 		}
+	case "m":
+		if d.invitation == "" && d.err == nil {
+			if d.view.CanHostMigration {
+				return a, a.deviceCmd("open-migration")
+			}
+			if d.view.CanMigrate {
+				d.migrating, d.joining, d.joinInput, d.note = true, true, nil, ""
+			}
+		}
+	case "w":
+		if d.view.CanRebuild() && d.err == nil && d.invitation == "" {
+			d.rebuild, d.confirm, d.note = true, true, ""
+		}
 	case "l":
 		if d.view.CanLeave() && d.err == nil {
 			d.confirm = true
@@ -370,7 +417,30 @@ func (a app) handleDeviceKey(key, text string) (tea.Model, tea.Cmd) {
 	return a, nil
 }
 
+// Never let a clipped warning stand in for informed confirmation.
+func (d devicePanel) rebuildPrompt(width, height int) (tea.View, bool) {
+	text := titleStyle.Render(i18n.T("group.rebuild")) + "\n\n" + i18n.T("group.confirmRebuild", d.view.ID)
+	wrapped := lipgloss.NewStyle().Width(max(1, width-4)).Render(text)
+	fits := width >= 36 && lipgloss.Height(wrapped)+3 <= height
+	help := i18n.T("tui.devices.confirm")
+	if !fits {
+		text, help = i18n.T("group.rebuildResize"), "Esc"
+	}
+	body := panelStyle(width, height-1, true).MaxHeight(height - 1).Render(text)
+	v := tea.NewView(body + "\n" + truncate(help, width))
+	v.AltScreen = true
+	return v, fits
+}
+
 func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes apiclient.Nodes) tea.View {
+	if d.migrating || d.view.Migration != nil {
+		view, _ := d.migrationView(width, height)
+		return view
+	}
+	if d.rebuild {
+		view, _ := d.rebuildPrompt(width, height)
+		return view
+	}
 	if d.targets != nil || (d.view.Nearby != nil && d.invitation == "") {
 		return d.nearbyView(width, height)
 	}
@@ -388,15 +458,25 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		lines = append(lines, apiclient.JoinLabel(g), i18n.T("group.pairing"), "", i18n.T("group.mergeWarning"), "",
 			i18n.T("group.invitePrompt"), i18n.T("tui.devices.input", len(d.joinInput)))
 	case g.PendingJoin != "":
-		lines = append(lines, i18n.T("group.pending", shortMemberID(g.PendingJoin)), "")
-		if d.confirm {
-			lines = append(lines, accentStyle.Render(i18n.T("group.confirmCancelJoin")))
+		resume, discard, prompt := "group.recover", "group.cancelJoin", "group.confirmCancelJoin"
+		if g.MigrationPending {
+			resume, discard, prompt = "migration.resume", "migration.cancel", "migration.cancelPending"
+			lines = append(lines, i18n.T("migration.pending"), "")
 		} else {
-			lines = append(lines, "[u] "+i18n.T("group.recover"), "[x] "+i18n.T("group.cancelJoin"))
+			lines = append(lines, i18n.T("group.pending", shortMemberID(g.PendingJoin)), "")
+		}
+		if d.confirm {
+			lines = append(lines, accentStyle.Render(i18n.T(prompt)))
+		} else {
+			lines = append(lines, "[u] "+i18n.T(resume), "[x] "+i18n.T(discard))
 		}
 	case g.State == group.Independent:
 		lines = append(lines, i18n.T("group.independent"))
-		if g.Left && !g.RejoinBlocked {
+		if g.MigrationResidual != "" {
+			lines = append(lines, i18n.T("migration.residual", g.MigrationResidual))
+		} else if g.CanMigrate {
+			lines = append(lines, i18n.T("migration.detached"))
+		} else if g.Left && !g.RejoinBlocked {
 			lines = append(lines, i18n.T("group.leftHelp"))
 		} else if g.PreviousGroup && !g.Left {
 			lines = append(lines, i18n.T("group.previous"))
@@ -456,6 +536,17 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		lines = append(lines, errStyle.Render(i18n.T("api.group_succession_pending")))
 	} else if g.CanPair() && !d.joining && !d.confirm {
 		lines = append(lines, "[j] "+apiclient.JoinLabel(g), "[n] "+i18n.T("near.find"))
+	}
+	if !d.confirm && d.err == nil && d.invitation == "" {
+		if g.CanHostMigration {
+			lines = append(lines, "[m] "+i18n.T("migration.open"))
+		}
+		if g.CanMigrate {
+			lines = append(lines, "[m] "+i18n.T("migration.title"))
+		}
+	}
+	if g.CanRebuild() && !d.confirm && d.err == nil && d.invitation == "" {
+		lines = append(lines, "[w] "+i18n.T("group.rebuild"))
 	}
 	if g.CanLeave() && !d.joining {
 		if d.confirm {
