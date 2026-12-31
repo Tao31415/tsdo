@@ -70,6 +70,17 @@ func (a *API) completeJoin(w http.ResponseWriter, r *http.Request, attempt *grou
 func (a *API) exchange(ctx context.Context, attempt *group.JoinAttempt, token string) (group.Status, error) {
 	var view group.Status
 	var err error
+	if attempt.Migrating() {
+		if a.pairing == nil {
+			return view, group.ErrMigration
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		if err := a.groups.WatchMigrationJoin(attempt, cancel); err != nil {
+			return view, err
+		}
+	}
 	client, base := pairingClient, attempt.Issuer()
 	if a.pairing != nil {
 		addr, ok := strings.CutPrefix(base, "tailcat:")
@@ -88,7 +99,11 @@ func (a *API) exchange(ctx context.Context, attempt *group.JoinAttempt, token st
 	if joining {
 		var result group.JoinResult
 		joinRequest := attempt.Request()
-		if token != "" || attempt.WindowID() != "" {
+		if attempt.Migrating() {
+			if err := a.exchangeMigration(ctx, client, attempt, &result); err != nil {
+				return view, err
+			}
+		} else if token != "" || attempt.WindowID() != "" {
 			if attempt.WindowID() != "" {
 				body := nearbyRedemption{attempt.WindowID(), attempt.RequestID(), joinRequest}
 				err = callback(ctx, client, base+"/nearby/redeem", body, &result)
@@ -135,6 +150,8 @@ var pairingClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+var errMigrationAbsent = errors.New("signed absence of migration result")
+
 // The original instance prefix is never rebound for redemption. Only the
 // result protocol may contact a restarted issuer at the saved loopback port.
 // Authenticate the new instance's challenge with the original roster key.
@@ -168,6 +185,9 @@ func (api *API) retrieve(ctx context.Context, client *http.Client, base string, 
 	if err != nil {
 		// The issuer signed that it no longer holds the result, e.g. the
 		// previous ack arrived but its response was lost.
+		if err == group.ErrResultGone && out != nil && a.Migrating() {
+			return errMigrationAbsent
+		}
 		if err == group.ErrResultGone && out == nil {
 			return nil
 		}
@@ -222,7 +242,7 @@ func callback(ctx context.Context, client *http.Client, url string, body, out an
 	}
 	if resp.StatusCode == http.StatusConflict {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 128))
-		for _, known := range []error{group.ErrWindow, group.ErrWindowBusy, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplaceTarget, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteUsed, group.ErrInviteExpired,
+		for _, known := range []error{group.ErrMigration, group.ErrMigrationProof, group.ErrMigrationWaiting, group.ErrMigrationRetained, group.ErrWindow, group.ErrWindowBusy, group.ErrSourceConflict, group.ErrWrongGroup, group.ErrReplaceRequired, group.ErrReplaceTarget, group.ErrReplicaProof, group.ErrInvite, group.ErrInviteUsed, group.ErrInviteExpired,
 			group.ErrInviteCancelled, group.ErrResultGone, group.ErrResultProof} {
 			if strings.TrimSpace(string(b)) == known.Error() {
 				return known

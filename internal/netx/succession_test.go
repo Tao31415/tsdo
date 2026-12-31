@@ -275,4 +275,12 @@ func TestTailcatSuccessionFork(t *testing.T) {
 	if _, err := c.CreateTodo("", "still editable", "", 1, ""); err != nil || len(c.core.Snapshot().Todos) != 2 {
 		t.Fatal("conflict disabled offline editing")
 	}
+	// A verified fork is recoverable only by explicit separation. D is
+	// still disputed on the other side and cannot administer C's new group.
+	next := rebuildReplica(t, c)
+	c = restartReplicaAt(t, c, relay)
+	if !reflect.DeepEqual(c.groups.Status(), next) || len(c.core.Snapshot().Todos) != 2 {
+		t.Fatal("rebuild did not preserve the conflicted replica")
+	}
+	check(d, 7)
 }

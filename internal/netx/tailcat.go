@@ -40,6 +40,7 @@ type TailcatNet struct {
 	syncHandler, pairHandler                http.Handler
 	syncService, verifyService, pairService *service
 	clients                                 map[string]*link
+	probes                                  map[*tunnel]string
 	gate                                    gate
 	stop                                    context.CancelFunc
 	windows                                 sync.WaitGroup
@@ -61,6 +62,7 @@ func NewTailcat(ctx context.Context, cfg TailcatConfig) *TailcatNet {
 	n := &TailcatNet{ctx: ctx, stop: stop, seen: make(map[string]selection), cfg: cfg, clients: make(map[string]*link), gate: gate{groups: cfg.Groups}}
 	if cfg.Groups != nil {
 		cfg.Groups.OnDisconnect(n.disconnect)
+		cfg.Groups.OnRebuild(n.rotateIdentity)
 	}
 	n.refreshInfoLocked()
 	return n
@@ -80,10 +82,22 @@ func (n *TailcatNet) disconnect(member string) {
 			out = append(out, c)
 		}
 	}
-	n.retire(in, out)
-	if member == "" {
-		n.closeServices()
+	for probe, id := range n.probes {
+		if member == "" || member == id {
+			probe.interrupt()
+		}
 	}
+	if member == "" {
+		// A group boundary must close both directions before a new
+		// administrator can listen. Do not leave retiring clients live.
+		for _, c := range out {
+			c.close()
+		}
+		n.closeServices()
+		clear(n.seen)
+		return
+	}
+	n.retire(in, out)
 }
 
 // A WireGuard shutdown drops even the TCP FIN. Revoke grants, interrupt HTTP
@@ -271,12 +285,16 @@ func (c *tunnelConn) Close() error {
 }
 
 func newTunnel(addr string, k key.NodePrivate, port uint16) *tunnel {
+	return newTunnelWithDialTimeout(addr, k, port, 5*time.Second)
+}
+
+func newTunnelWithDialTimeout(addr string, k key.NodePrivate, port uint16, dialTimeout time.Duration) *tunnel {
 	c := &tailcat.Client{Server: tailcat.Addr(addr), Key: k, Logf: logger.Discard}
 	lifetime, stop := context.WithCancel(context.Background())
 	tr := &http.Transport{MaxConnsPerHost: 4, IdleConnTimeout: 25 * time.Second, ResponseHeaderTimeout: 8 * time.Second, MaxResponseHeaderBytes: 16 << 10,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			// http.Transport may detach a dial from the originating request.
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			ctx, cancel := context.WithTimeout(ctx, dialTimeout)
 			defer cancel()
 			detach := context.AfterFunc(lifetime, cancel)
 			defer detach()
@@ -287,7 +305,7 @@ func newTunnel(addr string, k key.NodePrivate, port uint16) *tunnel {
 			// Also interrupt a verification request outside a transfer lease.
 			return &tunnelConn{conn, context.AfterFunc(lifetime, func() { conn.Close() })}, nil
 		}}
-	return &tunnel{c, tr, stop}
+	return &tunnel{client: c, transport: tr, cancel: stop}
 }
 
 func (t *tunnel) interrupt() {
@@ -395,8 +413,8 @@ func (n *TailcatNet) VerifyMember(ctx context.Context, id string) bool {
 	}
 	n.mu.Lock()
 	current := n.clients["peer-"+id]
-	n.mu.Unlock()
 	if current == nil {
+		n.mu.Unlock()
 		return false
 	}
 	// Long-lived connections may still be waiting for a peer that restarted.
@@ -404,8 +422,25 @@ func (n *TailcatNet) VerifyMember(ctx context.Context, id string) bool {
 	// existing sync key so its grant is unaffected.
 	p := current.peer
 	probe := &link{peer: p, verify: newTunnel(p.Info.VerifyAddr, key.NewNode(), p.Info.Port), sync: current.sync}
-	defer probe.verify.close()
-	return probe.authorize(ctx, n.cfg.Groups, true)
+	if n.probes == nil {
+		n.probes = make(map[*tunnel]string)
+	}
+	n.probes[probe.verify] = id
+	n.mu.Unlock()
+	ok := probe.authorize(ctx, n.cfg.Groups, true)
+	n.mu.Lock()
+	delete(n.probes, probe.verify)
+	// A restarted peer can answer the fresh probe while the old tunnel
+	// is still waiting on a dead connection. Send the next handoff step
+	// over the verified path. Never revive a removed or replaced link.
+	retire := probe.verify
+	if ok && n.clients["peer-"+id] == current {
+		n.clients["peer-"+id] = probe
+		retire = current.verify
+	}
+	n.mu.Unlock()
+	retire.close()
+	return ok
 }
 
 func (n *TailcatNet) SyncGroup() *group.Store { return n.cfg.Groups }

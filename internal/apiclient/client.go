@@ -107,7 +107,7 @@ func (c *Client) do(method, path string, in, out any) error {
 		switch msg {
 		case "group_unavailable":
 			return fmt.Errorf("%s", i18n.T("cli.err.group"))
-		case "group_transfer_offline", "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_succession_pending", "group_succession_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
+		case "group_migration_retained", "group_migration", "group_migration_proof", "group_migration_waiting", "group_transfer_offline", "sync_paused", "origin_request", "nearby_closed", "nearby_busy", "nearby_mismatch", "nearby_unavailable", "source_conflict", "group_succession_pending", "group_succession_conflict", "group_request", "group_save", "group_exists", "group_confirm", "group_changed", "sync_unavailable",
 			"group_invitation", "group_invitation_used", "group_invitation_expired", "group_invitation_cancelled",
 			"group_wrong_group", "group_replace_required", "group_replace_target", "group_replica_proof",
 			"group_invitation_offline", "group_already_grouped", "group_not_admin",
@@ -262,6 +262,15 @@ func (c *Client) EndGroup(shown group.Status) (group.Status, error) {
 	var g group.Status
 	err := c.do(http.MethodPost, "/group/end", map[string]any{
 		"id": shown.ID, "version": shown.Version, "confirm": true,
+	}, &g)
+	return g, err
+}
+
+func (c *Client) RebuildGroup(shown group.Status) (group.Status, error) {
+	var g group.Status
+	err := c.do(http.MethodPost, "/group/rebuild", map[string]any{
+		"id": shown.ID, "version": shown.Version, "member_id": shown.MemberID,
+		"rebuild_revision": shown.RebuildRevision, "confirm": true,
 	}, &g)
 	return g, err
 }

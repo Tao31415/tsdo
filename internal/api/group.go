@@ -15,7 +15,18 @@ import (
 
 func (a *API) groupRoutes(mux *http.ServeMux) {
 	a.nearbyLocal(mux)
+	a.migrationLocal(mux)
 	mux.HandleFunc("POST /group/transfer", a.changeAdmin)
+	mux.HandleFunc("POST /group/rebuild", func(w http.ResponseWriter, r *http.Request) {
+		var id, member, revision string
+		var version uint64
+		var confirm bool
+		if !groupRequest(w, r, map[string]any{"id": &id, "version": &version, "member_id": &member, "rebuild_revision": &revision, "confirm": &confirm}) {
+			return
+		}
+		view, err := a.groups.Rebuild(id, version, member, revision, confirm)
+		a.groupResult(w, http.StatusCreated, view, err)
+	})
 	mux.HandleFunc("POST /group/leave", func(w http.ResponseWriter, r *http.Request) {
 		var id, member string
 		var version uint64
@@ -172,6 +183,7 @@ func (a *API) PairingMux() http.Handler {
 	mux := http.NewServeMux()
 	a.pairingRoutes(mux)
 	mux.HandleFunc("POST /nearby/redeem", a.redeemNearby)
+	mux.HandleFunc("POST /migration/redeem", a.redeemMigration)
 	return mux
 }
 
