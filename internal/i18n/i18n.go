@@ -378,6 +378,10 @@ var catalog = map[Lang]map[string]string{
 		// CLI - sync / web / uninstall / update
 		"cli.syncTriggered":         "sync requested",
 		"cli.browser.fail":          "could not open browser: {0}",
+		"cli.uninstall.receipt":     "Data kept. The handoff is incomplete. Reconnect to resume or receive the matching receipt from another member. If completion is permanently impossible, explicitly rebuild with tsdo devices rebuild.",
+		"cli.uninstall.pending":     "Data kept. Check the pending handoff with tsdo devices. Reconnect and resolve it before deleting data.",
+		"cli.uninstall.transfer":    "Data kept. Other members are still on the roster, even when offline. Use tsdo devices transfer <member-id> and wait for the successor's receipt.",
+		"cli.uninstall.loss":        "Deleting this directory erases local todos, unsynced changes and the original replica proof. An ordinary member leaves the group locally. The roster on other devices stays unchanged.",
 		"cli.uninstall.prompt":      "Remove tsdo state at {0}? [y/N] ",
 		"cli.uninstall.aborted":     "aborted",
 		"cli.uninstall.removed":     "removed data: {0}",
@@ -695,6 +699,10 @@ var catalog = map[Lang]map[string]string{
 
 		"cli.syncTriggered":         "已请求同步",
 		"cli.browser.fail":          "无法打开浏览器：{0}",
+		"cli.uninstall.receipt":     "已保留交接数据。请重连续办，或由其他成员转交匹配的接任记录。若交接永久无法完成，请用 tsdo devices rebuild 显式重建组。",
+		"cli.uninstall.pending":     "已保留数据。请用 tsdo devices 查看转交进度，重连并处理完本次转交后再删除。",
+		"cli.uninstall.transfer":    "已保留数据。名单中还有其他成员，离线也算在内。请先用 tsdo devices transfer <成员短号> 转交管理权，等本机核实接任记录。",
+		"cli.uninstall.loss":        "删除目录会丢失本地待办、未同步修改和原副本证明。普通成员删除目录视为本机退组，其他设备的名单不会改变。",
 		"cli.uninstall.prompt":      "删除 {0} 的 tsdo 状态？[y/N] ",
 		"cli.uninstall.aborted":     "已取消",
 		"cli.uninstall.removed":     "已删除数据：{0}",

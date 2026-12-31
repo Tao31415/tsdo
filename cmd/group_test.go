@@ -79,6 +79,17 @@ func startReplicaWithInfo(t *testing.T, dir, relay string, interval time.Duratio
 				if stopped {
 					return
 				}
+				// The uninstall command can already have stopped this
+				// instance. Never stop its replacement during cleanup.
+				select {
+				case err := <-done:
+					stopped = true
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				default:
+				}
 				if err := stopServer(cfg, true, 5*time.Second); err != nil {
 					t.Fatal(err)
 				}

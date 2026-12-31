@@ -98,42 +98,50 @@ func newUninstallCmd() *cobra.Command {
 	var yes, keepData bool
 	cmd := &cobra.Command{
 		Use:   "uninstall",
+		Args:  cobra.NoArgs,
 		Short: "stop the server and remove local tsdo data",
-		Long: "Stops the local server and deletes the state directory. The binary is\n" +
-			"not deleted automatically; its path is printed at the end.",
+		Long: `Stop the selected replica. Use --keep-data to keep its history and group status.
+Deleting a member leaves the group locally. The remote roster stays unchanged.
+Administrators must transfer control or explicitly end a single-device group.
+The command prints the binary path for manual removal.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
+			target, err := proc.PrepareUninstall(cmd.Context(), cfg.StateDir, cfg.LocalURL(), keepData)
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if !keepData {
+				fmt.Fprintln(out, i18n.T("cli.uninstall.loss"))
+			}
 			if !yes {
 				prompt := "cli.uninstall.prompt"
 				if keepData {
 					prompt = "cli.uninstall.keepPrompt"
 				}
-				fmt.Print(i18n.T(prompt, cfg.StateDir))
-				answer, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+				fmt.Fprint(out, i18n.T(prompt, cfg.StateDir))
+				answer, _ := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 				switch strings.ToLower(strings.TrimSpace(answer)) {
-				case "y", "yes":
+				case "y", "yes", "是":
 				default:
-					fmt.Println(i18n.T("cli.uninstall.aborted"))
+					fmt.Fprintln(out, i18n.T("cli.uninstall.aborted"))
 					return nil
 				}
 			}
-			if err := stopServer(cfg, false, 5*time.Second); err != nil {
+			if err := target.Run(5 * time.Second); err != nil {
 				return err
 			}
 			if !keepData {
-				if err := proc.RemoveStopped(cfg.StateDir, cfg.LocalURL()); err != nil {
-					return err
-				}
-				fmt.Println(i18n.T("cli.uninstall.removed", cfg.StateDir))
+				fmt.Fprintln(out, i18n.T("cli.uninstall.removed", cfg.StateDir))
 			} else {
-				fmt.Println(i18n.T("cli.uninstall.kept", cfg.StateDir))
+				fmt.Fprintln(out, i18n.T("cli.uninstall.kept", cfg.StateDir))
 			}
 			exe, _ := os.Executable()
-			fmt.Println(i18n.T("cli.uninstall.binHint", exe))
+			fmt.Fprintln(out, i18n.T("cli.uninstall.binHint", exe))
 			return nil
 		},
 	}
-	cmd.Flags().BoolVar(&yes, "yes", false, "do not ask for confirmation")
+	cmd.Flags().BoolVar(&yes, "yes", false, "skip the prompt only, keep all safety checks")
 	cmd.Flags().BoolVar(&keepData, "keep-data", false, "keep the state directory")
 	return cmd
 }

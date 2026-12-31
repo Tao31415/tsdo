@@ -146,6 +146,9 @@ func TestTailcatSuccessionRelay(t *testing.T) {
 	c = restartReplicaAt(t, c, relay)
 	before, remote := c.core.Snapshot(), witness.core.Snapshot()
 	offerMissingHistory(t, witness, c, d)
+	if err := uninstallStopped(t, c, "en", false); err == nil {
+		t.Fatal("missing succession history allowed deletion")
+	}
 	c = restartReplicaAt(t, c, relay)
 	g, err := c.GetGroup()
 	if err != nil || !g.SuccessionPending || g.SuccessionConflict || g.Version != initial.Version ||
@@ -248,6 +251,9 @@ func TestTailcatSuccessionFork(t *testing.T) {
 		}
 	}
 	check(c, 7)
+	if err := uninstallStopped(t, c, "zh", false); err == nil {
+		t.Fatal("conflicting succession records allowed deletion")
+	}
 	c = restartReplicaAt(t, c, relay)
 	check(c, 7)
 	if c.net.VerifyMember(t.Context(), d.groups.Status().MemberID) {
