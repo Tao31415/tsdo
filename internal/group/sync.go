@@ -132,6 +132,7 @@ func (s *Store) connected(r *record) bool {
 // Presentation binds both client keys to the exact member, recipient,
 // challenge and administrator-signed directory, separately for each direction.
 type Presentation struct {
+	Prior              *priorGroup         `json:"prior_group,omitempty"`
 	TransferSeq        uint64              `json:"transfer_seq,omitempty"`
 	Transfer           *succession         `json:"transfer,omitempty"`
 	SuccessionConflict *successionFork     `json:"succession_conflict,omitempty"`
@@ -175,8 +176,11 @@ func (s *Store) Present(remote, verifyKey, syncKey, challenge string) (Presentat
 	if x := r.transferView(self); x != nil && remote == x.Peer && r.SuccessionConflict == nil {
 		// A previous rename may have completed just before an unsuccessful
 		// directory sync. Confirm durability before sending the release.
-		if x.Phase == "released" && syncDir(s.dir) != nil {
-			return Presentation{}, ErrSave
+		if x.Phase == "released" {
+			if syncDir(s.dir) != nil {
+				return Presentation{}, ErrSave
+			}
+			p.Prior = r.Prior
 		}
 		p.Transfer = r.Transfer
 	}
@@ -215,10 +219,27 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 		}
 	}()
 	r, err := s.read()
+	if err == nil && r.beforeMigrationSend() {
+		// Inspect only public proof of a fork. No former peer can
+		// install its directory or regain access during the drain.
+		old := r.Previous
+		h := rosterEvidence{p.Roster, p.Signature}
+		if p.VerifyKey == verifyKey && p.Challenge == challenge && verify(p.From, p.message(), p.Proof) &&
+			h.validHistory() && h.conflicts(rosterEvidence{old.Roster, old.Signature}) {
+			if err := s.stopBeforeSend(r); err != nil {
+				return "", err
+			}
+		}
+		return "", ErrResultProof
+	}
 	if err != nil || !s.connected(r) || p.Roster.ID != r.Roster.ID ||
 		p.To != keyID(r.MemberSeed) || p.From == p.To || p.VerifyKey != verifyKey || !validPublic(verifyKey) ||
 		!validPublic(p.SyncKey) || p.SyncKey == verifyKey || p.Challenge != challenge || !validID(challenge) || !validID(p.Nonce) ||
 		!verify(p.From, p.message(), p.Proof) || p.Sync[p.From].Port == 0 {
+		return "", ErrResultProof
+	}
+	if p.Prior != nil && (p.Transfer == nil || len(p.Transfer.Release) == 0 ||
+		p.Transfer.From != p.From || p.Transfer.To != p.To) {
 		return "", ErrResultProof
 	}
 	if r.SuccessionConflict != nil {
@@ -268,6 +289,14 @@ func (s *Store) Accept(p Presentation, verifyKey, challenge string) (string, err
 			lo, hi = hi, lo
 		}
 		if !hi.extends(lo) {
+			// A fully verified, competing snapshot cannot advance the
+			// directory, but it invalidates the pending migration.
+			if w := s.migration; w != nil && w.issuer == "" &&
+				(rosterEvidence{p.Roster, p.Signature}).conflicts(w.claim.History) {
+				w.withdraw = true
+				s.closeMigration()
+				notify = s.onAdvance
+			}
 			return "", ErrResultProof
 		}
 		if p.Roster.Version < r.Roster.Version {

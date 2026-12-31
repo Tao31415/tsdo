@@ -75,7 +75,7 @@ func (s *Store) OpenWindow(id, issuer string, shown Status) (<-chan struct{}, er
 	if shown.ID != v.ID || shown.Version != v.Version {
 		return nil, ErrChanged
 	}
-	if s.currentWindow() != nil {
+	if s.currentWindow() != nil || s.currentMigration(r) != nil {
 		return nil, ErrWindowBusy
 	}
 	if !validID(id) || s.syncInfo == nil || !strings.HasPrefix(issuer, "tailcat:") || !validIssuer(issuer) {
@@ -280,7 +280,7 @@ func (s *Store) StartNearby(id, peer string) (*JoinAttempt, <-chan struct{}, err
 	if !validID(id) || !validPublic(peer) {
 		return nil, nil, ErrWindow
 	}
-	if s.currentWindow() != nil || s.joining != nil {
+	if s.currentWindow() != nil || s.joining != nil || s.currentMigration(r) != nil {
 		return nil, nil, ErrWindowBusy
 	}
 	if err := r.canApply(); err != nil {

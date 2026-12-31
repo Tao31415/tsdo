@@ -42,6 +42,8 @@ func (v Roster) message() []byte {
 }
 
 type record struct {
+	MigrationReturn    *migrationReturn      `json:"migration_return,omitempty"`
+	Prior              *priorGroup           `json:"prior_group,omitempty"`
 	Abandoned          *registration         `json:"abandoned,omitempty"`
 	SuccessionPending  map[string]succession `json:"succession_pending,omitempty"`
 	SuccessionConflict *successionFork       `json:"succession_conflict,omitempty"`
@@ -71,7 +73,13 @@ func (r *record) endMessage() []byte {
 }
 
 func (r *record) valid(node string) bool {
-	if len(r.proofSeed) != ed25519.SeedSize || !r.validPrevious(node) ||
+	if len(r.proofSeed) != ed25519.SeedSize || !r.validPrior(node) || !r.validMigrationReturn(node) {
+		return false
+	}
+	if r.Format == detached {
+		return r.validDetached(node)
+	}
+	if !r.validPrevious(node) ||
 		!r.validConflicts() || !r.validPause() || !r.validLocal(node) || !r.validSuccessionEvidence() {
 		return false
 	}
@@ -105,39 +113,17 @@ func (r *record) valid(node string) bool {
 			return false
 		}
 	} else {
-		if v.Version < 2 || len(v.Members) == 0 {
+		joined := v.checkedAdmissions()
+		if v.Version < 2 || joined == nil || !r.validAcks(joined) {
 			return false
 		}
-		seenID := map[string]bool{}
-		seenNode := map[string]bool{}
-		seenProof := map[string]bool{}
 		local := ""
-		adminCount := 0
 		for _, m := range v.Members {
-			mid, e1 := hex.DecodeString(m.ID)
-			mp, e2 := hex.DecodeString(m.Proof)
-			if e1 != nil || e2 != nil || len(mid) != ed25519.PublicKeySize ||
-				len(mp) != ed25519.PublicKeySize || m.ID == m.Proof ||
-				!opstore.ValidNode(m.Node) || (m.Role != Admin && m.Role != "member") ||
-				seenID[m.ID] || seenNode[m.Node] || seenProof[m.Proof] {
-				return false
-			}
-			seenID[m.ID], seenNode[m.Node], seenProof[m.Proof] = true, true, true
-			if m.Role == Admin {
-				adminCount++
-				if m.ID != v.Admin || len(v.Transfers) == 0 && m.Node != v.Node {
-					return false
-				}
-			}
 			if m.Proof == hex.EncodeToString(proof) && m.Node == node {
 				local = m.ID
 			}
 		}
-		if adminCount != 1 || local == "" || !seenID[v.Admin] {
-			return false
-		}
-		joined := v.admissions()
-		if joined == nil || !r.validAcks(joined) {
+		if local == "" {
 			return false
 		}
 		if x := r.Revocation; x != nil {
@@ -195,6 +181,14 @@ const recordName = "group.json"
 const proofName = "replica.key"
 
 func (s *Store) read() (*record, error) {
+	r, err := s.load()
+	if r != nil && r.Format == detached {
+		return nil, ErrUnavailable
+	}
+	return r, err
+}
+
+func (s *Store) load() (*record, error) {
 	if !opstore.ValidNode(s.node) {
 		return nil, ErrUnavailable
 	}
@@ -301,5 +295,42 @@ func (s *Store) write(r *record, first bool) error {
 	if err := os.Rename(path, filepath.Join(s.dir, recordName)); err != nil {
 		return err
 	}
+	s.currentMigration(r)
 	return syncDir(s.dir)
+}
+
+// checkedAdmissions also works without a private peer directory. A signed
+// roster supplied for migration must meet the same identity, role and
+// history checks as an installed roster.
+func (v Roster) checkedAdmissions() map[string]uint64 {
+	if !validID(v.ID) || v.Version == 0 || !opstore.ValidNode(v.Node) || !validPublic(v.Proof) {
+		return nil
+	}
+	ids, nodes, proofs := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, m := range v.Members {
+		if !validPublic(m.ID) || !validPublic(m.Proof) || m.ID == m.Proof ||
+			!opstore.ValidNode(m.Node) || (m.Role != Admin && m.Role != "member") ||
+			(m.Role == Admin) != (m.ID == v.Admin) ||
+			ids[m.ID] || nodes[m.Node] || proofs[m.Proof] ||
+			m.Connection != "" && !validPublic(m.Connection) {
+			return nil
+		}
+		ids[m.ID], nodes[m.Node], proofs[m.Proof] = true, true, true
+	}
+	if !ids[v.Admin] {
+		return nil
+	}
+	joined := v.admissions()
+	if joined == nil {
+		return nil
+	}
+	founder := v.adminAt(1)
+	if x := v.removal(founder); x != nil {
+		if x.Node != v.Node || x.Proof != v.Proof {
+			return nil
+		}
+	} else if v.Members[0].Node != v.Node || v.Members[0].Proof != v.Proof {
+		return nil
+	}
+	return joined
 }
