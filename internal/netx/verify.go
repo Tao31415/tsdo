@@ -268,7 +268,7 @@ func (l *link) authorize(ctx context.Context, groups *group.Store, verifyOnly bo
 
 func (l *link) exchange(ctx context.Context, groups *group.Store) (string, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://verify/verify/challenge", nil)
-	resp, err := l.verify.transport.RoundTrip(req)
+	resp, err := l.verify.roundTrip(req)
 	if err != nil {
 		return "", errOffline
 	}
@@ -285,7 +285,7 @@ func (l *link) exchange(ctx context.Context, groups *group.Store) (string, error
 	}
 	data, _ := json.Marshal(p)
 	req, _ = http.NewRequestWithContext(ctx, http.MethodPost, "http://verify/verify", bytes.NewReader(data))
-	resp, err = l.verify.transport.RoundTrip(req)
+	resp, err = l.verify.roundTrip(req)
 	if err != nil {
 		return "", errOffline
 	}

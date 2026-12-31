@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tailscale/tailcat"
@@ -272,6 +273,19 @@ type tunnel struct {
 	client    *tailcat.Client
 	transport *http.Transport
 	cancel    context.CancelFunc
+	stale     atomic.Bool
+}
+
+// A restarted listener has forgotten both its WireGuard peers and the
+// short-lived sync grants. A previously started Tailcat client skips the
+// initial handshake even on a new TCP dial. Discard the pair at the next
+// discovery cycle, never replay the request or reset a healthy HTTP denial.
+func (t *tunnel) roundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.transport.RoundTrip(req)
+	if err != nil && !errors.Is(req.Context().Err(), context.Canceled) {
+		t.stale.Store(true)
+	}
+	return resp, err
 }
 
 type tunnelConn struct {
@@ -364,7 +378,7 @@ func (n *TailcatNet) Peers(ctx context.Context) ([]Peer, error) {
 	for _, p := range snapshot.Peers {
 		host := "peer-" + p.MemberID
 		active[host] = true
-		if old := n.clients[host]; old != nil && old.peer != p {
+		if old := n.clients[host]; old != nil && (old.peer != p || old.sync.stale.Load() || old.verify.stale.Load()) {
 			old.close()
 			delete(n.clients, host)
 		}
@@ -459,7 +473,7 @@ func (n *TailcatNet) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, errOffline
 	}
-	resp, err := c.sync.transport.RoundTrip(req)
+	resp, err := c.sync.roundTrip(req)
 	if err != nil || resp.StatusCode == http.StatusForbidden {
 		c.mu.Lock()
 		c.until = time.Time{}
