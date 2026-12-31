@@ -82,6 +82,11 @@ func serveReplicaWithInfo(cfg config.Config, localInfo func() model.NodeInfo) er
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	network := netx.NewTailcat(ctx, netx.TailcatConfig{StateDir: cfg.StateDir, SyncPort: cfg.SyncPort, DERPMapURL: cfg.DERPMapURL, Groups: groups, Discovery: discovery.MDNS{Interface: cfg.DiscoveryInterface}, LocalInfo: localInfo, OnInfo: c.SetNodeInfo})
 	defer network.Close()
+	// Only the directory writer may complete a previously confirmed rebuild.
+	// Damaged or unwritable membership must never disable local editing.
+	if err := groups.ResumeRebuild(); err != nil {
+		logf("group recovery: %v", err)
+	}
 	engine := syncer.New(c, network, cfg.SyncInterval, logf)
 	apiSrv := api.New(c, engine, buildinfo.Version, groups)
 	apiSrv.SetPairing(network)

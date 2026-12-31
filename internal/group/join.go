@@ -2,6 +2,7 @@ package group
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
@@ -36,11 +37,13 @@ func (a *registration) matches(v Roster, target string) bool {
 }
 
 type delivery struct {
-	IssuerID     string    `json:"issuer_id,omitempty"`
-	Replace      string    `json:"replace,omitempty"`
-	InvitationID string    `json:"invitation_id"`
-	Issuer       string    `json:"issuer"`
-	Sync         *SyncInfo `json:"sync,omitempty"`
+	Grant        *migrationCheckpoint `json:"migration_grant,omitempty"`
+	Migration    bool                 `json:"migration,omitempty"`
+	IssuerID     string               `json:"issuer_id,omitempty"`
+	Replace      string               `json:"replace,omitempty"`
+	InvitationID string               `json:"invitation_id"`
+	Issuer       string               `json:"issuer"`
+	Sync         *SyncInfo            `json:"sync,omitempty"`
 }
 
 func keyID(seed []byte) string {
@@ -97,6 +100,7 @@ func (r *record) validLocal(node string) bool {
 // JoinAttempt never contains the bearer token. The per-application member
 // key identifies this request, even for two attempts by the same replica.
 type JoinAttempt struct {
+	cancel   context.CancelFunc // guarded by Store.mu during a migration exchange
 	windowID string
 	local    *record
 	node     string
@@ -109,7 +113,7 @@ func (a *JoinAttempt) Request() JoinRequest {
 		syncInfo = &copy
 	}
 	req := JoinRequest{Node: a.node, MemberID: keyID(a.local.MemberSeed), Proof: keyID(a.local.proofSeed), Sync: syncInfo}
-	if d := a.local.Delivery; d != nil && d.InvitationID != "" && (a.local.Previous != nil || d.Replace != "") {
+	if d := a.local.Delivery; d != nil && d.InvitationID != "" && (d.Replace != "" || !d.Migration && a.local.Previous != nil) {
 		req.ReturnProof = ed25519.Sign(ed25519.NewKeyFromSeed(a.local.proofSeed), req.returnMessage(a.local.Roster, d.InvitationID, d.Replace))
 	}
 	return req
@@ -176,7 +180,7 @@ func (s *Store) checkInvitation(token string, tunnel bool) (*record, invitationP
 	if err != nil {
 		return nil, empty, ErrUnavailable
 	}
-	if s.currentWindow() != nil {
+	if s.currentWindow() != nil || s.currentMigration(r) != nil {
 		return nil, empty, ErrWindowBusy
 	}
 	if s.joining != nil {
@@ -233,17 +237,28 @@ func (s *Store) PrepareJoin(token string) (*JoinAttempt, error) {
 
 func (s *Store) ResumeJoin() (*JoinAttempt, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	r, err := s.read()
 	if err != nil {
+		s.mu.Unlock()
 		return nil, ErrUnavailable
 	}
 	if s.joining != nil || r == nil || r.Delivery == nil {
+		s.mu.Unlock()
 		return nil, ErrJoinChanged
 	}
 	s.nearbyError = ""
-	s.joining = &JoinAttempt{local: r, node: s.node}
-	return s.joining, nil
+	a := &JoinAttempt{local: r, node: s.node}
+	s.joining = a
+	s.mu.Unlock()
+	// A crash before binding may have left the old listeners on disk.
+	// A bound request must instead keep its exact addresses.
+	if r.beforeMigrationSend() {
+		if err := s.resumeRotation(a); err != nil {
+			s.Release(a)
+			return nil, err
+		}
+	}
+	return a, nil
 }
 
 // Release only the in-process lease. A lost response must leave the attempt
@@ -284,6 +299,9 @@ func (s *Store) checkAttempt(a *JoinAttempt, pending bool) (*record, error) {
 
 func (s *Store) clearJoin(r *record, uncertain bool) (Status, error) {
 	next := r.Previous
+	if next != nil && next.MigrationReturn != nil && r.Delivery.Migration && uncertain && r.Delivery.Sync != nil {
+		next.rememberMigration(r, true)
+	}
 	if next == nil {
 		next = &record{Format: standalone, Roster: roster{Node: s.node}, proofSeed: r.proofSeed, Abandoned: r.Abandoned}
 		if uncertain {
@@ -311,15 +329,32 @@ func (s *Store) RejectJoin(a *JoinAttempt) error {
 
 func (s *Store) CancelJoin(id string, confirm bool) (Status, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var cancel context.CancelFunc
+	defer func() {
+		s.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+	}()
 	r, err := s.read()
 	if err != nil {
 		return Status{}, ErrUnavailable
 	}
-	if !confirm || id == "" || s.joining != nil || r.status().PendingJoin != id {
+	if !confirm || id == "" || r.status().PendingJoin != id {
 		return Status{}, ErrJoinChanged
 	}
-	return s.clearJoin(r, true)
+	// A migration retry can be in a stalled dial. Invalidate its lease
+	// atomically with cancellation so a late result cannot install itself.
+	a := s.joining
+	if a != nil && (!r.Delivery.Migration || a.cancel == nil) {
+		return Status{}, ErrJoinChanged
+	}
+	v, err := s.clearJoin(r, true)
+	if err == nil && a != nil {
+		s.joining = nil
+		cancel = a.cancel
+	}
+	return v, err
 }
 
 // CommitJoin verifies the exact change before publishing membership. Keep
@@ -374,6 +409,14 @@ func (s *Store) CommitJoin(a *JoinAttempt, result JoinResult) (Status, error) {
 	next.Abandoned = nil
 	if next.Previous != nil {
 		next.Pause = next.Previous.Pause
+		if next.Delivery.Migration {
+			if next.Pause != nil {
+				pause := *next.Pause
+				pause.Signature = ed25519.Sign(ed25519.NewKeyFromSeed(next.proofSeed), pause.message(v.ID))
+				next.Pause = &pause
+			}
+			next.Delivery = &delivery{Issuer: next.Delivery.Issuer, InvitationID: next.Delivery.InvitationID, Sync: next.Delivery.Sync}
+		}
 		next.Previous = nil
 	}
 	next.Format, next.Roster, next.Signature, next.Sync = 2, v, result.Signature, result.Sync

@@ -23,16 +23,17 @@ type AdminTransfer struct {
 // decision cannot authorize a new roster. Only release and receipt together
 // constitute a completed succession. Base commits to the last old roster.
 type succession struct {
-	ID       string `json:"id"`
-	Version  uint64 `json:"version"`
-	From     string `json:"from"`
-	To       string `json:"to"`
-	Base     string `json:"base"`
-	Offer    []byte `json:"offer"`
-	Declined bool   `json:"declined,omitempty"`
-	Decision []byte `json:"decision,omitempty"`
-	Release  []byte `json:"release,omitempty"`
-	Receipt  []byte `json:"receipt,omitempty"`
+	PriorDigest string `json:"prior_digest,omitempty"`
+	ID          string `json:"id"`
+	Version     uint64 `json:"version"`
+	From        string `json:"from"`
+	To          string `json:"to"`
+	Base        string `json:"base"`
+	Offer       []byte `json:"offer"`
+	Declined    bool   `json:"declined,omitempty"`
+	Decision    []byte `json:"decision,omitempty"`
+	Release     []byte `json:"release,omitempty"`
+	Receipt     []byte `json:"receipt,omitempty"`
 }
 
 func (v Roster) digest() string {
@@ -63,6 +64,7 @@ func (x succession) message(group, phase string) []byte {
 
 func (x succession) valid(group string) bool {
 	if !validID(x.ID) || x.From == x.To || !validPublic(x.To) || !validPublic(x.Base) || x.Version < 3 ||
+		(x.PriorDigest != "" && !validPublic(x.PriorDigest)) ||
 		!verify(x.From, x.message(group, "offer"), x.Offer) {
 		return false
 	}
@@ -126,7 +128,7 @@ func (r *record) validTransferState() bool {
 	self := keyID(r.MemberSeed)
 	open := ""
 	if r.Transfer != nil {
-		if !r.Transfer.pending(r.Roster, self) {
+		if !r.Transfer.pending(r.Roster, self) || self == r.Transfer.From && r.Transfer.PriorDigest != r.Prior.digest() {
 			return false
 		}
 		open = r.transferView(self).Peer
@@ -188,6 +190,7 @@ func (s *Store) ChangeAdmin(id string, version uint64, action, target, request s
 			return Status{}, err
 		}
 		x := &succession{ID: nonce(), Version: version + 1, From: v.MemberID, To: target, Base: r.Roster.digest()}
+		x.PriorDigest = r.preparePrior(s.node, s.now())
 		x.Offer = ed25519.Sign(signer, x.message(id, "offer"))
 		r.Transfer = x
 		r.setTransferSeq(target, r.TransferSeq[target]+1)
@@ -255,6 +258,9 @@ func (r *record) receiveHandoff(p Presentation) (bool, error) {
 			return true, nil
 		}
 		if p.TransferSeq != seq || !same || !bytes.Equal(local.Decision, x.Decision) {
+			return false, ErrResultProof
+		}
+		if !r.acceptPrior(p) {
 			return false, ErrResultProof
 		}
 		r.succeed(*x)

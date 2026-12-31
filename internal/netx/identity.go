@@ -75,26 +75,55 @@ func (d *diskState) valid() bool {
 	return true
 }
 
-func loadIdentity(ctx context.Context, cfg TailcatConfig) (*diskState, error) {
-	path := filepath.Join(cfg.StateDir, keyFile)
+func readIdentity(dir string) (*diskState, error) {
+	path := filepath.Join(dir, keyFile)
 	f, err := os.Lstat(path)
-	if err == nil {
-		if !f.Mode().IsRegular() || f.Size() > 1<<20 || runtime.GOOS != "windows" && f.Mode().Perm()&0077 != 0 {
-			return nil, errIdentity
-		}
-		b, err := os.ReadFile(path)
-		var d diskState
-		if err != nil || json.Unmarshal(b, &d) != nil || !d.valid() {
-			return nil, errIdentity
-		}
-		canonical, _ := json.Marshal(&d)
-		if !bytes.Equal(b, canonical) {
-			return nil, errIdentity
-		}
-		return &d, nil
+	if os.IsNotExist(err) {
+		return nil, nil
 	}
-	if !os.IsNotExist(err) {
+	if err != nil {
 		return nil, errIdentity
+	}
+	if !f.Mode().IsRegular() || f.Size() > 1<<20 || runtime.GOOS != "windows" && f.Mode().Perm()&0077 != 0 {
+		return nil, errIdentity
+	}
+	b, err := os.ReadFile(path)
+	var d diskState
+	if err != nil || json.Unmarshal(b, &d) != nil || !d.valid() {
+		return nil, errIdentity
+	}
+	canonical, _ := json.Marshal(&d)
+	if !bytes.Equal(b, canonical) {
+		return nil, errIdentity
+	}
+	return &d, nil
+}
+
+// Run while the group is durably detached. Use only the saved region
+// and port. Even the first pairing endpoint must be fresh. A crash can
+// safely repeat this step since no new group has been published yet.
+func (n *TailcatNet) rotateIdentity() error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	d, err := readIdentity(n.cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	if d != nil {
+		d.Pair, d.Verify, d.Sync = newServiceKey(), newServiceKey(), newServiceKey()
+		d.Clients = make(map[string]clientKeys)
+		if err := d.save(n.cfg.StateDir); err != nil {
+			return err
+		}
+	}
+	n.state = d
+	return nil
+}
+
+func loadIdentity(ctx context.Context, cfg TailcatConfig) (*diskState, error) {
+	d, err := readIdentity(cfg.StateDir)
+	if err != nil || d != nil {
+		return d, err
 	}
 	// Missing credentials of an enrolled replica cannot be silently rotated.
 	v := cfg.Groups.Status()
@@ -109,7 +138,7 @@ func loadIdentity(ctx context.Context, cfg TailcatConfig) (*diskState, error) {
 	if err := ci.Expand(ctx, opts...); err != nil || len(ci.Region) != 1 {
 		return nil, group.ErrInviteOffline
 	}
-	d := &diskState{Format: 1, Port: uint16(cfg.SyncPort), Region: ci.Region[0], Pair: newServiceKey(), Verify: newServiceKey(), Sync: newServiceKey(), Clients: map[string]clientKeys{}}
+	d = &diskState{Format: 1, Port: uint16(cfg.SyncPort), Region: ci.Region[0], Pair: newServiceKey(), Verify: newServiceKey(), Sync: newServiceKey(), Clients: map[string]clientKeys{}}
 	if !d.valid() || d.save(cfg.StateDir) != nil {
 		return nil, errIdentity
 	}

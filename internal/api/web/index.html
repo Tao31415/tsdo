@@ -383,7 +383,7 @@
   .device-body { padding: var(--sp-5); }
   .device-body p { margin: var(--sp-2) 0 var(--sp-4); color: var(--fg-muted); }
   #device-roster { white-space: pre-line; font-size: 12px; overflow-wrap: anywhere; }
-    #device-invitation { width: 100%; min-height: 5rem; margin: var(--sp-2) 0; font-family: var(--mono); font-size: 11px; }
+    #device-invitation, #migration-entry { width: 100%; min-height: 5rem; margin: var(--sp-2) 0; font-family: var(--mono); font-size: 11px; }
     #device-warning { color: var(--fg-muted); }
   .device-actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .device-actions button {
@@ -393,11 +393,14 @@
   }
   .device-actions button:enabled:hover { border-color: currentColor; }
   .device-actions button:disabled { color: var(--dim); cursor: default; }
-  #nearby {
+  #nearby, #migration {
     margin: var(--sp-4) 0; padding: var(--sp-3);
     background: var(--inset); border: 1px solid var(--border); border-radius: var(--r-2);
   }
-  #nearby h3 { margin: 0; font-size: 14px; }
+  #device-previous, #migration-selection, #device-confirm-text { white-space: pre-line; overflow-wrap: anywhere; }
+  #migration-selection { font-size: 12px; }
+  #migration .device-actions { margin-top: var(--sp-2); }
+  #nearby h3, #migration h3 { margin: 0; font-size: 14px; }
   #nearby-id { font-size: 13px; overflow-wrap: anywhere; }
   #nearby-code { font-size: 24px; font-weight: 600; letter-spacing: .1em; color: var(--accent); }
   #nearby label { font-size: 14px; cursor: pointer; }
@@ -587,6 +590,19 @@
       <h3 data-i18n="web.sidebar.nodes"></h3>
       <ul></ul>
     </section>
+    <section id="migration" aria-labelledby="migration-title" hidden>
+      <h3 id="migration-title" data-i18n="migration.title"></h3>
+      <p id="migration-note" role="status" hidden></p>
+      <p id="migration-selection" class="mono" hidden></p>
+      <textarea id="migration-entry" data-i18n-aria="migration.input" autocomplete="off" spellcheck="false" maxlength="16384" hidden></textarea>
+      <div class="device-actions">
+        <button id="migration-open" type="button" data-i18n="migration.open" hidden></button>
+        <button id="migration-input" type="button" data-i18n="migration.input" hidden></button>
+        <button id="migration-apply" type="button" data-i18n="migration.apply" hidden></button>
+        <button id="migration-review" type="button" aria-describedby="migration-selection" hidden></button>
+        <button id="migration-cancel" type="button" data-i18n="migration.cancel" hidden></button>
+      </div>
+    </section>
     <p id="device-warning" data-i18n="group.inviteWarning" hidden></p>
     <section id="nearby" aria-labelledby="nearby-heading" hidden>
       <h3 id="nearby-heading" data-i18n="near.title"></h3>
@@ -615,13 +631,14 @@
       <button id="device-invite" type="button" data-i18n="group.invite"></button>
       <button id="device-cancel-invite" type="button" data-i18n="group.cancelInvite"></button>
       <button id="device-recover" type="button" aria-describedby="device-pending" hidden></button>
-      <button id="device-discard" type="button" data-i18n="group.discard" hidden></button>
+      <button id="device-discard" type="button" hidden></button>
       <button id="device-retry" type="button" data-i18n="group.retry"></button>
+      <button id="device-rebuild" type="button" data-i18n="group.rebuild" hidden></button>
       <button id="device-leave" type="button" data-i18n="group.leave" hidden></button>
       <button id="device-end" type="button" data-i18n="group.end"></button>
     </div>
     <div id="device-confirm" hidden>
-      <p id="device-confirm-text"></p>
+      <p id="device-confirm-text" role="alert"></p>
       <div class="device-actions">
         <button id="device-cancel" type="button" data-i18n="group.cancel"></button>
         <button id="device-accept" type="button" aria-describedby="device-confirm-text"></button>

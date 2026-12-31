@@ -47,7 +47,7 @@ go test -race -count=5 -timeout=240s -run 'Test(Tailcat)?Succession' ./internal/
 
 1. `TestTailcatSuccessionRelay` 建立五台设备。A 把管理权交给 B，B 完成落盘时中止直连，A 只保存了交出凭证。重开 A，让普通成员先从 B 取得新版名单，再关闭 B。
 2. A 直接退组被拒。只与普通成员交换后，A 从第 5 版升到第 6 版，能以普通成员退组，不能再签发邀请。
-3. `TestSuccessionThirdPartyRelay` 另以三种不匹配的记录重试。异组、同组另一请求、缺接任回执均不能清除已交出状态。正确回执可由第三方代转。删除目录的实际卸载路径归 T22。
+3. `TestSuccessionThirdPartyRelay` 另以三种不匹配的记录重试。异组、同组另一请求、缺接任回执均不能清除已交出状态。正确回执可由第三方代转。删除目录的实际卸载路径已由 [T22](22-safe-uninstall.md#s51-角色与交接)复验。
 
 ### S08 连续交接
 

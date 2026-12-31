@@ -6,7 +6,7 @@ The development build syncs paired replicas over Tailcat without a login.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Working tree · T16
+## Working tree · T18
 
 The development build runs offline on this machine. Before switching, stop
 the old daemon with its original binary. Use a separate loopback port for
@@ -68,8 +68,11 @@ Discovery alone says nothing about relay reachability or group membership.
 all lists and history. Check `tsdo status`, the TUI device panel or **Add
 device** for online peers. To request a cycle use `tsdo sync`, `Ctrl+R` in
 the TUI or **Sync now** on the Web. Local edits work offline. Initial setup
-and new tunnels require a reachable DERP relay. Normal sync retries every
-five seconds. The daemon persists the initial tunnel port (`--sync-port`,
+and new tunnels require a reachable DERP relay. After an outage, leave both
+daemons running. They catch up automatically without another invitation.
+The default cycle runs every five seconds. Repeated failures delay automatic
+retries for that peer, with the delay capped at 30 seconds. A manual sync
+requests an earlier attempt. The daemon persists the initial tunnel port (`--sync-port`,
 default 8421) and relay region. `TSDO_TAILCAT_DERP_MAP_URL` selects a
 trusted map for first setup. Old peer host, port and prefix overrides
 have no effect. The tests use a private loopback DERP/STUN relay.
@@ -144,7 +147,103 @@ After release, keep both directories and reconnect to finish automatically. The 
 
 **Check the handoff history.** Another member can relay a lost receipt. The old administrator can leave once it verifies the matching receipt, even if the successor is offline. A returning device can verify several transfers in order without pairing again.
 
-Run `tsdo devices`, press `v` in the terminal UI or open the Web device panel. **Awaiting records** marks the affected peer. Keep the directory and let a member with the full history reconnect. Verification continues automatically and preserves both global and per-device pauses. **Handoff conflict** means two verified successors for the same handoff. The group stops exchanging todos and accepting membership changes. You can still edit locally. Keep the directory. Recovery requires an explicit rebuild, planned for T17.
+Run `tsdo devices`, press `v` in the terminal UI or open the Web device panel. **Awaiting records** marks the affected peer. Keep the directory and let a member with the full history reconnect. Verification continues automatically and preserves both global and per-device pauses. **Handoff conflict** means two verified successors for the same handoff. The group stops exchanging todos and accepting membership changes. You can still edit locally. Keep the directory. Use the [rebuild procedure](#rebuild-group) to start a separate group.
+
+<a id="rebuild-group"></a>
+
+**Rebuild after losing the administrator.** If the outage is temporary, keep
+the directories and reconnect. Other members can still sync. They cannot
+remove the administrator or take over automatically. If a handoff cannot
+finish or two verified successors conflict, you can also rebuild.
+
+1. Choose a trusted member that holds the edits you want to keep. Run
+   `tsdo devices rebuild`, press `v` then `w` in the TUI or choose **Rebuild group**
+   in the Web device panel. A device that already released control can rebuild.
+   A working administrator should [transfer control](#transfer-admin).
+2. Check the group ID. **The old group still exists.** Devices that stay in
+   it may still sync with the lost device. A delayed handoff can still take
+   effect there. Cancel to keep the existing membership, or confirm with
+   `y` or **Rebuild group**.
+3. This replica disconnects and becomes the sole administrator of a new
+   group. Check `tsdo devices` for the new ID, roster v1 and a single member.
+   Local lists, todos, unsynced edits, history and pause settings stay here.
+   Subsequent edits stay within each group.
+
+Keep the other devices' original directories. Use an empty directory for
+ordinary pairing, or follow the migration steps below to include offline edits.
+
+<a id="migrate-group"></a>
+
+**Move a member from the immediately preceding group.** Keep C in the old
+group until the last step. B is the administrator that rebuilt the group.
+Both must be online. Use a private channel for the entry. Keep it out of
+command arguments, chat logs and screenshots.
+
+| On | Command | What to check |
+| --- | --- | --- |
+| B | `tsdo devices open-migration` | Send the private entry to C. Verify and approve within five minutes. |
+| C | `tsdo devices migrate` | Paste the entry into standard input. C remains in the old group while the devices compare their signed records. |
+| B | `tsdo devices approve-migration` | Match both group IDs and the original member ID on both devices. Read the merge warning and confirm only if they match. |
+| C | `tsdo devices confirm-migration` | Recheck the same IDs and confirm within five minutes of approval. C disconnects first, then obtains a new membership. |
+
+In the TUI, press `v`, then `m` on each side. Use `a` to review and `y` to
+confirm, first on B and then on C. In the Web device panel, use **Move to
+a rebuilt group**. To cancel before cutover, run `tsdo devices cancel-migration`,
+press `z` or choose **Cancel migration**. Dismissing a confirmation only
+closes that prompt.
+
+**Across networks, share just the entry.** The devices exchange evidence
+and the invitation privately. This does not start nearby discovery. No
+files, extra codes or second approval on B are needed. Run `tsdo devices`
+to check the deadline in local time. If B opens at 10:00 and approves at
+10:04, C must redeem **before 10:09**. If registration succeeds at 10:08,
+B keeps the receipt until C acknowledges it or 10:08 the next day.
+
+Start verification again if the window expires, either side cancels, the
+service restarts before approval or B starts a handoff. If either device
+learns of removal, conflicting evidence or a changed destination, the
+attempt stops. If C already disconnected, it remains independent.
+
+**If B transfers management to D**, discard the old entry and any unused
+grant. Ask D to open a new migration window and verify C again. D can do
+this while B is offline. D receives signed records for the previous group
+without its connection details. If B already registered C, recover the
+result from B within the original deadline. D cannot extend it.
+
+Only known removals can be ruled out. **The old group still exists.** Once
+authorized, both sides merge all lists, todos, deletions, offline edits,
+machine information and relayed history, subject to the existing pauses.
+Shared data cannot be recalled. If the evidence conflicts, is incomplete
+or belongs to an earlier generation, keep the directory and use an empty
+one to join separately.
+
+**If migration stops after disconnection**, keep the directory and edit
+offline. Restarting C does not reconnect it to the old group. Open Devices
+to see **Migration incomplete**.
+
+| On C | CLI | TUI | Web |
+| --- | --- | --- | --- |
+| Resume the same request | `tsdo devices recover` | `v`, then `u` | **Resume migration** |
+| Stop locally, even while B is offline | `tsdo devices cancel-join` | `v`, then `x`, `y` | **Cancel migration**, then confirm |
+
+Resume uses the original approval while it is valid. If B already registered
+C, resume retrieves that result without registering C again. If no result
+can be recovered after expiry, cancel locally and start verification again.
+Canceling leaves C independent. **The new group may still list this device.**
+Share the displayed member ID with the administrator to check or remove it.
+Local cancellation cannot revoke a remote registration.
+
+**Replace a remaining registration.** After the original result expires,
+open a fresh migration window and apply from the same directory. Check
+both group IDs, the original member and the exact new-group registration
+on both screens. On the administrator run
+`tsdo devices approve-migration <member-id>`, press `x` then `y` in the
+migration panel, or choose **Replace this registration** and confirm.
+Finish on C with `tsdo devices confirm-migration`, `a` then `y`, or
+**Disconnect and migrate**. Replacement retires the listed identity in
+one roster change. A missing or changed target stops the request. Ordinary
+replacement invitations cannot move the old history. Once C has joined the
+new group, use a separate directory to return to the old group.
 
 <a id="replace-device"></a>
 
@@ -218,8 +317,30 @@ intact.
 Keep `group.json`, `group/replica.key` and `tailcat.json` private and together. If a file
 is damaged, local edits still work. Keep the directory and use a compatible
 version to check the records before retrying. Do not delete these files to
-reset the group. `uninstall --keep-data` only stops the service.
-`uninstall --yes` cannot end a group or bypass state and shutdown checks.
+reset the group.
+
+### Uninstall or reinstall
+
+Use `tsdo uninstall --keep-data` to stop only this replica. Reinstall with
+the same `--state-dir` to keep local edits, identity and pending handoffs.
+The signed roster still determines access. Reinstalling cannot undo removal.
+
+**`tsdo uninstall` deletes local todos, unsynced changes and the original
+replica proof.** Use `tsdo devices` to check the group first.
+
+- Ordinary members leave locally. Other devices keep their roster entry.
+  Ask the administrator to remove it separately if needed.
+- If you manage other members, even offline ones, use
+  `tsdo devices transfer <member-id>` and wait for the signed receipt.
+  If only this device remains, confirm `tsdo devices end` first.
+- If a handoff was interrupted, reconnect to finish it. Another member
+  can relay the matching receipt. If completion is permanently impossible,
+  review `tsdo devices rebuild` before deciding to start a separate group.
+
+`--yes` skips the prompt only. If the replica or service cannot be verified,
+check `--state-dir` and `--local-port`, wait for shutdown to finish and retry.
+Keep the original directory if its records are unreadable. The command
+prints the binary path for manual removal.
 
 ## Released v0.1.4
 
@@ -252,7 +373,7 @@ Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
 and `install.sh --lite` for the smaller build. Downloads are verified with
 `checksums.txt` when available.
 
-To build the development version from source, see [T16](#working-tree--t16).
+To build the development version from source, see [T18](#working-tree--t18).
 
 ### Quick start
 

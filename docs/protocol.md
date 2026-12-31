@@ -1,6 +1,6 @@
 # Sync protocol
 
-T16 exposes local UI and management routes on loopback. Paired devices
+T18 exposes local UI and management routes on loopback. Paired devices
 use [Tailcat](tailcat.md) with separate pairing, roster verification and
 replication services.
 
@@ -116,7 +116,7 @@ on arrival. When op 2 arrives, the receiver applies both 2 and 3, so the
 push response reports `applied: 2`. It omits `gaps` when no gaps remain.
 
 For a gap in its own sequence, the sender [reads its local log and pushes
-the range again](../internal/sync/engine.go#L358-L379). Other origins can
+the range again](../internal/sync/engine.go#L425-L446). Other origins can
 catch up on later vector exchanges. The engine serves `/sync/range` but
 does not call it for this refill.
 
@@ -132,7 +132,7 @@ from the request body and returns HTTP 400 on a decoding error.
 | `/sync/push` | `{node, ops[], prefixes}` | `{node, vector, applied, gaps}` |
 | `/sync/range` | `{node, from, to}` | `{node, vector, ops[]}` |
 
-Pull and range responses contain at most [500 ops](../internal/sync/engine.go#L23).
+Pull and range responses contain at most [500 ops](../internal/sync/engine.go#L24).
 Range reads one origin's [inclusive interval](../internal/opstore/log.go#L200-L215)
 and has no truncation flag. The push handler accepts the decoded batch
 without a separate op-count limit.
@@ -210,6 +210,109 @@ fork. While records are missing it requests a verification cycle and
 returns `group_succession_pending` unless user pauses already prevent
 all sync, in which case it returns `sync_paused`. Background verification
 continues during user pauses. Local todo editing remains available.
+
+## Group rebuild
+
+`GET /group` includes a nonempty `rebuild_revision` for active ordinary
+members, including an administrator that has already released control,
+and for devices blocked by a verified succession conflict. Clients must
+display the old group ID and warn that remaining devices may keep syncing
+with the lost device and that a delayed handoff can still take effect in
+that group. Cancel locally without submitting a request.
+
+Send `POST /group/rebuild` only on the instance-bound loopback API.
+Supply exactly the displayed `id`, `version`, full local `member_id`,
+`rebuild_revision` and `confirm: true`. A changed handoff or fork can
+invalidate the revision even at the same roster version. No liveness
+check, timeout or vote can authorize a rebuild.
+
+| Response | Meaning |
+| --- | --- |
+| 201 | New group ID and member ID, version 1, one administrator, `rebuilt: true`. No peer has access yet. |
+| 400 | Missing, duplicate, unknown or malformed field. |
+| 409 | Confirmation refused or selection no longer applicable. Refresh before trying again. |
+| 503 | Cannot read or persist group state. Keep the directory, check storage and restart the daemon to resume an interrupted rebuild. |
+
+The previous group's public records are reserved for migration checks. They
+cannot grant membership or authorize synchronization. Existing group
+sessions close before new membership is published. See the [persistence
+and recovery sequence](architecture.md#rebuilding-a-group). Ordinary
+invitations still reject another group's directory.
+
+## Previous group migration
+
+Use the instance-bound loopback API. The status flags `can_host_migration`
+and `can_migrate` distinguish the rebuilt administrator from an eligible
+applicant. The optional `migration` view contains window ID, request ID,
+source, target, original member ID, approval and expiry. The entry is
+returned only on open. Discard it on close or when a request appears.
+
+| POST under `/group/migration/` | Required fields | Success |
+| --- | --- | --- |
+| `open` | Current `id`, `version` | 201 with a private entry in `token` and `expires_at`. |
+| `apply` | Old `id`, `version`, `member_id`, pasted `entry` | 202 after comparing the signed histories and proving possession. |
+| `approve` | Window `id`, `request`, `confirm: true` | 202 after the administrator signs a grant for this applicant. |
+| `confirm` | Window `id`, `request`, `confirm: true` | 201 after local installation of the verified result. Inspect removal and acknowledgement status. |
+| `cancel` | Window `id`, `request` (empty before application) | 200 with local state. Withdrawal is best effort if the peer is offline. |
+
+Compare both group IDs and the original member ID before either approval.
+Only known removals can be excluded. Explain that the old group persists,
+the full histories merge both ways and C disconnects first. An unavailable
+approval returns `group_migration_waiting` while the request is pending.
+`group_migration_proof` means the previous affiliation could not be verified.
+`group_migration` indicates a closed window or changed selection. Refresh
+local status after errors. `migration_pending` marks a disconnected attempt.
+For an interrupted move, `POST /group/recover` with `{}` resumes the saved
+application. A bound request checks for a result first. Only a signed
+negative challenge permits retry within the original grant deadline.
+`POST /group/join/cancel` takes `pending_join` and `confirm: true`. It
+requires no network. On an uncertain send, `migration_residual` in status
+identifies the registration to check. A disconnected device with
+`can_migrate` can use its original `id`, `version` and `member_id` for
+another verification with that same destination. It has no sync access.
+
+When verification finds that registration, both local `migration` views
+include `replace`. Require an explicit choice on the administrator. Send
+that exact full member ID as `replace` in **both** `approve` and `confirm`.
+Omit it for first admission and cancellation. Missing or extra fields
+return 400. A different selection returns 409. The host rejects early
+replacement with `group_migration_retained`. A changed roster invalidates
+the selection. A matching grant retires the old ID and installs the new
+one at the same version, exactly one above the reviewed roster.
+
+The temporary listener accepts only `POST /migration/apply` and
+`POST /migration/grant`. The latter requires a signed query from the new
+application key, including for withdrawal. Administrator approval replaces
+the five-minute verification deadline with a five-minute redemption deadline.
+
+Before approval, `migration.expires_at` gives the window deadline on both
+screens. C checks for the signed grant over the verification tunnel. When
+`approved` becomes true, both sides show the grant deadline. On B this
+disables approval. On C it still requires explicit confirmation. Delivery
+alone cannot initiate a move. C queries the issuer again on confirmation.
+Once received, a different signed grant for the same claim is rejected.
+
+A second application gets 409 and cannot receive a proposal or displace
+the selected request. If a late submission proves a conflicting signed
+history or removal of that member, the host retires the request. Closing
+or restarting the listener never revives a previous selection.
+
+A handoff closes the window and voids unused grants. For a rebuilt group,
+the signed offer includes `prior_digest`. Only a release addressed to the
+designated successor carries `prior_group` in the verification presentation.
+A missing or mismatched record cannot complete that release. After a
+transfer, the successor opens a new window. The proposal includes the
+founder's signed `Origin` linking the previous roster to the new group.
+Only the original issuer serves an already completed redemption.
+The private `replace_after` map in the sealed prior evidence carries
+unexpired cutoffs for eligible member IDs. It carries no result, invitation
+ID or transport credentials.
+
+Only the private pairing listener accepts `POST /migration/redeem`.
+Both the new member and the original replica sign the exact application,
+including the rotated addresses and grant. A roster change or transfer
+voids outstanding approvals. The standard 24-hour receipt period starts at
+successful redemption. See [the cutover sequence](architecture.md#migration-from-the-previous-group).
 
 ## Device removal
 
@@ -327,6 +430,7 @@ the approved nearby redemption described in [Nearby pairing](#nearby-pairing). T
 | Request | Result |
 | --- | --- |
 | `GET /group` | 200 with state `independent`, `active`, `removed` or `unavailable`. An ended group reports `previous_group: true`. An unresolved application exposes a public `pending_join` identifier. A joined device may report `ack_pending: true`. |
+| [`POST /group/rebuild`](#group-rebuild) with the exact local selection and confirmation | 201 after the old transport closes and the new group is committed. |
 | `POST /group/create` with `{}` | 201 with a new group ID, roster version 1, role `admin`, the local member ID and one roster entry. Repeated creation returns 409. |
 | `POST /group/invite` with `{}` | 201 with an opaque five-minute invitation and a full merge warning. Only the current administrator can issue one. |
 | `POST /group/replace` with current group `id`, `version`, full old member ID `target` and `confirm: true` | 201 with a private five-minute invitation for this registration only. Only the administrator can select another current member. |
@@ -505,25 +609,45 @@ instance. Reopen it after restart. Group reads also require the prefix.
 
 A successful shutdown requires the listener to refuse connections and the
 writer lock to be free. A timeout, redirect, unexpected reply or another
-writer aborts the operation. Deletion rechecks the port, directory and
-standalone state, then renames the directory before removing its contents.
-Only standalone directories and verified ended groups are eligible.
-Active or unverifiable group state blocks deletion even with `--yes`.
+writer aborts the operation. `uninstall --keep-data` stops here. A restart
+uses the same directory and verifies peer access against trusted membership.
+
+Deletion is local. It sends no group removal or leave request. The command
+checks the selected directory and membership before prompting, after
+confirmation and under the exclusive writer lock after shutdown. It reserves
+the port and moves the checked directory aside before deletion. `--yes`
+skips only the prompt.
+
+Independent replicas without pending joins, verified ended or left groups,
+removed members and ordinary members eligible to leave may be deleted.
+Unresolved handoffs, incomplete or conflicting succession evidence and
+unreadable records block deletion. A release alone changes the displayed
+role but cannot retire the pending transfer. A matching signed receipt
+delivered directly or via another member completes it. Administrators
+must transfer first or explicitly end a group with no other members.
 
 ## Sync cycle in the engine
 
-- [Anti-entropy](../internal/sync/engine.go#L124-L206) runs at startup, on
-  group changes and every five seconds by default. Manual requests share a
-  pending cycle. One cycle per member can run at a time, with up to four
-  active transfers. An offline administrator does not have to respond first.
-- A [cycle](../internal/sync/engine.go#L293-L344) pulls up to 40 batches
+- [Anti-entropy](../internal/sync/engine.go#L131-L258) runs at startup, on
+  group changes and every five seconds by default. The engine runs one
+  outbound transfer per member and four overall, including immediate
+  pushes and verification-only cycles. Up to three of the four can be
+  retries of known unavailable peers. Membership has no ten-device cap.
+- [Per-member backoff](../internal/sync/engine.go#L470-L504) starts at one
+  configured interval and doubles after consecutive failures, capped at
+  30 seconds. The first eligible tick after the delay queues the attempt.
+  Dial time and waiting for a free slot are additional. Successful contact
+  clears the delay. A manual request or group change can request a cycle
+  earlier, including after the current attempt finishes.
+- A [cycle](../internal/sync/engine.go#L356-L411) pulls up to 40 batches
   of 500 operations and pushes up to 40 batches plus local gap refills.
   Truncated pulls continue with the new vector. A stalled transfer stops
   the current cycle. Later cycles continue large transfers.
-- [Immediate push](../internal/sync/engine.go#L382-L407) sends local edits
-  to peers that have passed a sync cycle. Edits made during the initial
-  check trigger another cycle after success. A reported local gap triggers
-  one refill from the sender’s log.
+- [Immediate push](../internal/sync/engine.go#L449-L466) starts after a
+  successful cycle. Edits that accumulate during a transfer trigger one
+  follow-up cycle after success. A single failed push allows one early
+  repair on the next edit. A second failure waits for retry. A reported
+  local gap triggers one refill from the sender’s log.
 - A successful contact counts as online for three intervals unless a later
   attempt fails. No raw transport error or connection address appears in status.
 
@@ -550,6 +674,9 @@ nonce. A still-authorized peer with an older version receives the current
 roster and must repeat verification. Same-version conflicts and invalid
 extensions are refused. See [device removal](#device-removal). Grants expire after one minute and are checked on every
 request, including reused connections. The client rechecks after 30 seconds
-or a failed connection. Restart clears grants. The `node` in pull and push
+or a failed connection. Restart clears grants. A failed HTTP transport
+on either persistent channel triggers a fresh handshake on the next
+discovery pass using the saved keys. A denied HTTP response still follows
+the usual authorization rules. The `node` in pull and push
 identifies the connected member. An operation or range may name a different
 historical origin.

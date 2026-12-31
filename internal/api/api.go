@@ -50,6 +50,8 @@ func New(c *core.Core, s Syncer, version string, groups *group.Store) *API {
 // Pairing is separate from the replication transport. Only a dedicated
 // client can address the issuer, and the URL used by HTTP is non-secret.
 type Pairing interface {
+	OpenMigration(context.Context, group.Status, http.Handler, func()) (group.Invitation, error)
+	MigrationClient(string) (*http.Client, func())
 	Pairing(context.Context) (string, error)
 	PairClient(string) (*http.Client, func())
 	Browse(context.Context) ([]string, error)

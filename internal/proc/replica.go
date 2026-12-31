@@ -160,17 +160,24 @@ func Stop(dir, base string, required bool, wait time.Duration) error {
 		}
 		return nil
 	}
+	return stopBound(ctx, dir, base, bound, wait)
+}
+
+func stopBound(ctx context.Context, dir, base, bound string, wait time.Duration) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, bound+"/shutdown", nil)
 	if err != nil {
 		return err
 	}
 	resp, err := (&http.Client{CheckRedirect: noRedirect}).Do(req)
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T("cli.err.stopFailed"), err)
+		if ctx.Err() != nil {
+			return errors.New(i18n.T("cli.err.stopTimeout", wait))
+		}
+		return errors.New(i18n.T("cli.err.stopFailed"))
 	}
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s (%s)", i18n.T("cli.err.stopFailed"), resp.Status)
+		return fmt.Errorf("%s (HTTP %d)", i18n.T("cli.err.stopFailed"), resp.StatusCode)
 	}
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
@@ -180,6 +187,9 @@ func Stop(dir, base string, required bool, wait time.Duration) error {
 			return errors.New(i18n.T("cli.err.stopTimeout", wait))
 		case <-tick.C:
 			current, err := Probe(ctx, dir, base)
+			if ctx.Err() != nil {
+				return errors.New(i18n.T("cli.err.stopTimeout", wait))
+			}
 			if errors.Is(err, errBusy) {
 				continue
 			}

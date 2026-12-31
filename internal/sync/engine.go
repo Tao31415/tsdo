@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -23,6 +24,7 @@ const (
 	maxOpsPerRound   = 500
 	maxRounds        = 40
 	maxParallelPeers = 4
+	maxRetryDelay    = 30 * time.Second
 )
 
 var errConflict = group.ErrSourceConflict
@@ -47,29 +49,33 @@ type Engine struct {
 	interval time.Duration
 	logf     func(string, ...any)
 
-	discoveryFailed bool
-	receiveMu       sync.Mutex
-	mu              sync.Mutex
-	httpc           *http.Client
-	peers           map[string]*peerState
-	ctx             context.Context
-	cancel          context.CancelFunc
-	kick            chan struct{}
-	slots           chan struct{}
-	started         bool
-	wg              sync.WaitGroup
+	discoveryFailed  bool
+	receiveMu        sync.Mutex
+	mu               sync.Mutex
+	httpc            *http.Client
+	peers            map[string]*peerState
+	ctx              context.Context
+	cancel           context.CancelFunc
+	kick             chan struct{}
+	pending          []*peerState
+	active, retrying int
+	started          bool
+	wg               sync.WaitGroup
 }
 
 type peerState struct {
-	peer     netx.Peer
-	pulling  bool
-	checked  bool
-	dirty    bool
-	retry    bool
-	verified time.Time // successful roster-only contact during a pause
-	lastOK   time.Time
-	lastErr  string
-	rtt      time.Duration // round-trip time of the last successful pull
+	peer            netx.Peer
+	running, queued bool
+	push            *model.Op // nil for a full pull/push cycle
+	checked         bool
+	dirty           bool
+	retry           bool
+	backoff         time.Duration
+	nextTry         time.Time
+	verified        time.Time // successful roster-only contact during a pause
+	lastOK          time.Time
+	lastErr         string
+	rtt             time.Duration // round-trip time of the last successful pull
 }
 
 func New(c *core.Core, n netx.Net, interval time.Duration, logf func(string, ...any)) *Engine {
@@ -89,7 +95,6 @@ func New(c *core.Core, n netx.Net, interval time.Duration, logf func(string, ...
 		logf:     logf,
 		peers:    map[string]*peerState{},
 		kick:     make(chan struct{}, 1),
-		slots:    make(chan struct{}, maxParallelPeers),
 	}
 }
 
@@ -150,14 +155,11 @@ func (e *Engine) SyncNow() {
 	// A resume arriving during a verification-only cycle must not wait
 	// for the next periodic tick. Only explicit requests set this flag.
 	for _, st := range e.peers {
-		if st.pulling {
+		st.nextTry = time.Time{}
+		if st.running {
 			st.retry = true
 		}
 	}
-	e.scheduleLocked()
-}
-
-func (e *Engine) scheduleLocked() {
 	select {
 	case e.kick <- struct{}{}:
 	default:
@@ -186,33 +188,72 @@ func (e *Engine) cycle() {
 		st := e.stateLocked(p)
 		st.peer = p
 		current[peerID(p)] = st
-		if st.pulling || e.managed == nil && st.lastErr == errConflict.Error() {
+		if st.running || time.Now().Before(st.nextTry) || (e.managed == nil && st.lastErr == errConflict.Error()) {
 			continue
 		}
-		st.pulling = true
-		e.wg.Go(func() {
-			select {
-			case <-e.ctx.Done():
-				return
-			case e.slots <- struct{}{}:
-			}
-			defer func() { <-e.slots }()
-			err := e.syncPeer(p)
-			e.rememberConflict(p, err)
-			e.mu.Lock()
-			st.pulling = false
-			e.recordLocked(st, err)
-			retry := st.retry || err == nil && st.dirty
-			st.retry = false
-			st.checked = err == nil
-			st.dirty = false
-			if retry {
-				e.scheduleLocked()
-			}
-			e.mu.Unlock()
-		})
+		e.enqueueLocked(st, nil)
 	}
 	e.peers = current
+	e.dispatchLocked()
+}
+
+// Keep one entry per member, not one goroutine per edit. Two pending
+// writes can be covered by a single vector exchange against the log.
+func (e *Engine) enqueueLocked(st *peerState, op *model.Op) {
+	if st.queued {
+		st.push = nil
+		return
+	}
+	st.queued, st.push = true, op
+	e.pending = append(e.pending, st)
+}
+
+// Limit outbound pushes, pulls and roster checks together. Leave room for
+// a healthy member even when many unavailable members are due for retry.
+func (e *Engine) dispatchLocked() {
+	for i := 0; i < len(e.pending) && e.active < maxParallelPeers && e.ctx.Err() == nil; {
+		st := e.pending[i]
+		p := st.peer
+		retry := st.backoff != 0
+		if retry && e.retrying >= maxParallelPeers-1 {
+			i++
+			continue
+		}
+		e.pending = slices.Delete(e.pending, i, i+1)
+		st.queued = false
+		if e.peers[peerID(p)] != st {
+			continue
+		}
+		e.active++
+		if retry {
+			e.retrying++
+		}
+		op := st.push
+		st.push, st.running = nil, true
+		e.wg.Go(func() {
+			err := e.syncPeer(p, op)
+			e.rememberConflict(p, err)
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			e.active--
+			if retry {
+				e.retrying--
+			}
+			st.running = false
+			if e.peers[peerID(p)] == st {
+				// After a single missed push the next edit may still
+				// repair the gap immediately. A second failure must wait.
+				repair := op != nil && st.backoff == 0
+				e.recordLocked(st, err)
+				st.checked = err == nil || (repair && st.lastErr == "peer_unavailable")
+				if st.retry || (st.dirty && st.checked) {
+					e.enqueueLocked(st, nil)
+				}
+				st.retry, st.dirty = false, false
+			}
+			e.dispatchLocked()
+		})
+	}
 }
 
 func peerID(p netx.Peer) string {
@@ -282,7 +323,7 @@ func (e *Engine) begin(ctx context.Context, p netx.Peer) (context.Context, func(
 	return e.managed.SyncGroup().BeginTransfer(ctx, p.MemberID)
 }
 
-func (e *Engine) syncPeer(p netx.Peer) error {
+func (e *Engine) syncPeer(p netx.Peer, op *model.Op) error {
 	if e.managed != nil && e.blocked(p) {
 		// Divergent operation histories do not invalidate roster evidence.
 		e.managed.VerifyPeer(e.ctx, p)
@@ -305,6 +346,10 @@ func (e *Engine) syncPeer(p netx.Peer) error {
 		return err
 	}
 	defer done()
+	if op != nil {
+		_, err = e.push(ctx, p, []model.Op{*op})
+		return err
+	}
 	return e.syncPeerAddr(ctx, p)
 }
 
@@ -408,27 +453,16 @@ func (e *Engine) OnLocalOp(op model.Op) {
 		return
 	}
 	for _, st := range e.peers {
-		// The first pull checks the shared history before sending new
-		// edits. A failed push is repaired by the next regular cycle.
-		if st.peer.URL == "" || !st.checked || st.lastErr == errConflict.Error() {
-			st.dirty = st.pulling
+		if st.peer.URL == "" || st.lastErr == errConflict.Error() {
 			continue
 		}
-		p := st.peer
-		e.wg.Go(func() {
-			ctx, done, err := e.begin(e.ctx, p)
-			if err == nil {
-				defer done()
-				_, err = e.push(ctx, p, []model.Op{op})
-			}
-			if !errors.Is(err, group.ErrPaused) {
-				e.rememberConflict(p, err)
-				e.mu.Lock()
-				e.recordLocked(st, err)
-				e.mu.Unlock()
-			}
-		})
+		if st.running {
+			st.dirty = true
+		} else if st.checked {
+			e.enqueueLocked(st, &op)
+		}
 	}
+	e.dispatchLocked()
 }
 
 // Publish only a change of contact state. No error details or network
@@ -450,6 +484,19 @@ func (e *Engine) recordLocked(st *peerState, err error) {
 	default:
 		st.lastOK = time.Now()
 		st.lastErr = ""
+	}
+	// Back off only unavailable peers. A successful inbound request or
+	// roster-only contact also proves the peer is reachable again.
+	if st.lastErr == "peer_unavailable" {
+		if st.backoff == 0 {
+			st.backoff = min(e.interval, maxRetryDelay)
+		} else {
+			st.backoff = min(2*st.backoff, maxRetryDelay)
+		}
+		st.nextTry = time.Now().Add(st.backoff)
+	} else {
+		st.backoff = 0
+		st.nextTry = time.Time{}
 	}
 	if previous != st.lastErr || first != st.lastOK.IsZero() {
 		e.core.Hub.Publish(events.Event{Type: "sync", Data: []byte("{}")})

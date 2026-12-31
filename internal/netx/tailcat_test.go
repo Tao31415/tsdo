@@ -34,11 +34,13 @@ import (
 
 type replica struct {
 	*apiclient.Client
-	dir    string
-	core   *core.Core
-	groups *group.Store
-	net    *netx.TailcatNet
-	engine *syncer.Engine
+	dir        string
+	closeLocal func()
+	core       *core.Core
+	groups     *group.Store
+	server     *api.API
+	net        *netx.TailcatNet
+	engine     *syncer.Engine
 }
 
 // Use real APIs and real listeners. Start the periodic loop explicitly
@@ -50,13 +52,18 @@ func newReplica(t *testing.T, relay string, wrap ...func(http.Handler) http.Hand
 
 func newReplicaAt(t *testing.T, dir, relay string, wrap ...func(http.Handler) http.Handler) *replica {
 	t.Helper()
+	return newReplicaWithClock(t, dir, relay, time.Now, wrap...)
+}
+
+func newReplicaWithClock(t *testing.T, dir, relay string, now func() time.Time, wrap ...func(http.Handler) http.Handler) *replica {
+	t.Helper()
 	r := &replica{dir: dir}
 	c, err := core.Open(r.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.core = c
-	r.groups = group.New(r.dir, c.NodeID())
+	r.groups = group.NewWithClock(r.dir, c.NodeID(), now)
 	localInfo := func() model.NodeInfo {
 		return model.NodeInfo{Hostname: "test-device", Username: "sample-user", Platform: "linux", IPs: []string{"192.168.1.3"}}
 	}
@@ -65,6 +72,7 @@ func newReplicaAt(t *testing.T, dir, relay string, wrap ...func(http.Handler) ht
 	r.engine = syncer.New(c, r.net, time.Hour, nil)
 	t.Cleanup(r.engine.Stop)
 	server := api.New(c, r.engine, "test", r.groups)
+	r.server = server
 	server.SetPairing(r.net)
 	syncMux, pairMux := server.SyncMux(), server.PairingMux()
 	if len(wrap) > 0 {
@@ -76,6 +84,7 @@ func newReplicaAt(t *testing.T, dir, relay string, wrap ...func(http.Handler) ht
 	r.net.Bind(syncMux, pairMux)
 	local := httptest.NewServer(server.LocalMux("test"))
 	t.Cleanup(local.Close)
+	r.closeLocal = local.Close
 	r.Client = apiclient.New(local.URL + "/local/test")
 	return r
 }
@@ -221,9 +230,9 @@ func TestTailcatEntranceIsolation(t *testing.T) {
 		resp.Body.Close()
 		t.Fatal("unknown client was admitted to the sync service")
 	}
-	localOnly := []string{"POST /group/transfer", "POST /group/replace", "POST /group/approve-replacement", "POST /group/remove", "POST /group/leave", "POST /group/pause", "POST /group/nearby/browse", "POST /group/nearby/open", "POST /group/nearby/apply", "POST /group/nearby/cancel", "GET /", "GET /web/", "GET /web/app.js", "GET /events", "GET /health", "GET /nodes", "GET /origins", "GET /sync/status", "POST /sync/now", "GET /local/instance", "GET /todos", "POST /todos", "PATCH /todos/id", "DELETE /todos/id", "POST /todos/id/restore", "GET /lists", "POST /lists", "PATCH /lists/id", "DELETE /lists/id", "GET /group", "POST /group/create", "POST /group/invite", "POST /group/invite/cancel", "POST /group/join", "POST /group/join/cancel", "POST /group/recover", "POST /group/end", "POST /group/approve", "POST /shutdown"}
+	localOnly := []string{"POST /group/migration/open", "POST /group/migration/apply", "POST /group/migration/approve", "POST /group/migration/confirm", "POST /group/migration/cancel", "POST /group/rebuild", "POST /group/transfer", "POST /group/replace", "POST /group/approve-replacement", "POST /group/remove", "POST /group/leave", "POST /group/pause", "POST /group/nearby/browse", "POST /group/nearby/open", "POST /group/nearby/apply", "POST /group/nearby/cancel", "GET /", "GET /web/", "GET /web/app.js", "GET /events", "GET /health", "GET /nodes", "GET /origins", "GET /sync/status", "POST /sync/now", "GET /local/instance", "GET /todos", "POST /todos", "PATCH /todos/id", "DELETE /todos/id", "POST /todos/id/restore", "GET /lists", "POST /lists", "PATCH /lists/id", "DELETE /lists/id", "GET /group", "POST /group/create", "POST /group/invite", "POST /group/invite/cancel", "POST /group/join", "POST /group/join/cancel", "POST /group/recover", "POST /group/end", "POST /group/approve", "POST /shutdown"}
 	syncOnly := []string{"POST /sync/pull", "POST /sync/push", "POST /sync/range"}
-	callbacks := []string{"POST /nearby/redeem", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge"}
+	callbacks := []string{"POST /migration/redeem", "POST /nearby/redeem", "POST /group/redeem", "POST /group/result", "POST /group/result/challenge"}
 	verification := []string{"POST /verify/challenge", "POST /verify"}
 	authorized, base := b.net.HTTPClient(), peers[0].URL
 	for _, entry := range []struct {
@@ -237,7 +246,7 @@ func TestTailcatEntranceIsolation(t *testing.T) {
 		{"sync", authorized, base, append(callbacks, verification...)},
 	} {
 		t.Run(entry.name, func(t *testing.T) {
-			for _, route := range append(append(entry.denied, localOnly...), "POST /nearby/request", "POST /nearby/check") {
+			for _, route := range append(append(entry.denied, localOnly...), "POST /nearby/request", "POST /nearby/check", "POST /migration/apply", "POST /migration/grant") {
 				request(t, entry.client, entry.base, route, map[string]string{"title": "prohibited"}, 404)
 				request(t, entry.client, entry.base, strings.Replace(route, " /", " /local/test/", 1), nil, 404)
 			}

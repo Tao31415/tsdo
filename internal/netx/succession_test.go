@@ -146,6 +146,9 @@ func TestTailcatSuccessionRelay(t *testing.T) {
 	c = restartReplicaAt(t, c, relay)
 	before, remote := c.core.Snapshot(), witness.core.Snapshot()
 	offerMissingHistory(t, witness, c, d)
+	if err := uninstallStopped(t, c, "en", false); err == nil {
+		t.Fatal("missing succession history allowed deletion")
+	}
 	c = restartReplicaAt(t, c, relay)
 	g, err := c.GetGroup()
 	if err != nil || !g.SuccessionPending || g.SuccessionConflict || g.Version != initial.Version ||
@@ -248,6 +251,9 @@ func TestTailcatSuccessionFork(t *testing.T) {
 		}
 	}
 	check(c, 7)
+	if err := uninstallStopped(t, c, "zh", false); err == nil {
+		t.Fatal("conflicting succession records allowed deletion")
+	}
 	c = restartReplicaAt(t, c, relay)
 	check(c, 7)
 	if c.net.VerifyMember(t.Context(), d.groups.Status().MemberID) {
@@ -275,4 +281,12 @@ func TestTailcatSuccessionFork(t *testing.T) {
 	if _, err := c.CreateTodo("", "still editable", "", 1, ""); err != nil || len(c.core.Snapshot().Todos) != 2 {
 		t.Fatal("conflict disabled offline editing")
 	}
+	// A verified fork is recoverable only by explicit separation. D is
+	// still disputed on the other side and cannot administer C's new group.
+	next := rebuildReplica(t, c)
+	c = restartReplicaAt(t, c, relay)
+	if !reflect.DeepEqual(c.groups.Status(), next) || len(c.core.Snapshot().Todos) != 2 {
+		t.Fatal("rebuild did not preserve the conflicted replica")
+	}
+	check(d, 7)
 }

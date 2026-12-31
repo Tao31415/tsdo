@@ -17,7 +17,7 @@ var (
 // CanPair describes the local entry point. The signed proposal determines
 // whether this particular group can admit the applicant.
 func (v Status) CanPair() bool {
-	return v.PendingJoin == "" && !v.RejoinBlocked &&
+	return v.Migration == nil && v.PendingJoin == "" && !v.RejoinBlocked &&
 		(v.State == Independent && (!v.PreviousGroup || v.Left) || v.State == Removed)
 }
 
@@ -150,21 +150,28 @@ func (j JoinRequest) returnMessage(v Roster, id, target string) []byte {
 	}{v.ID, id, v.Version, j.application(), target})
 }
 
+func (v Roster) availableMemberKey(member, proof string) bool {
+	for _, m := range v.Members {
+		if member == m.ID || member == m.Proof || proof == m.ID {
+			return false
+		}
+	}
+	for _, x := range v.Removals {
+		if member == x.MemberID || member == x.Proof || proof == x.MemberID {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *record) checkApplicant(req JoinRequest, id, target string) error {
 	v := normalizedRoster(r)
 	known, err := v.matchReplica(req.Node, req.Proof, target)
 	if err != nil {
 		return err
 	}
-	for _, m := range v.Members {
-		if req.MemberID == m.ID || req.MemberID == m.Proof || req.Proof == m.ID {
-			return ErrInvite
-		}
-	}
-	for _, x := range v.Removals {
-		if req.MemberID == x.MemberID || req.MemberID == x.Proof || req.Proof == x.MemberID {
-			return ErrInvite
-		}
+	if !v.availableMemberKey(req.MemberID, req.Proof) {
+		return ErrInvite
 	}
 	if !known {
 		if len(req.ReturnProof) != 0 {
@@ -184,14 +191,33 @@ func (r *record) checkApplicant(req JoinRequest, id, target string) error {
 // Keep the complete, disconnected affiliation during result recovery. A
 // rejection or cancellation restores it, never a never-grouped directory.
 func (r *record) validPrevious(node string) bool {
+	if d := r.Delivery; d != nil && d.Grant != nil {
+		g := d.Grant
+		if !d.Migration || !validID(g.ID) ||
+			len(g.Signature) != ed25519.SignatureSize || g.ExpiresAt.IsZero() {
+			return false
+		}
+	}
 	old := r.Previous
 	if old == nil {
-		return true
+		return r.Delivery == nil || !r.Delivery.Migration
 	}
 	if r.Format != standalone || r.Delivery == nil || old.Previous != nil || !old.returning() {
 		return false
 	}
 	old.proofSeed = r.proofSeed
+	if r.Delivery.Migration {
+		if !old.valid(node) || !old.status().Left || old.Revocation != nil || len(old.Conflicts) != 0 ||
+			old.Roster.ID == r.Roster.ID || r.Roster.checkedAdmissions() == nil {
+			return false
+		}
+		c := MigrationClaim{Node: node, Proof: keyID(r.proofSeed)}
+		if m := old.MigrationReturn; m != nil {
+			c.Return = &m.Last
+		}
+		target, ok := c.destination(r.Roster)
+		return ok && target == r.Delivery.Replace
+	}
 	return old.valid(node) && old.checkProposal(node, r.Roster, r.Delivery.Replace) == nil
 }
 
@@ -202,6 +228,10 @@ func (s *Store) NoteConflict(member string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, err := s.read()
+	var pending *record
+	if err == nil && r.beforeMigrationSend() {
+		pending, r = r, r.Previous
+	}
 	if err != nil || r == nil || r.Format != 2 {
 		return ErrUnavailable
 	}
@@ -220,6 +250,9 @@ func (s *Store) NoteConflict(member string) error {
 	}
 	r.Conflicts = append(r.Conflicts, proof)
 	r.ConflictSignature = ed25519.Sign(ed25519.NewKeyFromSeed(r.proofSeed), r.conflictMessage())
+	if pending != nil {
+		return s.stopBeforeSend(pending)
+	}
 	if s.write(r, false) != nil {
 		return ErrSave
 	}

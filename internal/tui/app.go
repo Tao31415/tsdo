@@ -207,6 +207,9 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				break
 			}
 		}
+		if m := msg.view.Migration; m != nil && m.Request == "" && prev.view.Migration != nil && m.ID == prev.view.Migration.ID {
+			a.devices.invitation, a.devices.inviteLine = prev.invitation, prev.inviteLine
+		}
 		if msg.invitation.Token != "" {
 			a.devices.invitation = msg.invitation.Token
 		}

@@ -295,6 +295,15 @@ func (x *Removal) Error() string { return "group_removed" }
 func (s *Store) AcceptRemoval(x Removal) error {
 	s.mu.Lock()
 	r, err := s.read()
+	if err == nil && r.beforeMigrationSend() {
+		defer s.mu.Unlock()
+		old := r.Previous.Roster
+		if x.Node != s.node || x.Proof != keyID(r.proofSeed) || x.Version <= old.Version ||
+			old.admissions()[x.MemberID] != x.Joined || !x.valid(old) {
+			return ErrResultProof
+		}
+		return s.stopBeforeSend(r)
+	}
 	if err != nil || r == nil || r.Format != 2 || len(r.MemberSeed) != ed25519.SeedSize {
 		s.mu.Unlock()
 		return ErrUnavailable

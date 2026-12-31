@@ -133,7 +133,8 @@ func nearbyRecovery(t *testing.T, replace bool) {
 		}))
 		local := httptest.NewServer(h.LocalMux("test"))
 		t.Cleanup(local.Close)
-		return &replica{apiclient.New(local.URL + "/local/test"), dir, c, g, n, engine}
+		return &replica{Client: apiclient.New(local.URL + "/local/test"), dir: dir, closeLocal: local.Close,
+			core: c, groups: g, server: h, net: n, engine: engine}
 	}
 	a, b, c := start(t.TempDir()), start(t.TempDir()), start(t.TempDir())
 	inv := pair(t, a, c)

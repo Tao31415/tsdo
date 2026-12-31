@@ -17,7 +17,7 @@ import (
 
 func newDevicesCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "devices [create|nearby|approve|approve-replacement|cancel-nearby|invite|replace|join|recover|cancel-join|cancel-invite|pause|resume|remove|transfer|accept-transfer|decline-transfer|cancel-transfer|leave|end] [member-id|all]",
+		Use:   "devices [create|nearby|approve|approve-replacement|cancel-nearby|invite|replace|join|recover|cancel-join|cancel-invite|pause|resume|remove|transfer|accept-transfer|decline-transfer|cancel-transfer|rebuild|open-migration|migrate|approve-migration|confirm-migration|cancel-migration|leave|end] [member-id|all]",
 		Short: "add a device or manage the local device group",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			action := ""
@@ -32,6 +32,10 @@ func newDevicesCmd() *cobra.Command {
 					}
 					return errors.New(i18n.T("near.replaceUsage"))
 				}
+			case "approve-migration":
+				if len(args) > 2 {
+					return errors.New(i18n.T("migration.replaceUsage"))
+				}
 			case "transfer":
 				if len(args) != 2 {
 					return errors.New(i18n.T("transfer.usage"))
@@ -44,7 +48,7 @@ func newDevicesCmd() *cobra.Command {
 				if len(args) != 2 {
 					return errors.New(i18n.T("group.pauseUsage"))
 				}
-			case "accept-transfer", "cancel-transfer", "decline-transfer", "", "create", "nearby", "approve", "cancel-nearby", "invite", "join", "recover", "cancel-join", "cancel-invite", "leave", "end":
+			case "accept-transfer", "cancel-transfer", "decline-transfer", "", "create", "nearby", "approve", "cancel-nearby", "invite", "join", "recover", "cancel-join", "cancel-invite", "rebuild", "open-migration", "migrate", "confirm-migration", "cancel-migration", "leave", "end":
 				if len(args) > 1 {
 					return errors.New(i18n.T("group.usage"))
 				}
@@ -153,6 +157,27 @@ func newDevicesCmd() *cobra.Command {
 				}
 				fmt.Fprintln(out, apiclient.PauseNotice(view, target))
 				return printDevices(out, cl, view)
+			case "open-migration", "migrate", "approve-migration", "confirm-migration", "cancel-migration":
+				if action == "approve-migration" && g.Migration != nil {
+					target := g.Migration.Replace
+					if target != "" && (len(args) != 2 || pauseTarget(g, args[1]) != target) || target == "" && len(args) != 1 {
+						return errors.New(i18n.T("migration.replaceUsage"))
+					}
+				}
+				return runMigration(cmd, cl, g, action)
+			case "rebuild":
+				if !g.CanRebuild() {
+					return errors.New(i18n.T("group.rebuildUnavailable"))
+				}
+				if !confirmDevice(cmd, i18n.T("group.confirmRebuild", g.ID)) {
+					return nil
+				}
+				view, err := cl.RebuildGroup(g)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(out, i18n.T("group.rebuilt"))
+				printGroup(out, view)
 			case "leave":
 				if g.CanInvite() {
 					return errors.New(i18n.T("group.leaveAdmin"))
@@ -196,6 +221,8 @@ func newDevicesCmd() *cobra.Command {
 					printGroup(out, view)
 				case view.AckPending:
 					fmt.Fprintln(out, i18n.T("group.ackPending"))
+				case g.MigrationPending:
+					fmt.Fprintln(out, i18n.T("migration.done"))
 				case g.AckPending:
 					fmt.Fprintln(out, i18n.T("group.ackDone"))
 				default:
@@ -210,17 +237,25 @@ func newDevicesCmd() *cobra.Command {
 					return errors.New(i18n.T("api.group_changed"))
 				}
 				prompt := i18n.T("group.confirm", g.ID)
-				if discard {
+				if g.MigrationPending {
+					prompt = i18n.T("migration.cancelPending")
+				} else if discard {
 					prompt = i18n.T("group.confirmCancelJoin")
 				}
 				if !confirmDevice(cmd, prompt) {
 					return nil
 				}
 				if discard {
-					if _, err = cl.CancelJoin(g); err != nil {
+					view, err := cl.CancelJoin(g)
+					if err != nil {
 						return err
 					}
-					fmt.Fprintln(out, i18n.T("group.joinCancelled"))
+					if g.MigrationPending {
+						fmt.Fprintln(out, i18n.T("migration.stopped"))
+						printGroup(out, view)
+					} else {
+						fmt.Fprintln(out, i18n.T("group.joinCancelled"))
+					}
 				} else {
 					if _, err = cl.EndGroup(g); err != nil {
 						return err
@@ -270,7 +305,7 @@ func newDevicesCmd() *cobra.Command {
 				if g.CanPair() && g.Nearby == nil {
 					fmt.Fprintln(out, "  tsdo devices join    "+apiclient.JoinLabel(g))
 				}
-				if g.State == group.Independent && g.PendingJoin == "" && g.Nearby == nil {
+				if g.State == group.Independent && g.PendingJoin == "" && g.Nearby == nil && g.Migration == nil {
 					fmt.Fprintln(out, "  tsdo devices create  "+i18n.T("group.create"))
 				} else if g.CanEnd() {
 					fmt.Fprintln(out, "  tsdo devices end     "+i18n.T("group.end"))
@@ -325,7 +360,11 @@ func printGroup(w io.Writer, g group.Status) {
 	switch g.State {
 	case group.Independent:
 		fmt.Fprintln(w, i18n.T("group.independent"))
-		if g.Left && !g.RejoinBlocked {
+		if g.MigrationResidual != "" {
+			fmt.Fprintln(w, i18n.T("migration.residual", g.MigrationResidual))
+		} else if g.CanMigrate {
+			fmt.Fprintln(w, i18n.T("migration.detached"))
+		} else if g.Left && !g.RejoinBlocked {
 			fmt.Fprintln(w, i18n.T("group.leftHelp"))
 		} else if g.PreviousGroup && !g.Left && g.PendingJoin == "" {
 			fmt.Fprintln(w, i18n.T("group.previous"))
@@ -362,12 +401,22 @@ func printGroup(w io.Writer, g group.Status) {
 		fmt.Fprintln(w, i18n.T("api.group_succession_pending"))
 	}
 	if g.PendingJoin != "" {
-		fmt.Fprintln(w, i18n.T("group.pending", shortID(g.PendingJoin)))
-		fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("group.recover"))
-		fmt.Fprintln(w, "  tsdo devices cancel-join  "+i18n.T("group.cancelJoin"))
+		if g.MigrationPending {
+			fmt.Fprintln(w, i18n.T("migration.pending"))
+			fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("migration.resume"))
+			fmt.Fprintln(w, "  tsdo devices cancel-join  "+i18n.T("migration.cancel"))
+		} else {
+			fmt.Fprintln(w, i18n.T("group.pending", shortID(g.PendingJoin)))
+			fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("group.recover"))
+			fmt.Fprintln(w, "  tsdo devices cancel-join  "+i18n.T("group.cancelJoin"))
+		}
 	} else if g.AckPending {
 		fmt.Fprintln(w, apiclient.AckNotice(g))
 		fmt.Fprintln(w, "  tsdo devices recover      "+i18n.T("group.retryAck"))
+	}
+	printMigration(w, g)
+	if g.CanRebuild() {
+		fmt.Fprintln(w, "  tsdo devices rebuild "+i18n.T("group.rebuild"))
 	}
 	if g.CanLeave() {
 		fmt.Fprintln(w, "  tsdo devices leave   "+i18n.T("group.leave"))

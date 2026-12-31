@@ -43,6 +43,13 @@ var (
 
 // Status is the public view. Never expose stored credentials to clients.
 type Status struct {
+	MigrationResidual  string            `json:"migration_residual,omitempty"`
+	Migration          *MigrationStatus  `json:"migration,omitempty"`
+	MigrationPending   bool              `json:"migration_pending,omitempty"`
+	CanHostMigration   bool              `json:"can_host_migration,omitempty"`
+	CanMigrate         bool              `json:"can_migrate,omitempty"`
+	RebuildRevision    string            `json:"rebuild_revision,omitempty"`
+	Rebuilt            bool              `json:"rebuilt,omitempty"`
 	Transfer           *AdminTransfer    `json:"transfer,omitempty"`
 	RejoinBlocked      bool              `json:"rejoin_blocked,omitempty"`
 	SuccessionPending  bool              `json:"succession_pending,omitempty"`
@@ -84,6 +91,7 @@ type Member struct {
 // The daemon holds the directory lease. Serialize each read/check/commit
 // here as well, since different clients can use the same daemon.
 type Store struct {
+	migration    *migration
 	applying     int // roster changes still disconnecting peers outside mu
 	pauseMu      sync.Mutex
 	transfers    map[*transfer]struct{}
@@ -99,6 +107,7 @@ type Store struct {
 	syncInfo     *SyncInfo
 	onAdvance    func()
 	onDisconnect func(string)
+	onRebuild    func() error
 }
 
 func New(dir, node string) *Store {
@@ -127,6 +136,10 @@ func (s *Store) Status() Status {
 	}
 	v := r.status()
 	v.NearbyError = s.nearbyError
+	if m := s.currentMigration(r); m != nil {
+		copy := m.MigrationStatus
+		v.Migration = &copy
+	}
 	if w := s.currentWindow(); w != nil {
 		copy := w.Nearby
 		v.Nearby = &copy
@@ -139,12 +152,21 @@ func (r *record) status() Status {
 		v := Status{State: Independent}
 		if r != nil && r.Delivery != nil {
 			v.PendingJoin = keyID(r.MemberSeed)
+			v.MigrationPending = r.Delivery.Migration
 			v.PreviousGroup = r.Previous != nil
 		}
 		return v
 	}
 	if len(r.LeaveSignature) != 0 {
-		return Status{State: Independent, PreviousGroup: true, Left: true, RejoinBlocked: len(r.Conflicts) != 0}
+		v := Status{State: Independent, PreviousGroup: true, Left: true, RejoinBlocked: len(r.Conflicts) != 0}
+		if m := r.MigrationReturn; m != nil {
+			v.ID, v.Version, v.MemberID = r.Roster.ID, r.Roster.Version, m.Original
+			v.CanMigrate = r.canMigrate()
+			if m.Uncertain {
+				v.MigrationResidual = m.Last.Member
+			}
+		}
+		return v
 	}
 	if len(r.EndSignature) != 0 {
 		return Status{State: Independent, PreviousGroup: true}
@@ -181,7 +203,11 @@ func (r *record) status() Status {
 			}
 		}
 	}
-	return Status{State: Active, Transfer: r.transferView(memberID), Removals: progress, LastRemoval: last, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
+	var revision string
+	if role == "member" || r.SuccessionConflict != nil {
+		revision = r.rebuildRevision()
+	}
+	return Status{State: Active, CanHostMigration: r.canHostMigration(), CanMigrate: r.canMigrate(), RebuildRevision: revision, Rebuilt: r.Prior != nil, Transfer: r.transferView(memberID), Removals: progress, LastRemoval: last, PausedAll: r.Pause != nil && r.Pause.All, ID: v.ID, Version: v.Version, Role: role,
 		MemberID: memberID, Members: public, AckPending: r.Delivery != nil,
 		SuccessionPending: len(r.SuccessionPending) != 0, SuccessionConflict: r.SuccessionConflict != nil}
 }
@@ -194,7 +220,7 @@ func (s *Store) Create() (Status, error) {
 		return Status{}, ErrUnavailable
 	}
 	vOld := old.status()
-	if s.currentWindow() != nil && s.joining != nil {
+	if s.currentWindow() != nil && s.joining != nil || s.currentMigration(old) != nil {
 		return Status{}, ErrWindowBusy
 	}
 	if s.joining != nil || vOld.PendingJoin != "" {
@@ -204,36 +230,39 @@ func (s *Store) Create() (Status, error) {
 		return Status{}, ErrExists
 	}
 
-	// The member key signs the initial roster as its sole administrator.
-	// The independent proof key can identify this replica, never authorize it.
-	member, signer, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return Status{}, ErrSave
-	}
-	var proof ed25519.PublicKey
-	var secret ed25519.PrivateKey
-	if old == nil {
-		proof, secret, err = ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			return Status{}, ErrSave
-		}
-	} else {
-		secret = ed25519.NewKeyFromSeed(old.proofSeed)
-		proof = secret.Public().(ed25519.PublicKey)
-	}
-	var id [16]byte
-	rand.Read(id[:])
-	v := roster{ID: hex.EncodeToString(id[:]), Version: 1, Node: s.node,
-		Admin: hex.EncodeToString(member), Proof: hex.EncodeToString(proof)}
-	r := &record{Format: 1, Roster: v, Signature: ed25519.Sign(signer, v.message()),
-		MemberSeed: signer.Seed(), proofSeed: secret.Seed()}
-	if err := s.write(r, old == nil); err != nil {
+	r, err := s.newGroup(old, nonce())
+	if err != nil || s.write(r, old == nil) != nil {
 		return Status{}, ErrSave
 	}
 	s.closeWindow()
 	s.nearbyError = ""
 	clear(s.invites)
 	return r.status(), nil
+}
+
+func (s *Store) newGroup(old *record, id string) (*record, error) {
+	// The member key signs the initial roster as its sole administrator.
+	// The independent proof key can identify this replica, never authorize it.
+	member, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, ErrSave
+	}
+	var proof ed25519.PublicKey
+	var secret ed25519.PrivateKey
+	if old == nil {
+		proof, secret, err = ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return nil, ErrSave
+		}
+	} else {
+		secret = ed25519.NewKeyFromSeed(old.proofSeed)
+		proof = secret.Public().(ed25519.PublicKey)
+	}
+	v := roster{ID: id, Version: 1, Node: s.node,
+		Admin: hex.EncodeToString(member), Proof: hex.EncodeToString(proof)}
+	r := &record{Format: 1, Roster: v, Signature: ed25519.Sign(signer, v.message()),
+		MemberSeed: signer.Seed(), proofSeed: secret.Seed()}
+	return r, nil
 }
 
 // End only the exact single-member group the user saw when confirming.

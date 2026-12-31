@@ -23,12 +23,38 @@ var mapID atomic.Uint64
 
 func New(t testing.TB) string {
 	t.Helper()
+	return NewWithGate(t, nil)
+}
+
+// NewWithConnectHook runs before each new DERP connection is accepted.
+// Existing connections, STUN and the map server remain available.
+func NewWithConnectHook(t testing.TB, before func()) string {
+	t.Helper()
+	return NewWithGate(t, func() bool {
+		if before != nil {
+			before()
+		}
+		return true
+	})
+}
+
+// NewWithGate rejects new DERP sessions while allow returns false. Stop
+// both ends before closing the gate to exclude existing direct paths.
+func NewWithGate(t testing.TB, allow func() bool) string {
+	t.Helper()
 	const host = "127.0.0.1"
 	stun, stop := stuntest.ServeWithPacketListener(t, nettype.Std{})
 	t.Cleanup(stop)
 	relay := derpserver.New(key.NewNode(), logger.Discard)
 	t.Cleanup(func() { relay.Close() })
-	server := httptest.NewUnstartedServer(derpserver.Handler(relay))
+	handler := derpserver.Handler(relay)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if allow != nil && !allow() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
 	server.Config.ErrorLog = logger.StdLogger(logger.Discard)
 	server.StartTLS()
 	t.Cleanup(server.Close)

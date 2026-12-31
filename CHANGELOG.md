@@ -7,6 +7,36 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- T10 limits outgoing sync to four peers at a time, coalesces bursts of
+  edits and backs off separately for each unavailable peer. A restarted
+  peer can receive changes again even if it never initiates a connection.
+- T22 checks ownership, shutdown, group role and handoff progress before
+  deleting a replica. Members can uninstall locally without changing the
+  remote roster. `--keep-data` preserves identity and unfinished handoffs.
+  After a member restarts, a transfer uses the newly verified connection.
+
+- T20 resumes a disconnected migration after restart. The original request
+  can finish within its grant or fetch an existing receipt. Local cancellation
+  works offline and identifies a possible remaining registration. After expiry
+  both devices can verify again and replace just that identity.
+
+- T21 lets the successor of a rebuilt group verify migrations after the
+  founder goes offline. A handoff closes pending reviews and unused grants.
+  The original issuer keeps completed receipts until their existing deadline.
+
+- T19 shows the verification and redemption deadlines separately in the
+  CLI, TUI and Web. One private entry carries the evidence exchange and
+  delivers a grant to the selected replica. Both sides recheck the decision
+  before registration. A rejected move never reconnects a detached replica.
+
+- T18 lets a verified member of the immediately preceding group bring
+  offline edits into a rebuilt group. Both devices confirm before cutover.
+  The CLI, TUI and Web preserve local pause settings and report interruptions.
+
+- T17 adds explicit group rebuilding in the CLI, TUI and Web. A trusted
+  member can disconnect from a lost administrator or an interrupted or
+  disputed handoff and keep local edits. The old group remains independent.
+
 - T16 lets members relay signed handoff receipts and verify several transfers
   after working offline. Missing history holds the affected peer until repair.
   Conflicting successors stop group sync across restarts. The CLI, TUI and
