@@ -98,21 +98,21 @@ go test -tags s30 -count=1 -timeout=180s -run '^TestS30$' ./cmd
   : "${TSDO_S30_SSH:?}" "${TSDO_MDNS_INTERFACE:?}" "${TSDO_S30_PEER_INTERFACE:?}"
   export TSDO_S30_SSH TSDO_MDNS_INTERFACE TSDO_S30_PEER_INTERFACE
   work=$(mktemp -d)
-  remote=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" 'umask 077 && mktemp -d /tmp/tsdo-s30.XXXXXXXX')
+  remote=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" 'umask 077 && mktemp -d /tmp/tsdo-s30.XXXXXXXX')
   printf '%s\n' "$remote" | grep -Eq '^/tmp/tsdo-s30\.[a-zA-Z0-9]{8}$'
   export TSDO_S30_BIN="$remote/s30.test"
   cleanup() {
     rm -f "$work/local.test" "$work/linux.test"
     rmdir "$work"
-    ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" "rm -f '$TSDO_S30_BIN' && rmdir '$remote'"
+    ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" "rm -f '$TSDO_S30_BIN' && rmdir '$remote'"
   }
   trap cleanup EXIT
   CGO_ENABLED=0 go test -tags s30 -c -o "$work/local.test" ./cmd
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -trimpath -ldflags='-s -w' -tags s30 -c -o "$work/linux.test" ./cmd
-  ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" \
+  ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" \
     "umask 077 && cat > '$TSDO_S30_BIN' && chmod 700 '$TSDO_S30_BIN'" < "$work/linux.test"
   expected=$(shasum -a 256 "$work/linux.test" | awk '{print $1}')
-  actual=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes "$TSDO_S30_SSH" "sha256sum '$TSDO_S30_BIN'" | awk '{print $1}')
+  actual=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" "sha256sum '$TSDO_S30_BIN'" | awk '{print $1}')
   test "$expected" = "$actual"
   for mode in shared host-only; do
     "$work/local.test" -test.run '^TestS30$' -test.v -test.timeout=190s -s30-mode "$mode"

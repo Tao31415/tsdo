@@ -1,6 +1,6 @@
 # tsdo 的免登录设备同步设计
 
-**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组，T03 已实现本机 API 的普通邀请入组，T04 支持双方重启后取回同一次申请的结果，T05 已接入真实 Tailcat，验证了两个独立副本的配对、授权同步和重启重连。T06 已验证管理设备下线后新旧成员首次互联、转交历史及阻止来源冲突。T07 已在 Mac 与 WSL 两台设备上验证同名配对与进程级组播隔离回退，Wi-Fi 接入点隔离待验。T08 已在本机验证按操作查看来源及地址刷新期间的附近配对。T09 已验证按设备和全局暂停、在途请求中断、名单更新与恢复。T11 已验证按名单到达时间移除、历史转交、可信移除证明和本机退组。T12 已验证逐次移除的签名确认、跨版本代转和重启追溯。T13 已验证退组或被移除后用原目录重新配对、合并离组修改，以及证明缺失和已知冲突时保留原目录。T14 已验证远程和附近指定替换、目标变化时拒绝兑换，以及暂停与确认的不同归属。T15 已验证双方确认、交出后重启续办、旧结果交付和由接任者核对重配。T16 已验证接任记录代转、连续交接、缺件补齐与可信冲突。文末场景按项记录验证进度。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
+**首版设计已确认（2026-12-29）。** Q1–Q64 确定了首版范围。T01 已实现本机副本与停服核验，T02 已实现离线启动、显式建组和结束单设备组，T03 已实现本机 API 的普通邀请入组，T04 支持双方重启后取回同一次申请的结果，T05 已接入真实 Tailcat，验证了两个独立副本的配对、授权同步和重启重连。T06 已验证管理设备下线后新旧成员首次互联、转交历史及阻止来源冲突。T07 已在 Mac 与 WSL 两台设备上验证同名配对与进程级组播隔离回退，Wi-Fi 接入点隔离待验。T08 已在本机验证按操作查看来源及地址刷新期间的附近配对。T09 已验证按设备和全局暂停、在途请求中断、名单更新与恢复。[T10](../.scratch/tailcat/issues/10-reconnect.md#本次验证结果) 已通过受控断网与十副本分批恢复，跨网真机待验。T11 已验证按名单到达时间移除、历史转交、可信移除证明和本机退组。T12 已验证逐次移除的签名确认、跨版本代转和重启追溯。T13 已验证退组或被移除后用原目录重新配对、合并离组修改，以及证明缺失和已知冲突时保留原目录。T14 已验证远程和附近指定替换、目标变化时拒绝兑换，以及暂停与确认的不同归属。T15 已验证双方确认、交出后重启续办、旧结果交付和由接任者核对重配。T16 已验证接任记录代转、连续交接、缺件补齐与可信冲突。T17 已验证手动重建、新旧组隔离与中断恢复。T18 已验证直接前一组迁移、已知移除和跨代拒绝。T19 已验证三段时限和双方复核，三轮异网双机均已完成指定副本迁移与双向历史合并。[T20](../.scratch/tailcat/issues/20-migration-recovery.md#本次验证结果) 已验证重启续办、离线取消和到期后的指定替换。[T21](../.scratch/tailcat/issues/21-migration-transfer.md#本次验证结果) 已验证接任后重新核验、隔离旧组连接及原签发端交付。[T22](../.scratch/tailcat/issues/22-safe-uninstall.md#本次验证结果) 已验证角色、接任进度、停服与保留数据重装。文末场景按项记录验证进度。后续工作见[首版规格](../.scratch/tailcat/spec.md)、[23 项本地任务](../.scratch/tailcat/README.md)和[验收记录](../.scratch/tailcat/acceptance.md)。
 
 代码基线为 tsdo `v0.1.4`（`6cb6db9`），Tailcat 核对版本为 [v0.8.0](https://github.com/tailscale/tailcat/tree/v0.8.0)。[现有架构](architecture.md)和[同步协议](protocol.md)区分工作树与旧版。本机 API 仅监听回环，远端分设限时附近窗口、私有配对、名单核验和同步服务。
 
@@ -208,15 +208,15 @@
 | --- | --- |
 | 哪个进程持有本地副本 | [runServer](../cmd/server.go#L46-L107) 取得目录锁后打开日志和回环 API。关闭界面不关闭服务。T05 后台启动同步引擎，网络初始化与本机编辑分开。 |
 | 升级是否依赖旧登录 | [初始化目录](../internal/config/config.go#L97-L108)不访问旧 tsnet 目录。[本机信息](../internal/netx/net.go)只取配置与系统信息。旧地址覆盖不能启用网络。发布版 v0.1.4 的登录说明见[中文指南](README.zh-CN.md#已发布的-v014)。 |
-| 能否复用原同步算法 | [syncPeerAddr](../internal/sync/engine.go#L305-L362) 一方发起便能先拉后推。[log.go:176–198](../internal/opstore/log.go#L176-L198) 按所有来源节点的序号补齐历史。可以保留向量时钟、操作日志和字段级合并。即时推送另有反向拨号需求，见 [OnLocalOp](../internal/sync/engine.go#L398-L428)。 |
-| 设备列表能否直接复用 | [core.go:145–179](../internal/core/core.go#L145-L179) 从历史操作汇总来源。[同步状态](../internal/sync/engine.go#L517-L558) 按成员身份区分直接对端，另列来源节点。同名设备、尚无操作的新设备和已解除配对的历史来源，均要求单独表达当前的授权关系。 |
+| 能否复用原同步算法 | [syncPeerAddr](../internal/sync/engine.go#L356-L411) 一方发起便能先拉后推。[log.go:176–198](../internal/opstore/log.go#L176-L198) 按所有来源节点的序号补齐历史。可以保留向量时钟、操作日志和字段级合并。即时推送另有反向拨号需求，见 [OnLocalOp](../internal/sync/engine.go#L449-L466)。 |
+| 设备列表能否直接复用 | [core.go:145–179](../internal/core/core.go#L145-L179) 从历史操作汇总来源。[同步状态](../internal/sync/engine.go#L570-L611) 按成员身份区分直接对端，另列来源节点。同名设备、尚无操作的新设备和已解除配对的历史来源，均要求单独表达当前的授权关系。 |
 | 哪些接口可以给对端 | [本机与同步路由](../internal/api/api.go#L72-L167)隔离。[真实入口测试](../internal/netx/tailcat_test.go)逐项验证配对、名单、同步三个入口，包含带正确本机前缀的远程请求。 |
 | 旧数据包含什么 | [core.go:196–216](../internal/core/core.go#L196-L216) 把可获得的账号、地址、主机名、平台和本地用户名写入操作。[types.go:78–110](../internal/model/types.go#L78-L110) 中的 `IPs` 只有一份字符串列表，没有标注地址来源。 |
 | 如何区分操作来源与管理设备 | [State](../internal/core/core.go#L24-L27) 只有节点号和创建时间，历史来源没有权限。[组记录](../internal/group/record.go)核对独立的原副本证明、成员身份和签名。T03 扩展到签名的多人名单，普通成员不能改名单。 |
 | 复制目录能否得到第二个独立副本 | [core.go:48–75](../internal/core/core.go#L48-L75) 从目录恢复节点号，两份副本可生成相同的操作编号。[接收逻辑](../internal/core/core.go#L241-L357) 对已有序号核对内容，相同才去重。即使两边内容不同，向量也可能一致。原地升级与克隆副本需要分开考虑。 |
 | 一个目录能否保证只连到自己的服务 | T01 的 [ensureClient](../cmd/client.go#L15-L24) 通过 [EnsureServer](../internal/proc/proc.go#L18-L64) 和 [Probe](../internal/proc/replica.go#L117-L146) 比对目录持有的运行实例与回环服务，后续操作使用该实例专属地址。仅有节点号或健康响应不足以通过。 |
 | 如何保护原副本证明和成员身份 | [建组和结束](../internal/group/group.go#L151-L227)分别保存原副本证明和成员材料。只有公开视图可返回客户端。[doctor](../cmd/misc.go#L133-L160)仅打印来源节点和核验提示，不输出组记录或整份状态。 |
-| 卸载会留下哪些数据 | [卸载入口](../cmd/ops.go#L97-L139)先[核实停服](../internal/proc/replica.go#L150-L197)。保留目录只停服务。[删除检查](../internal/proc/remove.go#L23-L106)有未完成申请、记录损坏或仍在组内时保留目录。多人角色与接任记录由 T22 补齐。 |
+| 卸载会留下哪些数据 | [卸载入口](../cmd/ops.go#L97-L147)先核对服务实例，保留目录时只[核实停服](../internal/proc/replica.go#L150-L207)。[删除检查](../internal/proc/remove.go)在确认前后和独占目录后核实身份、角色与接任进度。普通成员删除仅影响本机，名单仍在其他设备上。 |
 | 哪些入口已经可用 | [CLI](../cmd/devices.go)、[TUI](../internal/tui/devices.go) 和 [Web](../internal/api/web/index.html#L524-L581)支持中英文查看、建组、签发和取消普通邀请、专用输入加入、取回结果、放弃申请、补发确认和确认结束。已接入同步状态和手动触发。T07 已接入附近发现、核对、批准和取消。迁移待后续任务。 |
 
 ## T03 已实现的普通邀请边界
@@ -268,6 +268,13 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 - [同步引擎](../internal/sync/engine.go)对周期补齐和即时推送分别检查，[同步入口](../internal/netx/verify.go)在读取每个请求正文前核对直接对端。暂停时取消并等候已开始的传输退出，名单验证仍可单独运行。手动同步不能绕过暂停。
 - 见[三端操作](README.zh-CN.md#pause-sync)、[本机协议](protocol.md#sync-pauses)和 [T09 实测](../.scratch/tailcat/issues/09-pause.md#本次验证结果)。暂停期间的移除已由 T11 复验。T13 已核对原目录重配后的暂停设置，T14 已复验替换后继续暂停与手动恢复。
 
+## T10 已实现的断网重连与退避
+
+- 发现窗口和在线状态分别判断。重启后即使能看到其他窗口，仍需核验原名单并成功交换同步请求才能显示对端在线。两端可继续编辑，恢复连接后不需要重新配对。
+- [同步引擎](../internal/sync/engine.go#L169-L258)对每个成员同时只执行一次外发传输。即时推送、周期补齐和仅核验共用四个名额，已知不可达成员的重试最多占三个。连续失败时按成员分别退避，成功后恢复。见[协议](protocol.md#sync-cycle-in-the-engine)。
+- [传输层](../internal/netx/tailcat.go#L355-L411)在下一轮发现时关闭失效连接，用原身份重新握手和核验。已移除或暂停的成员仍受原有检查约束。
+- [S39、S49 实测](../.scratch/tailcat/issues/10-reconnect.md#本次验证结果)覆盖双端断网、单向重连与十副本分批归来。真实接入点隔离、跨网直连、仅中继和路径切换仍待验证。
+
 ## T11 已实现的移除与本机退组
 
 - 管理端按当前名单版本和完整成员身份移除，受影响设备获知后撤掉直接授权。留组成员可跨版本转交名单，仍能转交已经收到的操作。管理端标明最近一次移除尚未收到谁的确认。逐次签名确认与代转由 T12 实现。
@@ -304,8 +311,41 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 
 - [核验通道](../internal/group/sync.go)允许普通成员代转已签名的完整名单。A 只在核对与自己交出凭证匹配的接任记录后才能退组。离线成员可沿 A → B → D 逐段核验，前任无需在线。
 - [缺件与冲突](../internal/group/succession.go)按证据区分。只有末段可信时，保留原名单，暂停与提供者的待办交换，[后台继续核验](../internal/sync/engine.go)。完整记录可由其他成员提供。补齐后保留两层用户暂停。
-- 若补齐后证明确有两个可信接任者，保留原名单，停止组内待办交换与成员变更。重启后复验，不能按版本号或人数选边。仍可本地编辑。三端提示保留目录并手动重建。重建流程由 T17 实现，卸载删除检查由 T22 复验。
+- 若补齐后证明确有两个可信接任者，保留原名单，停止组内待办交换与成员变更。重启后复验，不能按版本号或人数选边。仍可本地编辑。三端提示保留目录并手动重建。重建流程见下节。[T22](../.scratch/tailcat/issues/22-safe-uninstall.md#s51-角色与交接) 已复验缺件和冲突时保留目录。
 - 见[三端状态](README.zh-CN.md#transfer-admin)、[协议](protocol.md#handoff-history)和 [T16 验收](../.scratch/tailcat/issues/16-succession.md#本次验证结果)。
+
+## T17 已实现的手动重建
+
+- 仅在本机显式确认。普通成员、已正式交出的前任和发生可信交接冲突的设备可重建。正常的管理设备走转交。临时离线不触发选举，无法续办也不恢复旧管理权。
+- 确认时复核组、版本、完整成员身份和交接证据。先持久断开旧组，取消在途收发，关闭连接并更换配对、核验、同步身份，再用保留的本地副本创建新组。中断后由持有目录租约的服务继续。旧组的迟到交接和新编辑不会进入新组。
+- 本机只保留直接前一组的公开核验依据，包括已知移除、交出凭证与争议证据。普通配对使用空目录，原目录迁移见下节。见[三端操作](README.zh-CN.md#rebuild-group)、[协议](protocol.md#group-rebuild)和 [T17 验收](../.scratch/tailcat/issues/17-rebuild.md#本次验证结果)。
+
+## T18 已实现的前组迁移
+
+- B 用独立的临时入口接收申请，不广播。C 仍在旧组时提交签名名单和必要交接。双方核对组号、原成员身份和原副本证明。窗口和普通邀请不能互相代用。
+- B 批准后，C 复核并确认。先持久断开旧组并更换连接身份，再配对和核验新名单。保留原副本的暂停设置。中断后可以离线编辑，不回连旧组。
+- 第 3 版和第 5 版的名单可以按证据衔接。任一端已知第 6 版移除、同版冲突、缺件和跨代合并都被拒绝。仅能排除已经知道的移除。
+- 见[三端操作](README.zh-CN.md#migrate-group)、[协议](protocol.md#previous-group-migration)和 [T18 验收](../.scratch/tailcat/issues/18-previous-group.md#本次验证结果)。续办和转交后办理分别由 T20、T21 验证。
+
+## T19 已实现的异地核验
+
+- 私下只传一次核验入口。通过原通道接收指定申请的迁移邀请。三端分别显示核验期限和兑换期限，收到邀请仍须由原副本确认。
+- 已验证签发前失效、双方先后发现移除、冲突、改址或开始转交的六种终止情形。C 已断开时不会自动回连旧组。结果从登记成功起保留 24 小时，确认即提前清理。
+- 新建核验隧道时，双方可能还在连接中继。首次申请允许最多 9 秒拨号，按原签名时限核验。Mac 与 Linux 在不同网络完成三轮单次入口迁移，登记和双来源历史一致。见 [T19 对照与验收](../.scratch/tailcat/issues/19-remote-migration.md#异网复验通过)。
+
+## T20 已实现的迁移中断恢复
+
+- C 已断开时保持独立。重启后可编辑，主动续办才会再次联系签发端。未绑定地址时先重新轮换。已绑定时先查原结果，只有签发端签名确认结果不存在且原批准仍有效时，才按原申请发送。
+- 离线取消会清除取回能力并中断在途请求。结果未知时保留可能的登记身份，供新组管理设备核对。取消不能改变新组已签发的名单。
+- 原结果到期且登记仍在时，重新核验同一副本。管理设备明确指定登记，两端核对完整身份。兑换前再查目标，撤旧和登记新身份共用一次变更。接任者沿用原截止时间，无权取回原结果。
+- 见[三端操作](README.zh-CN.md#migrate-group)、[恢复协议](protocol.md#previous-group-migration)及 [S17、S18、S21 实测](../.scratch/tailcat/issues/20-migration-recovery.md#本次验证结果)。
+
+## T22 已实现的安全卸载
+
+- `tsdo uninstall --keep-data` 只停止已核实的服务。重装时沿用原目录，重新验证资格。目录内的旧身份不能恢复对端已经撤销的权限。
+- 删除前提示待办、未同步修改和原副本证明将丢失。管理设备按完整名单判断，只有本机时须先确认结束组。有其他成员时须先完成转交。
+- 单方交出后显示普通成员，仍须保留续办记录。前任核实与本次交接匹配的接任记录后才可删除。中断时先重连续办，永久无法完成再显式重建。
+- 目录、来源节点或服务实例在确认期间变化时中止。停服后重新占用端口并独占目录，复核持久状态后再删除。见[使用说明](README.zh-CN.md#卸载与重装)和 [S51–S53 实测](../.scratch/tailcat/issues/22-safe-uninstall.md#本次验证结果)。
 
 ## Tailcat 提供的能力与限制
 
@@ -402,7 +442,7 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 
 ## 已运行的验证
 
-工作树验证见 [T02 建组](../.scratch/tailcat/issues/02-create-group.md#本次验证结果)、[T03 普通邀请](../.scratch/tailcat/issues/03-ordinary-invitation.md#本次验证结果)、[T04 中断恢复](../.scratch/tailcat/issues/04-redemption-result.md#本次验证结果)、[T05 授权同步](../.scratch/tailcat/issues/05-authorized-sync.md#本次验证结果)、[T06 旧名单互联](../.scratch/tailcat/issues/06-offline-member.md#本次验证结果)、[T07 附近配对](../.scratch/tailcat/issues/07-nearby-pairing.md#本次验证结果)、[T08 操作来源](../.scratch/tailcat/issues/08-origin-info.md#本次验证结果)、[T09 暂停](../.scratch/tailcat/issues/09-pause.md#本次验证结果)、[T11 移除](../.scratch/tailcat/issues/11-revoke.md#本次验证结果)、[T12 名单确认](../.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)、[T13 原目录重配](../.scratch/tailcat/issues/13-leave-rejoin.md#本次验证结果)、[T14 指定替换](../.scratch/tailcat/issues/14-replace-member.md#本次验证结果)、[T15 管理权转交](../.scratch/tailcat/issues/15-transfer.md#本次验证结果)和 [T16 交接历史核验](../.scratch/tailcat/issues/16-succession.md#本次验证结果)。以下为此前设计阶段在 macOS arm64、Go 1.27.5 上完成的验证。Tailcat 测试在临时目录复制基线模块清单后执行，保留当时项目的 `tailscale.com v1.106.4`，没有向项目添加依赖。下文标明“临时”的测试仅供设计验证，未作为仓库测试提交。
+工作树验证见 [T02 建组](../.scratch/tailcat/issues/02-create-group.md#本次验证结果)、[T03 普通邀请](../.scratch/tailcat/issues/03-ordinary-invitation.md#本次验证结果)、[T04 中断恢复](../.scratch/tailcat/issues/04-redemption-result.md#本次验证结果)、[T05 授权同步](../.scratch/tailcat/issues/05-authorized-sync.md#本次验证结果)、[T06 旧名单互联](../.scratch/tailcat/issues/06-offline-member.md#本次验证结果)、[T07 附近配对](../.scratch/tailcat/issues/07-nearby-pairing.md#本次验证结果)、[T08 操作来源](../.scratch/tailcat/issues/08-origin-info.md#本次验证结果)、[T09 暂停](../.scratch/tailcat/issues/09-pause.md#本次验证结果)、[T11 移除](../.scratch/tailcat/issues/11-revoke.md#本次验证结果)、[T12 名单确认](../.scratch/tailcat/issues/12-roster-ack.md#本次验证结果)、[T13 原目录重配](../.scratch/tailcat/issues/13-leave-rejoin.md#本次验证结果)、[T14 指定替换](../.scratch/tailcat/issues/14-replace-member.md#本次验证结果)、[T15 管理权转交](../.scratch/tailcat/issues/15-transfer.md#本次验证结果)、[T16 交接历史核验](../.scratch/tailcat/issues/16-succession.md#本次验证结果)、[T17 重建组](../.scratch/tailcat/issues/17-rebuild.md#本次验证结果)、[T18 前组迁移](../.scratch/tailcat/issues/18-previous-group.md#本次验证结果)、[T19 异地核验](../.scratch/tailcat/issues/19-remote-migration.md#本次验证结果)、[T20 迁移恢复](../.scratch/tailcat/issues/20-migration-recovery.md#本次验证结果)、[T21 重建后转交](../.scratch/tailcat/issues/21-migration-transfer.md#本次验证结果)和 [T22 安全卸载](../.scratch/tailcat/issues/22-safe-uninstall.md#本次验证结果)。以下为此前设计阶段在 macOS arm64、Go 1.27.5 上完成的验证。Tailcat 测试在临时目录复制基线模块清单后执行，保留当时项目的 `tailscale.com v1.106.4`，没有向项目添加依赖。下文标明“临时”的测试仅供设计验证，未作为仓库测试提交。
 
 | 项目 | 结果 |
 | --- | --- |
@@ -427,4 +467,4 @@ T05 已将兑换回调移至独立 Tailcat 配对入口。本机 API 只办理�
 3. 测试将客户端加入同步实例的准入名单。同步实例只挂载现有的 [HandlePull、HandlePush、HandleRange](../internal/sync/handler.go#L10-L68)。发起端通过临时 `netx.Net` 适配器把现有引擎的 HTTP 拨号交给 `Client.DialTCPPort`，由一端发起拉取和推送。
 4. 验证两端原有修改收敛，再分别新增修改并触发同步。核对实际收到的拉取与推送请求、两端操作向量和待办内容，最后重新打开目录检查日志回放。此测试没有实现自动发现、成员审批或断线重连。
 
-尚未验证两台真机的局域网发现、跨网打洞、中继切换，以及实际产品中的批准、撤销、迁移、管理权转交、卸载和升级后历史合并。回环联测与规则模型均不能代替这些验收。
+上述设计阶段的临时实验只验证了回环传输和规则模型。产品各项实测结果见[验收记录](../.scratch/tailcat/acceptance.md)。十副本恢复已通过受控回环。Wi-Fi 接入点隔离、跨网直连、仅中继、切换与旧版升级仍须单独验收。
