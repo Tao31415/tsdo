@@ -91,6 +91,7 @@ type Member struct {
 // The daemon holds the directory lease. Serialize each read/check/commit
 // here as well, since different clients can use the same daemon.
 type Store struct {
+	guard        func() (func(bool), error)
 	migration    *migration
 	applying     int // roster changes still disconnecting peers outside mu
 	pauseMu      sync.Mutex
@@ -293,4 +294,15 @@ func (s *Store) End(id string, version uint64, confirm bool) (Status, error) {
 	s.nearbyError = ""
 	clear(s.invites)
 	return r.status(), nil
+}
+
+// SetWriteGuard is configured once before the network and expiry worker
+// start. Acquiring the guard must not call back into the membership store.
+func (s *Store) SetWriteGuard(guard func() (func(bool), error)) { s.guard = guard }
+
+func (s *Store) ReserveWrite() (func(bool), error) {
+	if s == nil || s.guard == nil {
+		return func(bool) {}, nil
+	}
+	return s.guard()
 }

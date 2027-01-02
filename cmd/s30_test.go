@@ -3,46 +3,61 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"io"
 	"log"
-	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"tailscale.com/envknob"
+
 	"tsdo/internal/apiclient"
+	"tsdo/internal/core"
 	"tsdo/internal/discovery"
 	"tsdo/internal/group"
+	"tsdo/internal/model"
 	"tsdo/internal/testrelay"
 )
 
 // Compile with -tags s30. Nothing leaves loopback unless the operator
 // explicitly selects a network and the SSH destination for the second host.
 var (
-	s30Mode   = flag.String("s30-mode", "loopback", "loopback, shared, host-only or isolated")
+	s30Mode   = flag.String("s30-mode", "loopback", "loopback, shared, host-only, separate (different subnets) or isolated (Wi-Fi AP)")
 	s30Worker = flag.Bool("s30-worker", false, "private peer process")
 )
 
 type s30Run struct {
 	Adapter, Window, Relay string
 	Isolated, HostOnly     bool
+	LoopbackPort           int
+}
+
+func s30Loopback(t *testing.T, port int) int {
+	t.Helper()
+	port, restore, err := discovery.S30Loopback(port)
+	if err != nil {
+		t.Fatal("cannot configure loopback multicast")
+	}
+	t.Cleanup(restore)
+	return port
 }
 
 func s30Setup(t *testing.T, adapter string, local bool) {
 	t.Helper()
+	if !local && (envknob.Bool("TS_DEBUG_ALWAYS_USE_DERP") || envknob.Bool("TS_DEBUG_NEVER_DIRECT_UDP")) {
+		t.Fatal("remove transport overrides on both test hosts")
+	}
 	old := log.Writer()
 	log.SetOutput(io.Discard)
 	t.Cleanup(func() { log.SetOutput(old) })
-	n, err := net.InterfaceByName(adapter)
-	if err != nil || n.Flags&net.FlagUp == 0 || (n.Flags&net.FlagLoopback != 0) != local ||
-		!local && n.Flags&net.FlagMulticast == 0 {
-		t.Fatal("choose an active multicast adapter of the requested kind")
-	}
-	t.Setenv("TSDO_MDNS_INTERFACE", adapter)
+	useTestAdapter(t, adapter, local)
 }
 
 func s30Watch(t *testing.T, id string) func(bool) {
@@ -72,6 +87,22 @@ func s30Replica(t *testing.T, relay, title string) *apiclient.Client {
 	return c
 }
 
+type s30History struct {
+	state   core.Snapshot
+	origins map[string]model.OriginEntry
+}
+
+// Capture the original Inbox and its todo before either is shared. A
+// rejected selection must preserve the operation history as well as the UI.
+func s30Original(t *testing.T, c *apiclient.Client) s30History {
+	t.Helper()
+	s := snapshot(t, c)
+	if len(s.Lists) != 1 || len(s.Todos) != 1 || len(s.Vector) != 1 || s.Vector[s.Node] != 2 {
+		t.Fatal("unexpected independent history")
+	}
+	return s30History{s, continuousOrigins(t, c, s.Vector)}
+}
+
 func s30Open(t *testing.T, c *apiclient.Client) string {
 	t.Helper()
 	g, err := c.CreateGroup()
@@ -95,7 +126,24 @@ func s30Scan(t *testing.T, c *apiclient.Client, ids ...string) {
 	}
 }
 
-func s30Result(t *testing.T, c *apiclient.Client, role string) string {
+// A timeout or an unreachable issuer does not prove that the undiscovered
+// window was rejected locally. Check the API's exact, untranslated refusal.
+func s30RejectedUnseen(c *apiclient.Client, id string) bool {
+	body, err := json.Marshal(map[string]any{"id": id, "confirm": true})
+	if err != nil {
+		return false
+	}
+	resp, err := c.HC.Post(c.Base+"/group/nearby/apply", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 128))
+	return err == nil && resp.StatusCode == http.StatusConflict && len(data) < 128 &&
+		string(bytes.TrimSpace(data)) == group.ErrWindow.Error()
+}
+
+func s30Result(t *testing.T, c *apiclient.Client, role string, original s30History) string {
 	t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); {
 		g, s := nearbyState(t, c), snapshot(t, c)
@@ -106,7 +154,23 @@ func s30Result(t *testing.T, c *apiclient.Client, role string) string {
 			if !slices.Equal(titles, []string{"A", "B"}) {
 				t.Fatal("unexpected history")
 			}
-			return peerDigest(g.ID, g.Version, g.Members, s.Vector, s.Lists, s.Todos)
+			if s.Node != original.state.Node || len(s.Lists) != 2 ||
+				!slices.ContainsFunc(s.Lists, func(e *model.Entity) bool { return reflect.DeepEqual(e, original.state.Lists[0]) }) ||
+				!slices.ContainsFunc(s.Todos, func(e *model.Entity) bool { return reflect.DeepEqual(e, original.state.Todos[0]) }) {
+				t.Fatal("writer lost its original list or todo")
+			}
+			for _, member := range g.Members {
+				if s.Vector[member.Node] != 2 {
+					t.Fatal("unexpected operation count for a roster member")
+				}
+			}
+			origins := continuousOrigins(t, c, s.Vector)
+			for id, op := range original.origins {
+				if !reflect.DeepEqual(origins[id], op) {
+					t.Fatal("original operation history changed")
+				}
+			}
+			return peerDigest(g.ID, g.Version, g.Members, s.Vector, s.Lists, s.Todos, origins)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -123,7 +187,9 @@ func TestS30(t *testing.T) {
 	case "loopback":
 		t.Run("shared", func(t *testing.T) { s30Admin(t, true, false) })
 		t.Run("isolated", func(t *testing.T) { s30Admin(t, true, true) })
-	case "shared", "host-only", "isolated":
+	case "shared", "host-only", "separate", "isolated":
+		// Separate subnets can exercise the same fallback without
+		// providing any evidence about Wi-Fi AP multicast isolation.
 		s30Admin(t, false, *s30Mode != "shared")
 	default:
 		t.Fatal("unknown S30 mode")
@@ -134,6 +200,7 @@ func s30Admin(t *testing.T, local, isolated bool) {
 	run := s30Run{Isolated: isolated, HostOnly: *s30Mode == "host-only", Adapter: os.Getenv("TSDO_S30_PEER_INTERFACE")}
 	if local {
 		loopbackDiscovery(t)
+		run.LoopbackPort = s30Loopback(t, 0)
 		run.Adapter = os.Getenv("TSDO_MDNS_INTERFACE")
 		run.Relay = testrelay.New(t)
 	} else if run.Adapter == "" {
@@ -145,7 +212,7 @@ func s30Admin(t *testing.T, local, isolated bool) {
 	}
 	peer := startTestPeer(t, "S30", local)
 	a := s30Replica(t, run.Relay, "A")
-	before := snapshot(t, a)
+	before := s30Original(t, a)
 	run.Window = s30Open(t, a)
 	watch := s30Watch(t, run.Window)
 	s30Scan(t, a, run.Window)
@@ -168,10 +235,13 @@ func s30Admin(t *testing.T, local, isolated bool) {
 	t.Log("both scans matched the expected windows, only the selected administrator received the first request")
 	peer.send(t, "cancel")
 	proof := peer.receive(t, "withdrawal and fresh browse")
+	if proof == "wrong refusal" {
+		t.Fatal("unobserved window did not return HTTP 409 nearby_closed")
+	}
 	s30Scan(t, a, run.Window)
 	watchC(!isolated)
 	g = nearbyState(t, a)
-	if g.Nearby == nil || g.Nearby.ID != run.Window || g.Version != 1 || !reflect.DeepEqual(snapshot(t, a), before) {
+	if g.Nearby == nil || g.Nearby.ID != run.Window || g.Version != 1 || !reflect.DeepEqual(s30Original(t, a), before) {
 		t.Fatal("window or history changed before approval")
 	}
 	if isolated {
@@ -202,7 +272,7 @@ func s30Admin(t *testing.T, local, isolated bool) {
 		t.Fatal("unexpected admission state")
 	}
 	remote := peer.receive(t, "synchronization and withdrawal")
-	if s30Result(t, a, group.Admin) != remote {
+	if s30Result(t, a, group.Admin, before) != remote {
 		t.Fatal("different rosters, vectors or histories")
 	}
 	s30Scan(t, a)
@@ -223,11 +293,22 @@ func s30Peer(t *testing.T) {
 	if run.HostOnly {
 		t.Cleanup(discovery.LimitS30ToHost())
 	}
-	if local && run.Isolated && discovery.SeparateS30Loopback() != nil {
-		t.Fatal("cannot separate loopback multicast")
+	if local {
+		if run.LoopbackPort == 0 {
+			t.Fatal("missing loopback multicast port")
+		}
+		if run.Isolated {
+			if s30Loopback(t, 0) == run.LoopbackPort {
+				t.Fatal("isolated loopback ports must differ")
+			}
+		} else {
+			s30Loopback(t, run.LoopbackPort)
+		}
+	} else if run.LoopbackPort != 0 {
+		t.Fatal("real networks must use standard multicast")
 	}
 	b, c := s30Replica(t, run.Relay, "B"), s30Replica(t, run.Relay, "C")
-	left, right := snapshot(t, b), snapshot(t, c)
+	left, right := s30Original(t, b), s30Original(t, c)
 	other := s30Open(t, c)
 	watchA, watchC := s30Watch(t, run.Window), s30Watch(t, other)
 	p.send(t, other)
@@ -251,14 +332,18 @@ func s30Peer(t *testing.T) {
 		t.Fatal("cancellation failed")
 	}
 	if waitClosed(t, b).State != group.Independent || waitClosed(t, c).Version != 1 ||
-		!reflect.DeepEqual(left, snapshot(t, b)) || !reflect.DeepEqual(right, snapshot(t, c)) {
+		!reflect.DeepEqual(left, s30Original(t, b)) || !reflect.DeepEqual(right, s30Original(t, c)) {
 		t.Fatal("cancellation changed membership or history")
 	}
 	if run.Isolated {
 		s30Scan(t, b)
 		s30Scan(t, b)
-		if _, err := b.ApplyNearby(run.Window); err == nil || nearbyState(t, b).State != group.Independent || !reflect.DeepEqual(left, snapshot(t, b)) {
-			t.Fatal("unobserved window accepted")
+		if !s30RejectedUnseen(b, run.Window) {
+			p.send(t, "wrong refusal")
+			t.Fatal("missing local refusal of unobserved window")
+		}
+		if g := nearbyState(t, b); g.State != group.Independent || g.Nearby != nil || g.PendingJoin != "" || !reflect.DeepEqual(left, s30Original(t, b)) {
+			t.Fatal("unobserved selection changed membership or history")
 		}
 		p.send(t, "empty")
 		if _, err := b.JoinGroup(p.receive(t, "private invitation")); err != nil {
@@ -268,7 +353,7 @@ func s30Peer(t *testing.T) {
 		s30Scan(t, b, run.Window)
 		v, err := b.ApplyNearby(run.Window)
 		if err != nil || v.Nearby == nil || len(v.Nearby.Code) != 8 || v.Nearby.Request == bv.Nearby.Request ||
-			v.State != group.Independent || !reflect.DeepEqual(left, snapshot(t, b)) {
+			v.State != group.Independent || !reflect.DeepEqual(left, s30Original(t, b)) {
 			t.Fatal("wrong target or history before approval")
 		}
 		w := v.Nearby
@@ -278,12 +363,45 @@ func s30Peer(t *testing.T) {
 		t.Fatal("admission did not finish")
 	}
 	p.send(t, "admission")
-	result := s30Result(t, b, "member")
-	if g := nearbyState(t, c); g.Nearby != nil || g.Version != 1 || len(g.Members) != 1 || !reflect.DeepEqual(right, snapshot(t, c)) {
+	result := s30Result(t, b, "member", left)
+	if g := nearbyState(t, c); g.Nearby != nil || g.Version != 1 || len(g.Members) != 1 || !reflect.DeepEqual(right, s30Original(t, c)) {
 		t.Fatal("unselected administrator changed")
 	}
 	s30Scan(t, b)
 	watchA(!run.Isolated)
 	watchC(true)
 	p.send(t, result)
+}
+
+func TestS30WorkerLifecycle(t *testing.T) { testWorkerLifecycle(t, "S30") }
+
+func TestS30UnseenRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		reason error
+		want   bool
+	}{
+		{http.StatusConflict, group.ErrWindow, true},
+		{http.StatusConflict, group.ErrWindowBusy, false},
+		{http.StatusServiceUnavailable, group.ErrInviteOffline, false},
+		{http.StatusServiceUnavailable, group.ErrWindow, false},
+		{http.StatusAccepted, group.ErrWindow, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var request struct {
+				ID      string
+				Confirm bool
+			}
+			if r.Method != http.MethodPost || r.URL.Path != "/group/nearby/apply" ||
+				json.NewDecoder(r.Body).Decode(&request) != nil || request.ID != "unseen" || !request.Confirm {
+				t.Error("wrong selection request")
+			}
+			http.Error(w, tc.reason.Error(), tc.status)
+		}))
+		got := s30RejectedUnseen(apiclient.New(srv.URL), "unseen")
+		srv.Close()
+		if got != tc.want {
+			t.Errorf("unexpected result for HTTP %d %s", tc.status, tc.reason)
+		}
+	}
 }

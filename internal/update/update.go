@@ -1,330 +1,308 @@
-// Package update installs newer tsdo binaries from GitHub releases.
+// Package update checks candidate metadata before downloading or stopping
+// anything. A metadata check grants no authority for a subsequent install.
 package update
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"fmt"
+	jsonv2 "encoding/json/v2"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime"
-	"strconv"
-	"strings"
+	"slices"
 	"time"
+
+	"tsdo/internal/candidate"
+	"tsdo/internal/i18n"
+	"tsdo/internal/proc"
+	"tsdo/internal/reminder"
 )
 
 type Options struct {
-	Repo       string // owner/repo
-	Current    string // currently running version
-	Variant    string // "full" or "lite"
-	Tag        string // target release tag, "" = latest
-	Force      bool
-	CheckOnly  bool
-	Dest       string // executable to replace; "" = os.Executable()
-	BeforeSwap func() error
-	Logf       func(string, ...any)
+	executable               os.FileInfo
+	Repo                     string // built-in fallback
+	Source                   string // explicit repository override
+	Current, Tag, Dest       string
+	Force, CheckOnly         bool
+	StateDir, Base, Original string
+	Resume, Adopt, Refetch   bool
+	ConfirmAdoption          func() bool
+	ChangeSource             func(old, next string) bool
+	BeforeSwap               func() error
+	Logf                     func(string, ...any)
 }
 
 type Result struct {
-	Tag       string
-	Asset     string
-	Available bool
-	Installed bool
+	Tag, Asset, Repo                     string
+	Direction                            int
+	Known, Available, Managed, Installed bool
+	CleanupOnly                          bool
 }
 
 type release struct {
-	Tag    string `json:"tag_name"`
-	Assets []struct {
+	Tag        string `json:"tag_name"`
+	Draft      *bool  `json:"draft"`
+	Prerelease *bool  `json:"prerelease"`
+	Assets     []struct {
 		Name string `json:"name"`
 		URL  string `json:"browser_download_url"`
 	} `json:"assets"`
 }
 
-var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+func problem(k string) error  { return errors.New(i18n.T("cli.update." + k)) }
+func AssetName() string       { return candidate.AssetName() }
+func Compare(a, b string) int { return candidate.Compare(a, b) }
 
-// Run checks GitHub for a release and optionally replaces the running binary.
-func Run(ctx context.Context, opt Options) (Result, error) {
-	var res Result
-	if !repoPattern.MatchString(opt.Repo) {
-		return res, fmt.Errorf("invalid GitHub repo %q (want owner/repo); set TSDO_UPDATE_REPO or build with -ldflags", opt.Repo)
-	}
-	rel, err := getRelease(ctx, opt.Repo, opt.Tag)
+func get(ctx context.Context, url string, limit int64, metadata bool) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return res, err
+		return nil, problem("fetch")
 	}
-	res.Tag = rel.Tag
-	asset := AssetName(opt.Variant)
-	res.Asset = asset
-	url := assetURL(rel, asset)
-	if url == "" {
-		names := make([]string, 0, len(rel.Assets))
-		for _, a := range rel.Assets {
-			names = append(names, a.Name)
+	client := http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if metadata || len(via) > 4 || r.URL.Scheme != "https" {
+			return http.ErrUseLastResponse
 		}
-		return res, fmt.Errorf("release %s has no asset %q (available: %s)", rel.Tag, asset, strings.Join(names, ", "))
+		return nil
+	}}
+	if metadata {
+		req.Header.Set("Accept", "application/vnd.github+json")
+		client.Timeout = 30 * time.Second
 	}
-
-	cmp := Compare(rel.Tag, opt.Current)
-	res.Available = cmp > 0 || opt.Force
-	if opt.CheckOnly {
-		return res, nil
-	}
-	if !res.Available {
-		return res, nil
-	}
-
-	dest := opt.Dest
-	if dest == "" {
-		dest, err = os.Executable()
-		if err != nil {
-			return res, err
-		}
-	}
-	logf := opt.Logf
-	if logf == nil {
-		logf = func(string, ...any) {}
-	}
-
-	logf("downloading %s …", asset)
-	client := &http.Client{Timeout: 5 * time.Minute}
-	tmp, err := download(ctx, client, url, filepath.Dir(dest))
+	req.Header.Set("User-Agent", "tsdo-updater")
+	resp, err := client.Do(req)
 	if err != nil {
-		return res, err
+		return nil, problem("fetch")
 	}
-	defer os.Remove(tmp)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, problem("fetch")
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(b)) > limit || len(b) == 0 {
+		return nil, problem("fetch")
+	}
+	return b, nil
+}
 
-	if sumURL := assetURL(rel, "checksums.txt"); sumURL != "" {
-		if err := verify(ctx, client, sumURL, tmp, asset, logf); err != nil {
-			return res, err
-		}
-	} else {
-		logf("warning: release has no checksums.txt; skipping checksum verification")
-	}
-
-	if opt.BeforeSwap != nil {
-		if err := opt.BeforeSwap(); err != nil {
-			return res, fmt.Errorf("stop server before update: %w", err)
-		}
-	}
-	if err := installBinary(dest, tmp); err != nil {
-		return res, err
-	}
-	res.Installed = true
-	return res, nil
+func assetBase(repo, tag string) string {
+	return "https://github.com/" + repo + "/releases/download/" + tag + "/"
 }
 
 func getRelease(ctx context.Context, repo, tag string) (release, error) {
 	var rel release
 	path := "latest"
-	if tag != "" {
-		if !regexp.MustCompile(`^[\w.+-]+$`).MatchString(tag) {
-			return rel, fmt.Errorf("invalid release tag %q", tag)
-		}
+	pinned := tag != "" && tag != "latest"
+	if !candidate.Repository(repo) || pinned && !candidate.Target(tag) {
+		return rel, problem("selection")
+	}
+	if pinned {
 		path = "tags/" + tag
 	}
-	url := "https://api.github.com/repos/" + repo + "/releases/" + path
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	data, err := get(ctx, "https://api.github.com/repos/"+repo+"/releases/"+path, 4<<20, true)
 	if err != nil {
 		return rel, err
 	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "tsdo-updater")
-	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
-	if err != nil {
-		return rel, err
+	if jsonv2.Unmarshal(data, &rel) != nil || !candidate.Target(rel.Tag) ||
+		rel.Draft == nil || *rel.Draft || rel.Prerelease == nil || *rel.Prerelease != candidate.RC(rel.Tag) ||
+		pinned && rel.Tag != tag || !pinned && *rel.Prerelease {
+		return rel, problem("metadata")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return rel, fmt.Errorf("GitHub %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	expected := candidate.Files()
+	if len(rel.Assets) != len(expected) {
+		return rel, problem("assets")
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&rel); err != nil {
-		return rel, fmt.Errorf("parse release: %w", err)
-	}
-	if rel.Tag == "" {
-		return rel, fmt.Errorf("release has no tag name")
+	for _, a := range rel.Assets {
+		i := slices.Index(expected, a.Name)
+		if i < 0 || a.URL != assetBase(repo, rel.Tag)+a.Name {
+			return rel, problem("assets")
+		}
+		expected = slices.Delete(expected, i, i+1)
 	}
 	return rel, nil
 }
 
-func assetURL(rel release, name string) string {
-	for _, a := range rel.Assets {
-		if a.Name == name {
-			return a.URL
+// Run binds an explicit tag exactly. A force request grants no authority
+// to change repository, install an unknown version or downgrade by default.
+func Run(ctx context.Context, opt Options) (Result, error) {
+	res := Result{Asset: AssetName(), Repo: opt.Repo}
+	if !slices.Contains(candidate.Programs, res.Asset) {
+		return res, problem("assets")
+	}
+	if opt.Dest == "" {
+		path, err := RunningPath()
+		if err != nil {
+			return res, problem("manual")
 		}
+		opt.Dest = path
 	}
-	return ""
-}
-
-// AssetName returns the release asset for this platform and build variant.
-func AssetName(variant string) string {
-	goos, goarch := runtime.GOOS, runtime.GOARCH
-	if goos == "darwin" {
-		goos = "macos"
-	}
-	if goarch == "amd64" {
-		goarch = "x86_64"
-	}
-	name := "tsdo-" + goos + "-" + goarch
-	if variant == "lite" {
-		name += "-lite"
-	}
-	if goos == "windows" {
-		name += ".exe"
-	}
-	return name
-}
-
-func download(ctx context.Context, client *http.Client, url, dir string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	dest, err := filepath.Abs(opt.Dest)
 	if err != nil {
-		return "", err
+		return res, problem("manual")
 	}
-	req.Header.Set("User-Agent", "tsdo-updater")
-	resp, err := client.Do(req)
+	opt.Dest = dest
+	opt.executable, err = os.Lstat(dest)
+	if err != nil || !opt.executable.Mode().IsRegular() {
+		return res, problem("manual")
+	}
+	r, managed, err := readInstallation(dest)
 	if err != nil {
-		return "", err
+		return res, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download %s: %s", url, resp.Status)
-	}
-	f, err := os.CreateTemp(dir, ".tsdo-update-*")
-	if err != nil {
-		return "", err
-	}
-	path := f.Name()
-	if _, err := io.Copy(f, io.LimitReader(resp.Body, 512<<20)); err != nil {
-		f.Close()
-		os.Remove(path)
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(path)
-		return "", err
-	}
-	return path, nil
-}
-
-func verify(ctx context.Context, client *http.Client, sumURL, path, asset string, logf func(string, ...any)) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sumURL, nil)
-	if err != nil {
-		return err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		logf("warning: checksums.txt unavailable (%s); skipping verification", resp.Status)
-		return nil
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	want := ""
-	for _, line := range strings.Split(string(data), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.TrimPrefix(fields[1], "*") == asset {
-			want = strings.ToLower(fields[0])
-			break
+	res.Managed = managed
+	if opt.Resume {
+		if !managed || opt.Refetch && opt.Original != "" || opt.CheckOnly || opt.Force || opt.Adopt || opt.Tag != "" || (r.Pending == nil && r.Cleanup == "") {
+			return res, problem("selection")
 		}
-	}
-	if want == "" {
-		logf("warning: %s not listed in checksums.txt; skipping verification", asset)
-		return nil
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return err
-	}
-	got := hex.EncodeToString(h.Sum(nil))
-	if got != want {
-		return fmt.Errorf("checksum mismatch for %s: want %s, got %s", asset, want, got)
-	}
-	logf("checksum ok (%s)", got[:16])
-	return nil
-}
-
-func installBinary(dest, tmp string) error {
-	info, err := os.Stat(dest)
-	if err == nil {
-		if err := os.Chmod(tmp, info.Mode().Perm()|0o111); err != nil {
-			return err
+		start, err := r.lock(true, true)
+		if err != nil {
+			return res, err
 		}
-	} else if err := os.Chmod(tmp, 0o755); err != nil {
-		return err
-	}
-	return swapBinary(dest, tmp)
-}
-
-// Compare compares two version strings (with optional leading "v" and a
-// numeric core such as "1.2.3" plus an optional suffix). It returns >0 when a
-// is newer than b.
-func Compare(a, b string) int {
-	pa, pb := parseVersion(a), parseVersion(b)
-	n := len(pa)
-	if len(pb) > n {
-		n = len(pb)
-	}
-	for i := 0; i < n; i++ {
-		var x, y versionPart
-		if i < len(pa) {
-			x = pa[i]
+		defer start.Close()
+		if !r.unchanged() {
+			return res, problem("record")
 		}
-		if i < len(pb) {
-			y = pb[i]
-		}
-		if x.num != y.num {
-			if x.num < y.num {
-				return -1
+		if r.Pending == nil {
+			res.Repo, res.Tag = r.Current.Repo, r.Current.Program.Tag
+			res.CleanupOnly = true
+			err = r.cleanup()
+		} else {
+			res.Repo, res.Tag = r.Pending.Next.Repo, r.Pending.Next.Program.Tag
+			if opt.Logf != nil {
+				opt.Logf("%s", i18n.T("cli.update.source", res.Repo))
 			}
-			return 1
+			selected, err := proc.BindReplacement(ctx, opt.StateDir, opt.Base)
+			if err != nil {
+				return res, err
+			}
+			if !selected.Stopped() {
+				return res, problem("locked")
+			}
+			if err = r.finish(ctx, opt, selected); err != nil {
+				return res, err
+			}
 		}
-		if x.suffix == y.suffix {
-			continue
+		res.Installed = err == nil
+		return res, err
+	}
+	if opt.Refetch || opt.Original != "" || opt.Adopt && (managed || opt.CheckOnly) || opt.Source != "" && !candidate.Repository(opt.Source) {
+		return res, problem("selection")
+	}
+	if managed {
+		if r.Pending != nil || r.Cleanup != "" {
+			return res, problem("interrupted")
 		}
-		if x.suffix == "" {
-			return 1 // release > prerelease
+		b, err := program(dest)
+		if err != nil || !r.Current.verify(b) || r.Current.Program.Tag != opt.Current {
+			return res, problem("record")
 		}
-		if y.suffix == "" {
-			return -1
+		res.Repo = r.Current.Repo
+	}
+	if opt.Source != "" {
+		if managed && opt.Source != res.Repo && (opt.ChangeSource == nil || !opt.ChangeSource(res.Repo, opt.Source) || !r.unchanged()) {
+			return res, problem("changed")
 		}
-		if c := strings.Compare(x.suffix, y.suffix); c != 0 {
-			return c
+		res.Repo = opt.Source
+	}
+	if !candidate.Repository(res.Repo) {
+		return res, problem("selection")
+	}
+	if opt.Logf != nil {
+		opt.Logf("%s", i18n.T("cli.update.source", res.Repo))
+	}
+	rel, err := getRelease(ctx, res.Repo, opt.Tag)
+	if err != nil {
+		return res, err
+	}
+	res.Tag = rel.Tag
+	res.Known = candidate.Known(opt.Current)
+	if res.Known {
+		res.Direction = Compare(res.Tag, opt.Current)
+		res.Available = res.Direction > 0
+	}
+	if opt.CheckOnly {
+		return res, nil
+	}
+	if !res.Known {
+		return res, problem("manual")
+	}
+	if !res.Available && !(opt.Tag != "" && opt.Tag != "latest" && opt.Force) {
+		return res, problem("pin")
+	}
+	if !managed && !opt.Adopt {
+		return res, problem("manual")
+	}
+	if !filepath.IsAbs(opt.StateDir) || reminder.Overlap(opt.StateDir, dest) || reminder.Overlap(opt.StateDir, dest+".install") {
+		return res, problem("selection")
+	}
+	selected, err := proc.BindReplacement(ctx, opt.StateDir, opt.Base)
+	if err != nil {
+		return res, err
+	}
+	if opt.Adopt {
+		if opt.ConfirmAdoption == nil || !opt.ConfirmAdoption() || !selected.Stopped() {
+			return res, problem("manual")
+		}
+		data, err := program(dest)
+		if err != nil {
+			return res, err
+		}
+		d, err := candidate.Verify(data, opt.Current, res.Asset)
+		if err != nil {
+			return res, problem("capability")
+		}
+		r.Current = installed{res.Repo, candidate.Sum(data), d}
+	}
+	base := assetBase(res.Repo, res.Tag)
+	manifest, err := get(ctx, base+candidate.Checksums, 1<<20, false)
+	if err != nil {
+		return res, err
+	}
+	sums, err := candidate.Manifest(manifest)
+	if err != nil {
+		return res, problem("checksum")
+	}
+	data, err := get(ctx, base+res.Asset, 512<<20, false)
+	if err != nil {
+		return res, err
+	}
+	if candidate.Sum(data) != sums[res.Asset] {
+		return res, problem("checksum")
+	}
+	d, err := candidate.Verify(data, res.Tag, res.Asset)
+	if err != nil || !d.Supports(r.Current.Program.Capabilities) {
+		return res, problem("capability")
+	}
+	p := newTransition(installed{res.Repo, sums[res.Asset], d}, selected, manifest)
+	now, err := proc.BindReplacement(ctx, opt.StateDir, opt.Base)
+	if err != nil || now != selected {
+		return res, problem("changed")
+	}
+	present, err := program(dest)
+	if err != nil || !r.Current.verify(present) || !opt.sameProgram(dest) {
+		return res, problem("record")
+	}
+	if opt.Adopt {
+		r, err = publishInstallation(dest, r.Current, p, data)
+		if err != nil {
+			return res, err
+		}
+		res.Managed = true
+	}
+	start, err := r.lock(true, true)
+	if err != nil {
+		return res, err
+	}
+	defer start.Close()
+	if !opt.Adopt {
+		r, err = r.stage(p, data)
+		if err != nil {
+			return res, err
 		}
 	}
-	return 0
-}
-
-type versionPart struct {
-	num    int64
-	suffix string
-}
-
-func parseVersion(s string) []versionPart {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
-	fields := strings.Split(s, ".")
-	parts := make([]versionPart, 0, len(fields))
-	for _, f := range fields {
-		i := 0
-		for i < len(f) && f[i] >= '0' && f[i] <= '9' {
-			i++
-		}
-		num, _ := strconv.ParseInt(f[:i], 10, 64)
-		parts = append(parts, versionPart{num: num, suffix: f[i:]})
+	if err := r.finish(ctx, opt, selected); err != nil {
+		return res, err
 	}
-	return parts
+	res.Installed = true
+	return res, nil
 }

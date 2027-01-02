@@ -57,7 +57,7 @@ func TestS15(t *testing.T) {
 		t.Fatal("cannot rebuild B")
 	}
 	waitPeerListeners(t, b)
-	p := s15Peer(t)
+	p := startTestPeer(t, "S15", !*s15Remote)
 	setup, err := a.CreateInvitation()
 	if err != nil {
 		t.Fatal("cannot create old group fixture")
@@ -170,3 +170,5 @@ func s15Converged(t *testing.T, c *apiclient.Client, role string) string {
 	t.Fatal("rosters and histories did not converge")
 	return ""
 }
+
+func TestS15WorkerLifecycle(t *testing.T) { testWorkerLifecycle(t, "S15") }

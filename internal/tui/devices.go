@@ -575,6 +575,9 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 			} else if online == 0 && !g.SyncPaused() && !g.SuccessionPending && !g.SuccessionConflict {
 				lines = append(lines, dimStyle.Render(i18n.T("group.waiting")))
 			}
+			if g.CanInvite() {
+				lines = append(lines, dimStyle.Render(i18n.T("group.leaveAdmin")))
+			}
 		} else {
 			if g.PausedAll {
 				lines = append(lines, accentStyle.Render(i18n.T("group.pausedAll")))
@@ -606,6 +609,14 @@ func (d devicePanel) render(width, height int, st apiclient.SyncStatus, nodes ap
 		}
 		if g.CanRemoveAt(d.memberLine) {
 			controls += " · [t] " + i18n.T("transfer.start") + " · [b] " + i18n.T("group.replace") + " · [d] " + i18n.T("group.remove")
+		}
+		if d.memberLine >= 0 && d.memberLine < len(g.Members) {
+			for _, p := range st.Peers {
+				if p.MemberID == g.Members[d.memberLine].ID && p.Online && len(p.Delays) > 0 {
+					lines = append(lines, truncate(p.DelayLines()[0], max(1, width-4)))
+					break
+				}
+			}
 		}
 		lines = append(lines, controls)
 		help = i18n.T("tui.devices.pauseHelp")
@@ -677,6 +688,42 @@ func (d devicePanel) confirmationsView(width, height int) tea.View {
 	}
 	body := panelStyle(width, height-1, true).MaxHeight(height - 1).Render(strings.Join(lines, "\n"))
 	v := tea.NewView(body + "\n" + truncate(i18n.T("tui.ack.help"), width))
+	v.AltScreen = true
+	return v
+}
+
+// A stale roster is useful for inspection. Never reuse an invitation,
+// approval prompt, live peer indicator or action menu after protection.
+func (d devicePanel) offlineView(width, height int, nodes apiclient.Nodes, hint string) tea.View {
+	lines := []string{i18n.T("group.title"), i18n.T("cli.offline")}
+	switch {
+	case d.busy:
+		lines = append(lines, i18n.T("tui.status.loading"))
+	case d.err != nil:
+		lines = append(lines, i18n.T("cli.err.group"))
+	case d.view.State == group.Active:
+		rows := (apiclient.SyncStatus{}).MemberLines(d.view, nodes)
+		room := max(1, height-len(lines)-2)
+		start := max(0, d.memberLine-room+1)
+		for i := start; i < min(len(rows), start+room); i++ {
+			mark := "  "
+			if i == d.memberLine {
+				mark = "› "
+			}
+			lines = append(lines, mark+rows[i])
+		}
+	case d.view.State == group.Independent:
+		lines = append(lines, i18n.T("group.independent"))
+	case d.view.State == group.Removed:
+		lines = append(lines, i18n.T("group.removedState"))
+	default:
+		lines = append(lines, i18n.T("cli.err.group"))
+	}
+	lines = append(lines, i18n.T("tui.devices.scroll"), hint)
+	for i, s := range lines {
+		lines[i] = truncate(s, max(1, width-1))
+	}
+	v := tea.NewView(strings.Join(lines[max(0, len(lines)-max(1, height)):], "\n"))
 	v.AltScreen = true
 	return v
 }

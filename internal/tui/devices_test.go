@@ -2,6 +2,7 @@ package tui
 
 import (
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -403,6 +404,67 @@ func TestRejoinPanel(t *testing.T) {
 				ui = press(view(g), "j")
 				if ui.devices.joining || strings.Contains(ui.View().Content, i18n.T("group.rejoin")) {
 					t.Fatal("rejoin offered after conflict")
+				}
+			}
+		})
+	}
+}
+
+func TestAdministratorExitPanel(t *testing.T) {
+	defer i18n.Init(string(i18n.Current()))
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			i18n.Init(lang)
+			g := group.Status{State: group.Active, Role: group.Admin, ID: strings.Repeat("a", 32), Version: 2,
+				MemberID: "aaaaaaaa", Members: []group.Member{{ID: "aaaaaaaa", Role: group.Admin}, {ID: "bbbbbbbb", Role: "member"}}}
+			ui := app{mode: modeDevices, width: 60, height: 18, devices: devicePanel{view: g, memberLine: 1}}
+			body := ui.View().Content
+			hint := i18n.T("group.leaveAdmin")
+			if hint == "group.leaveAdmin" || !strings.Contains(body, hint) || !strings.Contains(body, "[t]") ||
+				!strings.Contains(body, i18n.T("group.waiting")) || !strings.Contains(body, "bbbbbbbb") ||
+				strings.Contains(body, "[l]") || strings.Contains(body, "[e]") || lipgloss.Width(body) > 60 || lipgloss.Height(body) > 18 {
+				t.Error("offline roster needs transfer guidance without exit controls")
+			}
+			for _, key := range []string{"e", "l"} {
+				m, cmd := ui.handleDeviceKey(key, "")
+				if cmd != nil || m.(app).devices.confirm {
+					t.Fatal("administrator could bypass transfer")
+				}
+			}
+			ui.devices.view.Members = g.Members[:1]
+			ui.devices.memberLine = 0
+			body = ui.View().Content
+			if strings.Contains(body, hint) || !strings.Contains(body, "[e] "+i18n.T("group.end")) {
+				t.Fatal("single administrator cannot end the group")
+			}
+		})
+	}
+}
+
+func TestOrdinaryInvitationWarnings(t *testing.T) {
+	// The warning wraps across bordered rows. Ignore the terminal frame,
+	// colour codes and whitespace, but compare all of the warning text.
+	frame := regexp.MustCompile(`\x1b\[[0-9;]*m|[│[:space:]]`)
+	compact := func(s string) string { return frame.ReplaceAllString(s, "") }
+	defer i18n.Init(string(i18n.Current()))
+	for _, lang := range []string{"en", "zh"} {
+		t.Run(lang, func(t *testing.T) {
+			i18n.Init(lang)
+			g := group.Status{State: group.Active, Role: group.Admin, ID: strings.Repeat("a", 32), MemberID: "aaaaaaaa",
+				Version: 1, Members: []group.Member{{ID: "aaaaaaaa", Role: group.Admin}}}
+			for _, panel := range []devicePanel{
+				{view: g, invitation: "synthetic", note: i18n.T("group.invited")},
+				{view: group.Status{State: group.Independent}, joining: true},
+			} {
+				ui := app{mode: modeDevices, width: 60, height: 18, devices: panel}
+				body := ui.View().Content
+				notice := strings.Index(compact(body), compact(i18n.T("group.mergeWarning")))
+				after := "synthetic"
+				if panel.joining {
+					after = i18n.T("group.invitePrompt")
+				}
+				if notice < 0 || strings.Index(compact(body), compact(after)) <= notice || lipgloss.Width(body) > 60 || lipgloss.Height(body) > 18 {
+					t.Errorf("missing or misplaced merge warning, importing=%t", panel.joining)
 				}
 			}
 		})

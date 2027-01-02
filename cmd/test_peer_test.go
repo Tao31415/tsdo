@@ -1,4 +1,4 @@
-//go:build s15 || s30
+//go:build s15 || s30 || s39
 
 package cmd
 
@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"regexp"
@@ -41,15 +42,28 @@ func (p testPeer) receive(t *testing.T, stage string) string {
 	return s
 }
 
+func peerTimeout(scenario string) time.Duration {
+	switch scenario {
+	case "S15", "S30":
+		return 2 * time.Minute
+	case "S39":
+		// Real network transitions are performed by the operator.
+		return 12 * time.Minute
+	default:
+		panic("unknown test scenario")
+	}
+}
+
 func startTestPeer(t *testing.T, scenario string, local bool) testPeer {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
-	t.Cleanup(cancel)
-	if scenario != "S30" && scenario != "S15" {
-		t.Fatal("unknown peer scenario")
+	timeout := peerTimeout(scenario)
+	if path := os.Getenv("TSDO_" + scenario + "_WORKER"); !local && path != "" {
+		return uploadTestPeer(t, scenario, path)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+30*time.Second)
+	t.Cleanup(cancel)
 	name := strings.ToLower(scenario)
-	args := []string{"-test.run=^Test" + scenario + "$", "-test.timeout=120s", "-" + name + "-worker"}
+	args := []string{"-test.run=^Test" + scenario + "$", "-test.timeout=" + timeout.String(), "-" + name + "-worker"}
 	var cmd *exec.Cmd
 	if local {
 		cmd = exec.CommandContext(ctx, os.Args[0], args...)
@@ -124,4 +138,14 @@ func waitPeerListeners(t *testing.T, c *apiclient.Client) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+func useTestAdapter(t *testing.T, adapter string, local bool) {
+	t.Helper()
+	n, err := net.InterfaceByName(adapter)
+	if err != nil || n.Flags&net.FlagUp == 0 || (n.Flags&net.FlagLoopback != 0) != local ||
+		!local && n.Flags&net.FlagMulticast == 0 {
+		t.Fatal("choose an active multicast adapter of the requested kind")
+	}
+	t.Setenv("TSDO_MDNS_INTERFACE", adapter)
 }

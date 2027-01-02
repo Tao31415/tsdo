@@ -147,16 +147,22 @@ func TestTailcatHandoff(t *testing.T) {
 
 func runAdminCLI(t *testing.T, cfg config.Config, lang, input string, args ...string) string {
 	t.Helper()
+	output, err := executeDeviceCLI(cfg, lang, input, args...)
+	if err != nil {
+		t.Fatal("device command failed")
+	}
+	return output
+}
+
+func executeDeviceCLI(cfg config.Config, lang, input string, args ...string) (string, error) {
 	root := NewRootCmd()
 	var out bytes.Buffer
 	root.SetOut(&out)
 	root.SetErr(&out)
 	root.SetIn(strings.NewReader(input))
 	root.SetArgs(append([]string{"--state-dir", cfg.StateDir, "--local-port", strconv.Itoa(cfg.LocalPort), "--lang", lang, "devices"}, args...))
-	if err := root.Execute(); err != nil {
-		t.Fatal("handoff CLI", err)
-	}
-	return out.String()
+	err := root.Execute()
+	return out.String(), err
 }
 
 func TestHandoffCLI(t *testing.T) {

@@ -1,7 +1,13 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"reflect"
 	"sort"
+	"strings"
 	"sync"
 
 	"tsdo/internal/model"
@@ -38,17 +44,32 @@ func (s *Store) Apply(op model.Op) (created bool) {
 	e, ok := target[op.Target]
 	if !ok {
 		e = model.NewEntity(op.Target, kind)
+		e.Incomplete = kind == model.EntityTodo
 		target[op.Target] = e
 		created = true
 	}
-	fields := op.Fields
-	switch op.Kind {
-	case model.KindTodoDelete, model.KindListDelete:
-		fields = map[string]any{"deleted": true}
-	case model.KindTodoRestore:
-		fields = map[string]any{"deleted": false}
+	applyFields(e, op)
+	return created
+}
+
+// Project applies exactly the same merge rules to a detached entity, so
+// we can bind its post-write version before the durable append.
+func Project(current *model.Entity, op model.Op) *model.Entity {
+	var e *model.Entity
+	if current == nil {
+		e = model.NewEntity(op.Target, op.EntityKind())
+	} else {
+		e = current.Clone()
 	}
-	for k, v := range fields {
+	applyFields(e, op)
+	return e
+}
+
+func applyFields(e *model.Entity, op model.Op) {
+	if op.Kind == model.KindTodoCreate {
+		e.Incomplete = false
+	}
+	for k, v := range op.EffectiveFields() {
 		nv := model.NormalizeField(k, v)
 		if cur, exists := e.FieldHLC[k]; exists && !cur.Less(op.HLC) {
 			continue
@@ -56,7 +77,10 @@ func (s *Store) Apply(op model.Op) (created bool) {
 		e.Fields[k] = nv
 		e.FieldHLC[k] = op.HLC
 	}
-	return created
+	// Keep this on the entity itself. A reader must never stamp fields from
+	// one snapshot with a version fetched after a concurrent write.
+	e.EntityVersion, _ = entityVersion(e)
+
 }
 
 func (s *Store) GetList(id string) *model.Entity {
@@ -68,10 +92,51 @@ func (s *Store) GetList(id string) *model.Entity {
 	return nil
 }
 
+// todoViewLocked copies both sides of the association under the same lock.
+func (s *Store) todoViewLocked(e *model.Entity) *model.Entity {
+	out := e.Clone()
+	out.Incomplete = e.Incomplete || strings.TrimSpace(e.Str("title")) == ""
+	id := e.Str("list_id")
+	list := s.lists[id]
+	switch {
+	case id == "":
+		out.Assignment = "empty"
+	case list == nil:
+		out.Assignment = "missing"
+	case list.Bool("deleted"):
+		out.Assignment = "deleted"
+	default:
+		out.Assignment = "active"
+		out.ListVersion = list.EntityVersion
+	}
+	return out
+}
+
 func (s *Store) GetTodo(id string) *model.Entity {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if e, ok := s.todos[id]; ok && !e.Bool("deleted") {
+		return s.todoViewLocked(e)
+	}
+	return nil
+}
+
+// GetTodoAny returns a todo including a deleted tombstone. Restore and
+// recovery flows need the tombstone's entity version for optimistic locking.
+func (s *Store) GetTodoAny(id string) *model.Entity {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if e, ok := s.todos[id]; ok {
+		return s.todoViewLocked(e)
+	}
+	return nil
+}
+
+// GetListAny returns a list including a deleted tombstone.
+func (s *Store) GetListAny(id string) *model.Entity {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if e, ok := s.lists[id]; ok {
 		return e.Clone()
 	}
 	return nil
@@ -105,7 +170,7 @@ func (s *Store) Todos(listID string, includeDone bool) []*model.Entity {
 		if !includeDone && e.Bool("done") {
 			continue
 		}
-		out = append(out, e.Clone())
+		out = append(out, s.todoViewLocked(e))
 	}
 	sort.Slice(out, lessTodoFn(out))
 	return out
@@ -123,7 +188,7 @@ func (s *Store) Snapshot() ([]*model.Entity, []*model.Entity) {
 	todos := make([]*model.Entity, 0, len(s.todos))
 	for _, e := range s.todos {
 		if !e.Bool("deleted") {
-			todos = append(todos, e.Clone())
+			todos = append(todos, s.todoViewLocked(e))
 		}
 	}
 	sort.Slice(lists, lessListFn(lists))
@@ -192,4 +257,72 @@ func lessTodoFn(items []*model.Entity) func(i, j int) bool {
 		// Replicas can create several todos within one timestamp tick.
 		return a.ID < b.ID
 	}
+}
+
+// EntityVersion returns a stable opaque version of the complete materialized
+// entity, including field HLCs and deletion state. It is independent of the
+// submission-control version and is safe to compare across replays.
+func (s *Store) EntityVersion(kind, id string) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var entities map[string]*model.Entity
+	switch kind {
+	case model.EntityList:
+		entities = s.lists
+	case model.EntityTodo:
+		entities = s.todos
+	default:
+		return "", fmt.Errorf("unknown entity kind %q", kind)
+	}
+	e, ok := entities[id]
+	if !ok {
+		return "", fmt.Errorf("%s %q not found", kind, id)
+	}
+	if e.EntityVersion == "" {
+		return "", fmt.Errorf("cannot encode entity version")
+	}
+	return e.EntityVersion, nil
+}
+
+// ChangedFields omits equal fields from mixed patches as well. A change
+// to one field must not stamp an unrelated field with a fresh HLC.
+func ChangedFields(e *model.Entity, fields map[string]any) map[string]any {
+	out := make(map[string]any, len(fields))
+	for k, v := range fields {
+		if e != nil {
+			if cur, ok := e.Fields[k]; ok && reflect.DeepEqual(cur, model.NormalizeField(k, v)) {
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func entityVersion(e *model.Entity) (string, error) {
+	payload := struct {
+		ID       string               `json:"id"`
+		Kind     string               `json:"kind"`
+		Fields   map[string]any       `json:"fields"`
+		FieldHLC map[string]model.HLC `json:"field_hlc"`
+		Deleted  bool                 `json:"deleted"`
+	}{ID: e.ID, Kind: e.Kind, Fields: e.Fields, FieldHLC: e.FieldHLC, Deleted: e.Bool("deleted")}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return "ev1-" + hex.EncodeToString(sum[:]), nil
+}
+
+func (s *Store) DeletedTodos() []*model.Entity {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*model.Entity
+	for _, e := range s.todos {
+		if e.Bool("deleted") {
+			out = append(out, s.todoViewLocked(e))
+		}
+	}
+	return out
 }

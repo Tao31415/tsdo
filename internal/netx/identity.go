@@ -112,7 +112,7 @@ func (n *TailcatNet) rotateIdentity() error {
 	if d != nil {
 		d.Pair, d.Verify, d.Sync = newServiceKey(), newServiceKey(), newServiceKey()
 		d.Clients = make(map[string]clientKeys)
-		if err := d.save(n.cfg.StateDir); err != nil {
+		if err := n.cfg.saveIdentity(d); err != nil {
 			return err
 		}
 	}
@@ -139,13 +139,25 @@ func loadIdentity(ctx context.Context, cfg TailcatConfig) (*diskState, error) {
 		return nil, group.ErrInviteOffline
 	}
 	d = &diskState{Format: 1, Port: uint16(cfg.SyncPort), Region: ci.Region[0], Pair: newServiceKey(), Verify: newServiceKey(), Sync: newServiceKey(), Clients: map[string]clientKeys{}}
-	if !d.valid() || d.save(cfg.StateDir) != nil {
+	if !d.valid() || cfg.saveIdentity(d) != nil {
 		return nil, errIdentity
 	}
 	return d, nil
 }
 
-func (d *diskState) save(dir string) error {
+func (cfg TailcatConfig) saveIdentity(d *diskState) error {
+	release, err := cfg.Groups.ReserveWrite()
+	if err != nil {
+		return errIdentity
+	}
+	return d.saveGuarded(cfg.StateDir, release)
+}
+
+func (d *diskState) save(dir string) error { return d.saveGuarded(dir, func(bool) {}) }
+
+func (d *diskState) saveGuarded(dir string, release func(bool)) (ret error) {
+	published := false
+	defer func() { release(published && ret != nil) }()
 	data, err := json.Marshal(d)
 	if err != nil || len(data) > 1<<20 {
 		return errIdentity
@@ -165,7 +177,9 @@ func (d *diskState) save(dir string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err = os.Rename(f.Name(), filepath.Join(dir, keyFile)); err != nil || runtime.GOOS == "windows" {
+	err = os.Rename(f.Name(), filepath.Join(dir, keyFile))
+	published = err == nil
+	if err != nil || runtime.GOOS == "windows" {
 		return err
 	}
 	parent, err := os.Open(dir)

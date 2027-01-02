@@ -1,4 +1,4 @@
-//go:build s15
+//go:build s15 || s30 || s39
 
 package cmd
 
@@ -8,6 +8,7 @@ import (
 	"debug/buildinfo"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -21,11 +22,13 @@ import (
 
 // The remote shell owns the temporary directory for the lifetime of the
 // worker. No second login is needed to verify the upload or remove it.
-// Arguments are a byte count and a hex digest, never a path or an invitation.
-const s15Stage = `set -eu
+// All arguments are internal: a byte count, a hex digest, a fixed scenario
+// and its timeout. No paths or invitations come from the shell command.
+const peerStage = `set -eu
 umask 077
-dir=$(mktemp -d /tmp/tsdo-s15.XXXXXXXX)
-bin="$dir/s15.test"
+name="s${3#S}"
+dir=$(mktemp -d "/tmp/tsdo-$name.XXXXXXXX")
+bin="$dir/$name.test"
 cleanup() {
     rm -f "$bin" && rmdir "$dir" && test ! -e "$dir" || exit 1
 }
@@ -37,17 +40,19 @@ sum=$(sha256sum < "$bin")
 test "${sum%% *}" = "$2"
 chmod 700 "$bin"
 echo "\"${sum%% *}\""
-"$bin" "-test.run=^TestS15$" -test.timeout=120s -s15-worker
+"$bin" "-test.run=^Test$3$" "-test.timeout=$4" "-$name-worker"
 `
 
-var s15Dir = regexp.MustCompile(`^/tmp/tsdo-s15\.[A-Za-z0-9]{8}$`)
+func workerDir(scenario, dir string) bool {
+	return regexp.MustCompile(`^/tmp/tsdo-` + strings.ToLower(scenario) + `\.[A-Za-z0-9]{8}$`).MatchString(dir)
+}
 
-func s15Command(size int64, digest string) string {
-	return "sh -c '" + s15Stage + "' s15 " + strconv.FormatInt(size, 10) + " " + digest
+func workerCommand(scenario string, size int64, digest string) string {
+	return "sh -c '" + peerStage + "' worker " + strconv.FormatInt(size, 10) + " " + digest + " " + scenario + " " + peerTimeout(scenario).String()
 }
 
 // Reject a misconfigured path before sending any bytes to the peer.
-func s15LinuxWorker(f *os.File) bool {
+func linuxWorker(f *os.File, scenario string) bool {
 	info, err := buildinfo.Read(f)
 	if err != nil || info.Path != "tsdo/cmd.test" {
 		return false
@@ -57,16 +62,12 @@ func s15LinuxWorker(f *os.File) bool {
 		settings[setting.Key] = setting.Value
 	}
 	tags := strings.Fields(strings.ReplaceAll(settings["-tags"], ",", " "))
-	return settings["GOOS"] == "linux" && settings["GOARCH"] == "amd64" && slices.Contains(tags, "s15")
+	return settings["GOOS"] == "linux" && settings["GOARCH"] == "amd64" && slices.Contains(tags, strings.ToLower(scenario))
 }
 
-func s15Peer(t *testing.T) testPeer {
+func uploadTestPeer(t *testing.T, scenario, path string) testPeer {
 	t.Helper()
-	path := os.Getenv("TSDO_S15_WORKER")
-	if !*s15Remote || path == "" {
-		return startTestPeer(t, "S15", !*s15Remote)
-	}
-	if os.Getenv("TSDO_S15_BIN") != "" {
+	if os.Getenv("TSDO_"+scenario+"_BIN") != "" {
 		t.Fatal("choose either a local Linux worker or a preinstalled test binary")
 	}
 	f, err := os.Open(path)
@@ -74,8 +75,8 @@ func s15Peer(t *testing.T) testPeer {
 		t.Fatal("cannot open the local Linux worker")
 	}
 	defer f.Close()
-	if !s15LinuxWorker(f) {
-		t.Fatal("expected an s15 test binary for Linux amd64")
+	if !linuxWorker(f, scenario) {
+		t.Fatal("expected the matching cmd test binary for Linux amd64")
 	}
 	h := sha256.New()
 	size, err := io.Copy(h, f)
@@ -83,15 +84,15 @@ func s15Peer(t *testing.T) testPeer {
 		t.Fatal("cannot hash the local Linux worker")
 	}
 	digest := hex.EncodeToString(h.Sum(nil))
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), peerTimeout(scenario)+time.Minute)
 	t.Cleanup(cancel)
 	// ConnectTimeout alone does not bound a server-side identity check.
 	ready := time.AfterFunc(25*time.Second, cancel)
 	defer ready.Stop()
-	cmd := testPeerSSH(t, ctx, "S15", s15Command(size, digest))
+	cmd := testPeerSSH(t, ctx, scenario, workerCommand(scenario, size, digest))
 	p, stdin := runTestPeer(t, cmd)
 	dir := p.receive(t, "trusted SSH login and worker preparation")
-	if !ready.Stop() || !s15Dir.MatchString(dir) {
+	if !ready.Stop() || !workerDir(scenario, dir) {
 		t.Fatal("unexpected worker directory or login timeout")
 	}
 	t.Logf("temporary worker directory %s", dir)
@@ -109,20 +110,21 @@ func s15Peer(t *testing.T) testPeer {
 
 // Exercise the exact remote command with a synthetic worker and no SSH.
 // A truncated upload must never execute, even if its prefix is executable.
-func TestS15WorkerLifecycle(t *testing.T) {
+func testWorkerLifecycle(t *testing.T, scenario string) {
+	t.Helper()
 	for _, tool := range []string{"sh", "head", "sha256sum", "mktemp"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip("requires POSIX shell and Linux worker tools")
 		}
 	}
-	const worker = `#!/bin/sh
-test "$1" = "-test.run=^TestS15$" && test "$3" = "-s15-worker" || exit 2
+	worker := fmt.Sprintf(`#!/bin/sh
+test "$1" = "-test.run=^Test%s$" && test "$2" = "-test.timeout=%s" && test "$3" = "-%s-worker" || exit 2
 read -r control
 echo "$control"
 test "$control" = "\"ok\""
-`
+`, scenario, peerTimeout(scenario), strings.ToLower(scenario))
 	sum := sha256.Sum256([]byte(worker))
-	cmdline := s15Command(int64(len(worker)), hex.EncodeToString(sum[:]))
+	cmdline := workerCommand(scenario, int64(len(worker)), hex.EncodeToString(sum[:]))
 	for _, tc := range []struct {
 		name, image, control string
 	}{
@@ -151,7 +153,7 @@ test "$control" = "\"ok\""
 			}()
 			peer := testPeer{json.NewDecoder(stdout), json.NewEncoder(stdin)}
 			dir := peer.receive(t, "worker directory")
-			if !s15Dir.MatchString(dir) {
+			if !workerDir(scenario, dir) {
 				t.Fatal("unexpected worker directory")
 			}
 			t.Cleanup(func() {

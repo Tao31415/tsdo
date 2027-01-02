@@ -2,7 +2,9 @@ package sync
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"tsdo/internal/opstore"
 
 	"tsdo/internal/netx"
 )
@@ -16,13 +18,23 @@ func (e *Engine) HandlePull(w http.ResponseWriter, r *http.Request) {
 	if !e.allow(w, p, req.Node) || !e.checkHistory(w, p, e.diverged(req.Vector, req.Prefixes)) {
 		return
 	}
-	ops, truncated := e.core.Log.OpsSince(req.Vector, maxOpsPerRound)
-	vc := e.core.Vector()
-	e.contact(p, nil)
-	writeBody(w, PullResponse{
+	if !e.readable(w, r) {
+		return
+	}
+	ops, truncated, vc := e.core.Log.BatchSince(req.Vector, maxOpsPerRound)
+	reply := PullResponse{
 		Node: e.core.NodeID(), Vector: vc, Prefixes: e.core.Log.Prefixes(vc),
 		Ops: ops, Truncated: truncated,
-	})
+	}
+	if fitPull(&reply) != nil {
+		tooLarge(w)
+		return
+	}
+	if !e.readable(w, r) {
+		return
+	}
+	e.contact(p, nil)
+	writeBody(w, reply)
 }
 
 func (e *Engine) HandlePush(w http.ResponseWriter, r *http.Request) {
@@ -34,9 +46,17 @@ func (e *Engine) HandlePush(w http.ResponseWriter, r *http.Request) {
 	if !e.allow(w, p, req.Node) || !e.checkHistory(w, p, e.diverged(beforeBatch(req.Ops), req.Prefixes)) {
 		return
 	}
+	if len(req.Ops) > maxOpsPerRound {
+		tooLarge(w)
+		return
+	}
 	res, ok := e.merge(r.Context(), p, req.Ops)
 	if !ok {
 		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if res.Protected {
+		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	if res.Conflict {
@@ -61,13 +81,28 @@ func (e *Engine) HandleRange(w http.ResponseWriter, r *http.Request) {
 	if !e.checkHistory(w, p, e.blocked(p)) {
 		return
 	}
+	if !opstore.ValidNode(req.Node) || req.From == 0 || req.To < req.From {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if !e.readable(w, r) {
+		return
+	}
 	ops := e.core.Log.Range(req.Node, req.From, req.To, maxOpsPerRound)
-	e.contact(p, nil)
-	writeBody(w, RangeResponse{
+	reply := RangeResponse{
 		Node:   e.core.NodeID(),
 		Vector: e.core.Vector(),
 		Ops:    ops,
-	})
+	}
+	if fitRange(&reply) != nil {
+		tooLarge(w)
+		return
+	}
+	if !e.readable(w, r) {
+		return
+	}
+	e.contact(p, nil)
+	writeBody(w, reply)
 }
 
 // Only the authenticated direct sender must match. Operation origins and
@@ -91,15 +126,32 @@ func (e *Engine) checkHistory(w http.ResponseWriter, p netx.Peer, conflict bool)
 
 func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
 	defer r.Body.Close()
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(v); err != nil {
-		http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMessageBytes))
+	if err != nil || json.Unmarshal(raw, v) != nil {
+		w.WriteHeader(http.StatusBadRequest)
 		return false
 	}
-	// A pause may have interrupted an in-flight request body.
 	return r.Context().Err() == nil
 }
 
+func (e *Engine) readable(w http.ResponseWriter, r *http.Request) bool {
+	if r.Context().Err() != nil || e.core.CheckScope() != nil || e.core.Log.Protected() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return false
+	}
+	return true
+}
+
+func tooLarge(w http.ResponseWriter) {
+	http.Error(w, "sync_batch_too_large", http.StatusRequestEntityTooLarge)
+}
+
 func writeBody(w http.ResponseWriter, v any) {
+	data, err := json.Marshal(v)
+	if err != nil || len(data) > maxMessageBytes {
+		tooLarge(w)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(v)
+	w.Write(data)
 }

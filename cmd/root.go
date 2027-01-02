@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -19,7 +21,24 @@ var (
 	flagLang      string
 )
 
+type selectionValue interface {
+	String() string
+	Type() string
+	Set(string) error
+}
+
+type selectionFlag struct {
+	selectionValue
+	count int
+}
+
+func (s *selectionFlag) Set(v string) error {
+	s.count++
+	return s.selectionValue.Set(v)
+}
+
 func NewRootCmd() *cobra.Command {
+	var dir, port selectionFlag
 	root := &cobra.Command{
 		Use:   "tsdo",
 		Short: "local-first todo list",
@@ -29,6 +48,15 @@ func NewRootCmd() *cobra.Command {
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			i18n.Init(resolveConfig().Lang)
+			strict := cmd.Name() == "upgrade-format" || cmd.Parent() != nil && cmd.Parent().Name() == "maintenance"
+			if strict && (dir.count != 1 || port.count != 1) {
+				return errors.New(i18n.T("cli.maintenance.select"))
+			}
+			if strict || cmd.Name() == "update" || cmd.Name() == "uninstall" {
+				if dir.count > 1 || port.count > 1 || dir.count == 1 && strings.TrimSpace(flagStateDir) == "" || port.count == 1 && (flagLocalPort < 1 || flagLocalPort > 65535) {
+					return errors.New(i18n.T("cli.err.replica"))
+				}
+			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -44,10 +72,16 @@ func NewRootCmd() *cobra.Command {
 	pf.BoolVarP(&flagVerbose, "verbose", "v", false, "verbose logging")
 	pf.StringVar(&flagLang, "lang", "", "output language: en or zh (default: detected from locale)")
 
+	for name, counter := range map[string]*selectionFlag{"state-dir": &dir, "local-port": &port} {
+		flag := pf.Lookup(name)
+		counter.selectionValue = flag.Value
+		flag.Value = counter
+	}
 	root.AddCommand(
 		newServerCmd(),
 		newDevicesCmd(),
 		newOriginsCmd(),
+		newSubmissionsCmd(), newPendingCmd(), newDeletedCmd(), newShowCmd(),
 		newAddCmd(),
 		newLsCmd(),
 		newDoneCmd(),
@@ -59,11 +93,11 @@ func NewRootCmd() *cobra.Command {
 		newWebCmd(),
 		newStatusCmd(),
 		newSyncCmd(),
-		newDoctorCmd(),
+		newDoctorCmd(), newMaintenanceCmd(), newUpgradeCmd(),
 		newVersionCmd(),
 		newInfoCmd(),
 		newStopCmd(),
-		newUpdateCmd(),
+		newUpdateCmd(), newRegisterCmd(),
 		newUninstallCmd(),
 	)
 	return root

@@ -39,3 +39,10 @@ func tryLock(f *os.File, exclusive bool) error {
 }
 
 const connectionRefused = windows.WSAECONNREFUSED
+
+// Junctions and other reparse points can redirect traversal even when the
+// directory bit is set.
+func localEntry(_ os.FileInfo, entry os.FileInfo) bool {
+	data, ok := entry.Sys().(*syscall.Win32FileAttributeData)
+	return ok && data.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0
+}

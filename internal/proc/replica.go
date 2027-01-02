@@ -7,12 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"tsdo/internal/control"
+	"tsdo/internal/core"
 	"tsdo/internal/i18n"
+	"tsdo/internal/persist"
 )
 
 // A lock lasts until the state writer has finished shutting down. The file
@@ -54,6 +59,34 @@ func openLock(dir string, create bool) (*os.File, error) {
 // servers started with different ports. IDs are non-secret routing labels,
 // unrelated to node IDs, invitations or group credentials.
 func Acquire(dir string) (*Lease, error) {
+	if core.MaintenanceBlocked(dir) {
+		return nil, core.ErrMaintenance
+	}
+	l, err := reserve(dir)
+	if err != nil {
+		return nil, err
+	}
+	if core.MaintenanceBlocked(dir) {
+		l.Close()
+		return nil, core.ErrMaintenance
+	}
+	f := l.file
+	var id [16]byte
+	rand.Read(id[:])
+	l.ID = hex.EncodeToString(id[:])
+	if err = f.Truncate(0); err == nil {
+		_, err = f.WriteString(l.ID)
+	}
+	if err != nil {
+		l.Close()
+		return nil, err
+	}
+	return l, nil
+}
+
+// Maintenance and removal need exclusion without assigning a new running
+// instance or overwriting the last service ID.
+func reserve(dir string) (*Lease, error) {
 	f, err := openLock(dir, true)
 	if err != nil {
 		return nil, err
@@ -66,17 +99,14 @@ func Acquire(dir string) (*Lease, error) {
 		f.Close()
 		return nil, errors.New(i18n.T("cli.err.removing"))
 	}
-	var id [16]byte
-	rand.Read(id[:])
-	s := hex.EncodeToString(id[:])
-	if err = f.Truncate(0); err == nil {
-		_, err = f.WriteString(s)
-	}
-	if err != nil {
+	opened, err := f.Stat()
+	named, e := os.Lstat(filepath.Join(dir, lockName))
+	root, re := os.Stat(dir)
+	if err != nil || e != nil || re != nil || !opened.Mode().IsRegular() || !os.SameFile(opened, named) || !localEntry(root, named) {
 		f.Close()
-		return nil, err
+		return nil, errors.New(i18n.T("cli.err.replica"))
 	}
-	return &Lease{file: f, ID: s}, nil
+	return &Lease{file: f}, nil
 }
 
 var errBusy = errors.New("state directory is in use")
@@ -205,3 +235,139 @@ func stopBound(ctx context.Context, dir, base, bound string, wait time.Duration)
 		}
 	}
 }
+
+// LockExisting takes a shared or exclusive non-blocking lease. The caller
+// binds the lock's filesystem identity to the installation record.
+func LockExisting(path, id string, exclusive bool) (*os.File, error) {
+	check := func(f *os.File) bool {
+		got, e := persist.Identity(path)
+		now, err := os.Lstat(path)
+		if e != nil || got != id || err != nil || !now.Mode().IsRegular() {
+			return false
+		}
+		if f == nil {
+			return true
+		}
+		fi, err := f.Stat()
+		return err == nil && os.SameFile(now, fi)
+	}
+	if !check(nil) {
+		return nil, errBusy
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errBusy
+	}
+	if tryLock(f, exclusive) != nil || !check(f) {
+		f.Close()
+		return nil, errBusy
+	}
+	return f, nil
+}
+
+// A selection is captured before the download. An install must not stop
+// an instance started later, even if its directory and port are identical.
+type Replacement struct {
+	Dir, Base, Scope string
+	instance         string
+}
+
+func BindReplacement(ctx context.Context, dir, base string) (Replacement, error) {
+	bad := func() (Replacement, error) { return Replacement{}, errors.New(i18n.T("cli.err.replica")) }
+	if dir == "" || base == "" {
+		return bad()
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return bad()
+	}
+	bound, err := Probe(ctx, dir, base)
+	if err != nil {
+		return Replacement{}, err
+	}
+	scope := replacementScope(dir)
+	if scope == "" {
+		return bad()
+	}
+	return Replacement{dir, base, scope, bound}, nil
+}
+
+func replacementScope(dir string) string {
+	root, e := persist.Identity(dir)
+	state, err := identitySnapshot(dir)
+	if e != nil || err != nil || !core.HasReplica(dir) {
+		return ""
+	}
+	m, stamp, e := readMarker(dir)
+	if e != nil || m.Phase == "pending" || m.Phase == "damaged" {
+		return ""
+	}
+	phase, e := core.FormatStatus(dir)
+	if e != nil {
+		return ""
+	}
+	var conversion string
+	if phase != "" && phase != "active" {
+		r, e := core.ReviewFormat(dir, true)
+		if e != nil {
+			return ""
+		}
+		conversion = control.Fingerprint(r)
+	} else {
+		v := core.Inspect(dir)
+		// A valid active maintenance witness also permits repair by upgrading
+		// the program, without granting any authority to change the replica.
+		if v.Code() != 0 && m.Phase != "active" {
+			return ""
+		}
+		conversion = control.Fingerprint(v.Scope)
+	}
+	for _, name := range []string{removing, "start.lock"} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			return ""
+		}
+	}
+	return control.Fingerprint([]any{root, state, stamp, phase, conversion})
+}
+
+func (r Replacement) StopSelected(ctx context.Context) error {
+	now, err := BindReplacement(ctx, r.Dir, r.Base)
+	if err != nil || now != r {
+		return errors.New(i18n.T("cli.err.replica"))
+	}
+	if r.instance != "" {
+		const wait = 5 * time.Second
+		bounded, cancel := context.WithTimeout(ctx, wait)
+		defer cancel()
+		if err := stopBound(bounded, r.Dir, r.Base, r.instance, wait); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ReserveStopped keeps both the port and selected directory unavailable
+// to other applications until the caller has finished the replacement.
+func (r Replacement) ReserveStopped(ctx context.Context) (func(), error) {
+	now, err := BindReplacement(ctx, r.Dir, r.Base)
+	if err != nil || now.Scope != r.Scope || now.instance != "" {
+		return nil, errors.New(i18n.T("cli.err.replica"))
+	}
+	ln, err := net.Listen("tcp", strings.TrimPrefix(r.Base, "http://"))
+	if err != nil {
+		return nil, errors.New(i18n.T("cli.err.busy"))
+	}
+	lease, err := reserve(r.Dir)
+	if err != nil {
+		ln.Close()
+		return nil, errors.New(i18n.T("cli.err.busy"))
+	}
+	release := func() { lease.Close(); ln.Close() }
+	if r.Scope == "" || replacementScope(r.Dir) != r.Scope {
+		release()
+		return nil, errors.New(i18n.T("cli.err.replica"))
+	}
+	return release, nil
+}
+
+func (r Replacement) Stopped() bool { return r.instance == "" }

@@ -31,8 +31,12 @@ An op is the unit of replication:
 - `seq` is per-node and contiguous starting at 1; `id` is always `node:seq`.
 - `hlc` orders writes: wall clock milliseconds, a counter for the same
   millisecond, then node ID as a tie-breaker. The HLC node must equal the op's
-  origin node; ops whose wall clock is more than 5 minutes ahead of the
-  receiving machine are rejected with a warning, so keep device clocks in sync.
+  origin node. The receiver defers an operation more than five minutes ahead
+  of its clock. It checks again as a gap closes. Exactly five minutes is
+  allowed. Only durable, contiguous history advances the observed clock.
+  An exhausted counter or a rollback beyond the same limit stops new local
+  business writes. A verified submission records a non-executed attempt
+  before reporting this refusal. Recovery requires explicit retry.
 - Logs are append-only. Deletes are ops too (`todo.delete` sets `deleted=true`),
   so history is never lost and `todo.restore` can reverse them.
 
@@ -101,7 +105,7 @@ A push includes the known prefix just before the lowest sequence sent for
 each origin. Missing comparisons alone do not establish a conflict. The
 digests grant no permissions and cannot detect every clone.
 
-The [receiver](../internal/core/core.go#L241-L357) checks for different
+The [receiver](../internal/core/core.go) checks for different
 records at the same position in the log, pending buffer or incoming batch,
 and for operations beyond its own last issued sequence. A conflict rejects
 the batch before applying any of it. The affected direct peer is blocked
@@ -115,14 +119,32 @@ inclusive range includes op 3, which is already in the buffer. Op 1 applies
 on arrival. When op 2 arrives, the receiver applies both 2 and 3, so the
 push response reports `applied: 2`. It omits `gaps` when no gaps remain.
 
-For a gap in its own sequence, the sender [reads its local log and pushes
-the range again](../internal/sync/engine.go#L425-L446). Other origins can
-catch up on later vector exchanges. The engine serves `/sync/range` but
-does not call it for this refill.
+The receiver checks conflicting copies **before** applying the time limit.
+For a skipped future operation it remembers only the earliest blocked
+sequence and a normalized digest per origin. [This in-memory check](../internal/core/clock_guard.go)
+covers up to 256 origins. Eviction or restart loses this evidence. A later
+copy still has to pass all ordinary checks. Repeated time warnings share
+one current health entry.
+
+For an immediate push gap in its own sequence the sender [reads its log
+and resends the range](../internal/sync/engine.go#L393). For a blocked
+pull, the [receiver](../internal/sync/progress.go#L176) uses the actual
+vector and prefixes from a normal pull to request other origins in turn.
+A range must come from that same direct peer and cover consecutive entries
+inside its advertised history. A range reaching the advertised tip must
+match the digest. A normal pull rechecks shared prefixes after range reads
+and before reverse transfer. Pause, removal, conflicts and unverifiable
+responses stop the transfer. A time delay alone leaves the peer reachable.
+
+The local `/sync/status` response separates contact from progress. Each
+peer can report up to 16 outstanding ranges in `delays`, with direction,
+source, inclusive decimal-string positions and a reason. Metadata can
+block the whole exchange without a source range. An unchanged remote
+vector indicates pending work without identifying a remote clock problem.
 
 ## HTTP endpoints
 
-The three [replication endpoints](../internal/sync/handler.go#L10-L68) accept
+The three [replication endpoints](../internal/sync/handler.go) accept
 JSON via POST on the authorized sync listener. Each handler reads up to 8 MiB
 from the request body and returns HTTP 400 on a decoding error.
 
@@ -132,10 +154,21 @@ from the request body and returns HTTP 400 on a decoding error.
 | `/sync/push` | `{node, ops[], prefixes}` | `{node, vector, applied, gaps}` |
 | `/sync/range` | `{node, from, to}` | `{node, vector, ops[]}` |
 
-Pull and range responses contain at most [500 ops](../internal/sync/engine.go#L24).
-Range reads one origin's [inclusive interval](../internal/opstore/log.go#L200-L215)
-and has no truncation flag. The push handler accepts the decoded batch
-without a separate op-count limit.
+Each new push request, pull response and range response fits at most
+[500 operations](../internal/sync/engine.go) and [8 MiB of compact JSON](../internal/sync/batch.go).
+This includes the envelope, separators, escapes, vector and prefixes as
+applicable. A range reads one inclusive interval and has no truncation
+flag. Continue from the actual last verified sequence. A single oversized
+operation leaves its origin blocked. An empty truncated pull advertises
+the real vector so a range can isolate the oversized position. A range
+that cannot fit one entry, oversized metadata or an over-count push
+returns HTTP 413. Decoding rejects trailing JSON and over-budget requests.
+The client still accepts complete larger pull responses from earlier
+count-only senders. It never splits, rewrites or acknowledges a partial row.
+The v0.1.4 handlers can produce such bodies. Their ordinary pulls omit
+prefix digests, so the range repair path cannot use them as proof.
+Message decoding grants no group membership. Upgrade and explicitly pair
+both replicas before exchanging history through Tailcat.
 
 The [local routes](../internal/api/api.go#L109-L167) serve Web, lists,
 todos, health, node metadata and sync status. The event stream starts with
@@ -639,11 +672,12 @@ must transfer first or explicitly end a group with no other members.
   Dial time and waiting for a free slot are additional. Successful contact
   clears the delay. A manual request or group change can request a cycle
   earlier, including after the current attempt finishes.
-- A [cycle](../internal/sync/engine.go#L356-L411) pulls up to 40 batches
-  of 500 operations and pushes up to 40 batches plus local gap refills.
-  Truncated pulls continue with the new vector. A stalled transfer stops
-  the current cycle. Later cycles continue large transfers.
-- [Immediate push](../internal/sync/engine.go#L449-L466) starts after a
+- A [cycle](../internal/sync/progress.go#L176) uses up to 40 reads,
+  including range requests and prefix rechecks, and up to 40 pushes.
+  A blocked origin retains its actual vector position. Other eligible
+  origins take turns within the same peer slot. Large transfers resume
+  on later cycles.
+- [Immediate push](../internal/sync/engine.go#L412) starts after a
   successful cycle. Edits that accumulate during a transfer trigger one
   follow-up cycle after success. A single failed push allows one early
   repair on the next edit. A second failure waits for retry. A reported
@@ -680,3 +714,49 @@ discovery pass using the saved keys. A denied HTTP response still follows
 the usual authorization rules. The `node` in pull and push
 identifies the connected member. An operation or range may name a different
 historical origin.
+
+## Local request sizes
+
+Typed list and todo writes, submission envelopes, retries and end requests
+share a 2 MiB body limit. Count all bytes read, including JSON whitespace,
+escape sequences and any binding fields in the body. A streamed body has
+the same limit. Oversized bodies return HTTP 400 before acceptance.
+
+For a mutation, count a second limit of 1 MiB on the normalized, explicitly
+supplied business fields in compact UTF-8 JSON. Omitted fields have no
+cost. Explicitly empty fields do. Entity and list versions, original
+assignment, selection mode and deletion evidence are conditions outside
+this budget. An explicit list ID or new list name is part of the business
+input. Rejecting either limit leaves the existing submission version,
+control journal and business log unchanged.
+
+## Local submission generations
+
+The submission journal belongs to one physical replica. It never participates
+in a sync response, vector or operation digest. A generation change requires a
+verified, activated replica, active maintenance, a stopped writer, an exclusive
+directory lease and explicit consent to losing the ability to verify results.
+
+1. Verify the complete business history and every earlier generation. Bind the
+   old journal files, including missing or damaged entries, by identity and
+   content. Record the last proven control sequence and the verified steps.
+2. Publish the change intent in `generations.json`. The original journal stays
+   in place. Until activation, only explicit resumption of this same change
+   under the same maintenance witness may proceed.
+3. Publish the new generation directory with its authorization, empty journal
+   and independent checkpoint, then write its completion record. Recheck the
+   old evidence and publish the new active reference. Keep the entire chain.
+4. Check new local receipts above the frozen operation boundary. Earlier
+   generations remain read-only, including requests with zero accepted steps.
+   A missing reference, changed original or stray generation blocks writes.
+
+The instance-bound history response includes `gaps`, one per retired generation.
+`after` is a decimal control sequence, independent of the business vector and
+submission version. The range after it may be incomplete. An independently
+verified successful step does not by itself establish the final outcome.
+Use `GET /submissions/{id}?generation={generation}` to disambiguate identical
+IDs. Ambiguity and unverifiable history return distinct HTTP 409 errors.
+A current-generation lookup with no record returns HTTP 404. None of these
+responses authorizes execution. After a change, typed writes also require
+explicit replica, generation and digest headers. A complete rollback of all
+evidence together may be impossible to detect.

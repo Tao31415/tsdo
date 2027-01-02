@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -23,7 +24,9 @@ const (
 	modeFilter
 	modeConfirmDelete
 	modeAddList
+	modeMove
 	modeDevices
+	modeHistory
 )
 
 var (
@@ -38,8 +41,9 @@ var (
 )
 
 type app struct {
-	client *apiclient.Client
-	stream *eventStream
+	history submissionPanel
+	client  *apiclient.Client
+	stream  *eventStream
 
 	width, height int
 	lists         []*appmodel.Entity
@@ -52,43 +56,56 @@ type app struct {
 	showOrigins   bool
 	devices       devicePanel
 
-	listIdx       int
-	pendingListID string
-	cursor        int
-	mode          mode
-	input         []rune
-	filter        string
-	editID        string
-	delID         string
-	delName       string
-
-	connected bool
-	status    string
-	err       error
+	listIdx                 int
+	cursor                  int
+	mode                    mode
+	input                   []rune
+	filter                  string
+	initialized, unassigned bool
+	implicitInbox           bool
+	pendingListID           string
+	doneFilter              int
+	draft                   draft
+	saving                  bool
+	revision                *atomic.Uint64
+	applied                 uint64
+	connected               bool
+	status                  string
+	err                     error
 }
 
 type dataMsg struct {
-	lists   []*appmodel.Entity
-	todos   []*appmodel.Entity
-	syncSt  apiclient.SyncStatus
-	health  apiclient.Health
-	nodes   apiclient.Nodes
-	origins []appmodel.OriginEntry
+	revision uint64
+	lists    []*appmodel.Entity
+	todos    []*appmodel.Entity
+	syncSt   apiclient.SyncStatus
+	health   apiclient.Health
+	nodes    apiclient.Nodes
+	origins  []appmodel.OriginEntry
 }
 
 type errMsg struct{ err error }
+type fetchErrMsg struct {
+	revision uint64
+	err      error
+}
 type eventMsg struct{ typ string }
 type eventErrMsg struct{ err error }
 type reconnectMsg struct{}
 type tickMsg struct{}
-type mutDoneMsg struct{}
+type mutDoneMsg struct {
+	draft     bool
+	createdIn string
+}
 type listCreatedMsg struct{ id string }
 
 func Run(client *apiclient.Client) error {
 	a := app{
-		client: client,
-		stream: newEventStream(client.EventURL()),
-		status: i18n.T("tui.status.loading"),
+		client:   client,
+		health:   apiclient.Health{Protection: client.Protection},
+		stream:   newEventStream(client.EventURL()),
+		revision: new(atomic.Uint64),
+		status:   i18n.T("tui.status.loading"),
 	}
 	p := tea.NewProgram(a)
 	_, err := p.Run()
@@ -115,14 +132,14 @@ func waitEvent(s *eventStream) tea.Cmd {
 
 func (a app) fetchCmd() tea.Cmd {
 	cl := a.client
+	var rev uint64
+	if a.revision != nil {
+		rev = a.revision.Add(1)
+	}
 	return func() tea.Msg {
-		lists, err := cl.GetLists()
+		snap, err := cl.Snapshot()
 		if err != nil {
-			return errMsg{err}
-		}
-		todos, err := cl.GetTodos("", true)
-		if err != nil {
-			return errMsg{err}
+			return fetchErrMsg{rev, err}
 		}
 		st, err := cl.GetSyncStatus()
 		if err != nil {
@@ -130,7 +147,7 @@ func (a app) fetchCmd() tea.Cmd {
 		}
 		h, err := cl.GetHealth()
 		if err != nil {
-			h = apiclient.Health{}
+			h = apiclient.Health{Protection: cl.Protection}
 		}
 		n, err := cl.GetNodes()
 		if err != nil {
@@ -140,42 +157,57 @@ func (a app) fetchCmd() tea.Cmd {
 		if err != nil {
 			originPage = appmodel.OriginPage{}
 		}
-		return dataMsg{lists: lists, todos: todos, syncSt: st, health: h, nodes: n, origins: originPage.Entries}
+		return dataMsg{revision: rev, lists: snap.Lists, todos: snap.Todos, syncSt: st, health: h, nodes: n, origins: originPage.Entries}
 	}
 }
 
 func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case panelReply:
+		return a.receivePanel(msg)
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
 		return a, nil
 	case dataMsg:
-		a.lists = msg.lists
-		a.todos = msg.todos
-		a.syncSt = msg.syncSt
-		a.health = msg.health
-		a.nodes = msg.nodes
-		a.origins = msg.origins
-		a.err = nil
-		a.status = ""
-		if a.pendingListID != "" {
-			for i, l := range a.lists {
-				if l.ID == a.pendingListID {
-					a.listIdx = i
-					break
-				}
-			}
-			a.pendingListID = ""
+		if a.acceptRevision(msg.revision) {
+			a.refreshData(msg)
 		}
-		a.clamp()
+		return a, nil
+	case fetchErrMsg:
+		if a.acceptRevision(msg.revision) {
+			a.err = msg.err
+		}
 		return a, nil
 	case errMsg:
 		a.err = msg.err
 		return a, nil
+	case draftErrMsg:
+		a.err = msg.err
+		a.saving = false
+		if _, local := msg.err.(apiclient.LocalSizeError); local {
+			// The draft can be corrected without a new selection. Leave
+			// any block from a concurrent target change in place.
+			return a, nil
+		}
+		a.draft.blocked = true
+		return a, a.fetchCmd()
 	case mutDoneMsg:
+		if msg.draft {
+			if msg.createdIn != "" {
+				a.pendingListID = msg.createdIn
+				a.unassigned = false
+				a.implicitInbox = false
+			}
+			a.closeDraft()
+		}
 		return a, a.fetchCmd()
 	case listCreatedMsg:
+		a.closeDraft()
+		a.unassigned = false
+		a.listIdx = -1
+		a.cursor = -1
 		a.pendingListID = msg.id
+		a.implicitInbox = false
 		return a, a.fetchCmd()
 	case groupMsg:
 		a.devices.joining = false
@@ -230,6 +262,20 @@ func (a app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		return a, tea.Batch(a.fetchCmd(), tickCmd())
 	case tea.PasteMsg:
+		if a.health.Protection != "" && a.mode != modeFilter {
+			return a, nil
+		}
+		if a.mode == modeHistory {
+			return a.panelKey("paste", msg.Content)
+		}
+		if !a.saving && a.draft.fileKey != "" {
+			a.draft.path += msg.Content
+			return a, nil
+		}
+		if !a.saving && (a.mode == modeAdd || a.mode == modeEdit || a.mode == modeAddList || a.mode == modeFilter) {
+			a.input = append(a.input, []rune(msg.Content)...)
+			return a, nil
+		}
 		if a.mode == modeDevices && a.devices.joining && !a.devices.busy {
 			return a.handleDeviceKey("", strings.TrimSpace(msg.Content))
 		}
@@ -244,38 +290,83 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key == "ctrl+c" {
 		return a, tea.Quit
 	}
-	switch a.mode {
-	case modeDevices:
-		return a.handleDeviceKey(key, k.Text)
-	case modeAdd, modeEdit, modeFilter, modeAddList:
-		return a.handleInputKey(k, key)
-	case modeConfirmDelete:
-		switch key {
-		case "y", "Y":
-			id := a.delID
-			a.mode = modeBrowse
-			a.delID = ""
-			a.delName = ""
-			if id == "" {
+	if a.saving {
+		return a, nil
+	}
+	if a.health.Protection != "" {
+		// Protection can arrive after a draft or confirmation has opened.
+		// Do not forward even navigation keys to a stale action prompt.
+		switch a.mode {
+		case modeHistory:
+			p := a.history
+			if key == "esc" || key == "escape" {
+				return a.panelKey(key, "")
+			}
+			if p.view != "deleted" || p.question != "" || len(p.inputs) > 0 || p.deleted != nil {
 				return a, nil
 			}
-			cl := a.client
-			return a, func() tea.Msg {
-				if err := cl.DeleteTodo(id); err != nil {
-					return errMsg{err}
-				}
-				return mutDoneMsg{}
+			switch key {
+			case "d", "enter", "left", "right", "[", "]", "g", "j", "k", "up", "down":
+				return a.panelKey(key, "")
 			}
+			return a, nil
+		case modeDevices:
+			switch key {
+			case "esc", "escape", "q", "v":
+				a.mode = modeBrowse
+			case "j", "down":
+				if a.devices.memberLine+1 < len(a.devices.view.Members) {
+					a.devices.memberLine++
+				}
+			case "k", "up":
+				a.devices.memberLine = max(0, a.devices.memberLine-1)
+			case "r":
+				if !a.devices.busy {
+					return a, a.deviceCmd("refresh")
+				}
+			}
+			return a, nil
+		case modeBrowse:
+			switch key {
+			case "b":
+				return a.loadPanel("deleted", nil, "")
+			case "q", "up", "k", "down", "j", "g", "G", "left", "h", "shift+tab", "right", "l", "tab", "u", "f", "/", "esc", "escape", "v", "n", "o":
+			default:
+				return a, nil
+			}
+		case modeFilter:
+			// Local filtering never submits a change.
 		default:
-			a.mode = modeBrowse
-			a.delID = ""
-			a.delName = ""
-			a.status = i18n.T("tui.status.deleteCancelled")
+			if key == "esc" || key == "escape" {
+				a.closeDraft()
+			}
+			return a, nil
+		}
+	}
+	switch a.mode {
+	case modeHistory:
+		return a.panelKey(key, k.Text)
+	case modeDevices:
+		return a.handleDeviceKey(key, k.Text)
+	case modeAdd, modeEdit, modeFilter, modeAddList, modeMove:
+		return a.handleInputKey(k, key)
+	case modeConfirmDelete:
+		if key == "y" || key == "Y" {
+			return a.submitDraft()
+		}
+		a.closeDraft()
+		a.status = i18n.T("tui.status.deleteCancelled")
+		return a, nil
+	}
+	if (a.showNodes || a.showOrigins) && key != "n" && key != "o" && key != "v" && key != "q" && key != "ctrl+r" {
+		if key == "esc" || key == "escape" {
+			a.showNodes, a.showOrigins = false, false
 		}
 		return a, nil
 	}
-
 	switch key {
+	case "b":
+		return a.loadPanel("history", nil, "")
 	case "q":
 		return a, tea.Quit
 	case "up", "k":
@@ -293,43 +384,49 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			a.cursor = n - 1
 		}
 	case "left", "h", "shift+tab":
-		if len(a.lists) > 0 {
-			a.listIdx = (a.listIdx - 1 + len(a.lists)) % len(a.lists)
-			a.cursor = 0
-		}
+		a.switchList(-1)
 	case "right", "l", "tab":
-		if len(a.lists) > 0 {
-			a.listIdx = (a.listIdx + 1) % len(a.lists)
-			a.cursor = 0
-		}
+		a.switchList(1)
+	case "u":
+		a.unassigned = true
+		a.implicitInbox = false
+		a.listIdx = -1
+		a.selectFirst()
+	case "f":
+		old := a.currentTodo()
+		a.doneFilter = (a.doneFilter + 1) % 3
+		a.keepTodo(old)
 	case " ", "space":
 		return a.toggleCurrent()
 	case "a":
-		a.mode = modeAdd
-		a.input = nil
+		a.beginAdd()
 	case "A":
-		a.mode = modeAddList
-		a.input = nil
-	case "e":
+		a.beginDraft(modeAddList, nil)
+	case "e", "d", "m":
 		if t := a.currentTodo(); t != nil {
-			a.mode = modeEdit
-			a.editID = t.ID
-			a.input = []rune(t.Str("title"))
-		}
-	case "d":
-		if t := a.currentTodo(); t != nil {
-			a.mode = modeConfirmDelete
-			a.delID = t.ID
-			a.delName = t.Str("title")
+			if key == "m" && len(a.lists) == 0 {
+				a.status = i18n.T("input.selection")
+				return a, nil
+			}
+			a.beginDraft(map[string]mode{"e": modeEdit, "d": modeConfirmDelete, "m": modeMove}[key], t)
+			if key == "e" {
+				a.input = []rune(t.Str("title"))
+			}
+			if key == "m" {
+				a.chooseList(1)
+			}
 		}
 	case "0", "1", "2", "3":
 		if t := a.currentTodo(); t != nil {
 			p := int(key[0] - '0')
+			if p == t.Int("priority") {
+				return a, nil
+			}
 			id := t.ID
 			cl := a.client
 			a.status = i18n.T("tui.status.priority", p)
 			return a, func() tea.Msg {
-				if _, err := cl.PatchTodo(id, map[string]any{"priority": p}); err != nil {
+				if _, err := cl.PatchTodo(id, todoFields(t, map[string]any{"priority": p})); err != nil {
 					return errMsg{err}
 				}
 				return mutDoneMsg{}
@@ -339,8 +436,9 @@ func (a app) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		a.mode = modeFilter
 		a.input = []rune(a.filter)
 	case "esc", "escape":
+		old := a.currentTodo()
 		a.filter = ""
-		a.cursor = 0
+		a.keepTodo(old)
 	case "v":
 		a.mode = modeDevices
 		a.devices = devicePanel{}
@@ -379,129 +477,21 @@ func (a app) toggleCurrent() (tea.Model, tea.Cmd) {
 	done := !t.Bool("done")
 	cl := a.client
 	return a, func() tea.Msg {
-		if _, err := cl.PatchTodo(id, map[string]any{"done": done}); err != nil {
+		if _, err := cl.PatchTodo(id, todoFields(t, map[string]any{"done": done})); err != nil {
 			return errMsg{err}
 		}
 		return mutDoneMsg{}
 	}
 }
 
-func (a app) handleInputKey(k tea.KeyPressMsg, key string) (tea.Model, tea.Cmd) {
-	switch key {
-	case "esc", "escape":
-		a.mode = modeBrowse
-		a.input = nil
-		a.editID = ""
-		return a, nil
-	case "enter":
-		text := strings.TrimSpace(string(a.input))
-		cl := a.client
-		switch a.mode {
-		case modeAdd:
-			a.mode = modeBrowse
-			a.input = nil
-			if text == "" {
-				return a, nil
-			}
-			listID := a.currentListID()
-			return a, func() tea.Msg {
-				if _, err := cl.CreateTodo(listID, text, "", 2, ""); err != nil {
-					return errMsg{err}
-				}
-				return mutDoneMsg{}
-			}
-		case modeEdit:
-			id := a.editID
-			a.mode = modeBrowse
-			a.editID = ""
-			a.input = nil
-			if text == "" || id == "" {
-				return a, nil
-			}
-			return a, func() tea.Msg {
-				if _, err := cl.PatchTodo(id, map[string]any{"title": text}); err != nil {
-					return errMsg{err}
-				}
-				return mutDoneMsg{}
-			}
-		case modeFilter:
-			a.filter = text
-			a.mode = modeBrowse
-			a.input = nil
-			a.cursor = 0
-			return a, nil
-		case modeAddList:
-			a.mode = modeBrowse
-			a.input = nil
-			if text == "" {
-				return a, nil
-			}
-			return a, func() tea.Msg {
-				l, err := cl.CreateList(text)
-				if err != nil {
-					return errMsg{err}
-				}
-				return listCreatedMsg{id: l.ID}
-			}
-		}
-		return a, nil
-	case "backspace":
-		if len(a.input) > 0 {
-			a.input = a.input[:len(a.input)-1]
-		}
-		return a, nil
-	case "ctrl+u":
-		a.input = nil
-		return a, nil
-	}
-	if k.Text != "" {
-		a.input = append(a.input, []rune(k.Text)...)
-	}
-	return a, nil
-}
-
-func (a app) currentListID() string {
-	if len(a.lists) == 0 || a.listIdx >= len(a.lists) {
+func (a app) offlineHint() string {
+	switch a.health.Protection {
+	case "":
 		return ""
-	}
-	return a.lists[a.listIdx].ID
-}
-
-func (a app) visibleTodos() []*appmodel.Entity {
-	id := a.currentListID()
-	f := strings.ToLower(a.filter)
-	out := make([]*appmodel.Entity, 0, len(a.todos))
-	for _, t := range a.todos {
-		if id != "" && t.Str("list_id") != id {
-			continue
-		}
-		if f != "" && !strings.Contains(strings.ToLower(t.Str("title")+" "+t.Str("notes")), f) {
-			continue
-		}
-		out = append(out, t)
-	}
-	return out
-}
-
-func (a app) currentTodo() *appmodel.Entity {
-	v := a.visibleTodos()
-	if a.cursor >= 0 && a.cursor < len(v) {
-		return v[a.cursor]
-	}
-	return nil
-}
-
-func (a *app) clamp() {
-	if len(a.lists) == 0 {
-		a.listIdx = 0
-	} else if a.listIdx >= len(a.lists) {
-		a.listIdx = len(a.lists) - 1
-	}
-	if n := len(a.visibleTodos()); a.cursor >= n {
-		a.cursor = n - 1
-	}
-	if a.cursor < 0 {
-		a.cursor = 0
+	case "upgradeRequired":
+		return i18n.T("tui.upgrade")
+	default:
+		return i18n.T("tui.offline")
 	}
 }
 
@@ -515,7 +505,13 @@ func (a app) View() tea.View {
 		height = 32
 	}
 
+	if a.mode == modeHistory {
+		return a.history.render(width, height, a.offlineHint())
+	}
 	if a.mode == modeDevices {
+		if hint := a.offlineHint(); hint != "" {
+			return a.devices.offlineView(width, height, a.nodes, hint)
+		}
 		return a.devices.render(width, height, a.syncSt, a.nodes)
 	}
 
@@ -545,29 +541,35 @@ func (a app) View() tea.View {
 	} else if line := a.peerLine(); line != "" {
 		header.WriteString(dimStyle.Render(truncate(i18n.T("tui.field.peers")+" "+line, width)) + "\n")
 	}
+	pending := 0
+	for _, t := range a.todos {
+		if t.Incomplete {
+			pending++
+		}
+	}
+	if pending > 0 {
+		header.WriteString(dimStyle.Render(truncate(i18n.T("input.pending", pending), width)))
+	}
 	header.WriteString("\n")
 
-	help := i18n.T("tui.help.browse")
-	switch a.mode {
-	case modeAdd:
-		help = i18n.T("tui.prompt.add") + string(a.input) + "▌"
-	case modeEdit:
-		help = i18n.T("tui.prompt.edit") + string(a.input) + "▌"
-	case modeFilter:
-		help = i18n.T("tui.prompt.filter") + string(a.input) + "▌"
-	case modeAddList:
-		help = i18n.T("tui.prompt.addList") + string(a.input) + "▌"
-	case modeConfirmDelete:
-		help = i18n.T("tui.prompt.delete", a.delName)
-	}
+	help, hint := a.inputHelp()
 	statusText := i18n.T("tui.field.state", a.health.Net.State, a.health.Net.Hostname)
 	switch {
 	case a.err != nil:
 		statusText = a.err.Error()
+	case hint != "":
+		statusText = hint
 	case a.status != "":
 		statusText = a.status
 	}
+	if a.health.Protection != "" {
+		help = i18n.T("cli.offline")
+		statusText = a.offlineHint()
+	}
 	var footer strings.Builder
+	if extra := a.selectionLine(); extra != "" {
+		footer.WriteString(truncate(extra, width) + "\n")
+	}
 	footer.WriteString(truncate(help, width) + "\n")
 	footer.WriteString(truncate(statusText, width) + "\n")
 
@@ -601,39 +603,43 @@ func (a app) View() tea.View {
 		}
 
 		visible := a.visibleTodos()
-		a.clamp()
 		leftLines := make([]string, 0, contentH)
 		rightLines := make([]string, 0, contentH)
+		selectedList := a.listIdx
+		if a.unassigned {
+			selectedList = len(a.lists)
+		}
+		firstList := max(0, selectedList-contentH+1)
+		firstRow := max(0, a.cursor-contentH+1)
+		counts := a.listCounts()
 		for i := 0; i < contentH; i++ {
 			var left, right string
-			if i < len(a.lists) {
-				l := a.lists[i]
+			idx := firstList + i
+			if idx <= len(a.lists) {
+				label, count := i18n.T("input.unassigned"), counts[""]
+				if idx < len(a.lists) {
+					l := a.lists[idx]
+					label, count = plain(i18n.DisplayListName(l.Str("name"))), counts[l.ID]
+				}
 				mark := "  "
-				if i == a.listIdx {
+				if idx == selectedList {
 					mark = "> "
 				}
-				open := 0
-				for _, t := range a.todos {
-					if t.Str("list_id") == l.ID && !t.Bool("done") {
-						open++
-					}
-				}
-				txt := truncate(fmt.Sprintf("%s%s (%d)", mark, i18n.DisplayListName(l.Str("name")), open), leftContentW)
-				if i == a.listIdx {
+				txt := truncate(fmt.Sprintf("%s%d %s", mark, count, label), leftContentW)
+				left = txt
+				if idx == selectedList {
 					left = listSelStyle.Render(padRight(txt, leftContentW))
-				} else {
-					left = txt
 				}
 			}
-			if i < len(visible) {
-				t := visible[i]
+			if firstRow+i < len(visible) {
+				t := visible[firstRow+i]
 				line := todoLine(t)
 				if origin := a.originHost(t.ID); origin != "" {
 					line += " ~" + origin
 				}
 				line = truncate(line, rightContentW)
 				switch {
-				case i == a.cursor:
+				case firstRow+i == a.cursor:
 					right = selStyle.Render(padRight(line, rightContentW))
 				case t.Bool("done"):
 					right = doneStyle.Render(line)
@@ -695,6 +701,8 @@ func (a app) peerLine() string {
 		}
 		if !p.Online {
 			label += "!"
+		} else if lines := p.DelayLines(); len(lines) > 0 {
+			label += " " + i18n.T("sync.pending") + " · " + lines[0]
 		}
 		if rtt := rttLabel(p.RTTMS, p.RTTUS); rtt != "" {
 			label += " " + rtt
@@ -843,7 +851,13 @@ func todoLine(t *appmodel.Entity) string {
 	if t.Bool("done") {
 		box = "[x]"
 	}
-	line := fmt.Sprintf("%s P%d %s", box, t.Int("priority"), t.Str("title"))
+	if t.Incomplete {
+		box = i18n.T("input.incomplete")
+	}
+	if reason := assignmentHint(t); reason != "" {
+		box += " " + reason
+	}
+	line := fmt.Sprintf("%s P%d %s", box, t.Int("priority"), plain(t.Str("title")))
 	if due := i18n.DisplayTime(t.Str("due")); due != "" {
 		line += "  (" + due + ")"
 	}

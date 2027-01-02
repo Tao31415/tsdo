@@ -35,7 +35,10 @@ func TestTailcatRejoin(t *testing.T) {
 			if err != nil || a.DeleteTodo(x.ID) != nil {
 				t.Fatal("could not prepare deleted task")
 			}
-			y, err := b.CreateTodo("", "delete while apart", "", 1, "")
+			// Wait for the verified deletion and its original list before
+			// selecting the same destination on the second replica.
+			waitSync(t, a, b, 0)
+			y, err := b.CreateTodo(x.Str("list_id"), "delete while apart", "", 1, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +68,7 @@ func TestTailcatRejoin(t *testing.T) {
 			if _, err := b.RestoreTodo(x.ID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := b.CreateTodo("", "new while apart", "", 1, ""); err != nil {
+			if _, err := b.CreateTodo(y.Str("list_id"), "new while apart", "", 1, ""); err != nil {
 				t.Fatal(err)
 			}
 			time.Sleep(3 * tick)
@@ -97,7 +100,7 @@ func TestTailcatRejoin(t *testing.T) {
 			if g := waitRoster(t, b, 4); g.MemberID != rejoined.MemberID || snapshot(t, b).Node != source {
 				t.Fatal("restart changed member or writer")
 			}
-			if _, err := b.CreateTodo("", "after returning", "", 1, ""); err != nil {
+			if _, err := b.CreateTodo(y.Str("list_id"), "after returning", "", 1, ""); err != nil {
 				t.Fatal(err)
 			}
 			if waitSync(t, a, b, 3).Vector[source] != got.Vector[source]+1 {

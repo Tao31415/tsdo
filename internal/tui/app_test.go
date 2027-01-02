@@ -1,12 +1,17 @@
 package tui
 
 import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"tsdo/internal/apiclient"
 	appmodel "tsdo/internal/model"
 )
 
@@ -74,5 +79,49 @@ func TestOriginsPanelFitsTerminal(t *testing.T) {
 	}
 	if !strings.Contains(a.View().Content, "device") {
 		t.Fatal("origins view omitted source machine")
+	}
+}
+
+func TestMutationUsesDisplayedVersions(t *testing.T) {
+	bodies := make(chan map[string]any, 5)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if r.Method == "GET" || json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Error("unexpected lookup or request")
+		}
+		bodies <- body
+		io.WriteString(w, `{"todo":{"id":"t"}}`)
+	}))
+	defer srv.Close()
+	for _, key := range []string{"a", "e", "d", "2", " "} {
+		list := &appmodel.Entity{ID: "l", EntityVersion: "old-list"}
+		todo := &appmodel.Entity{ID: "t", EntityVersion: "old-todo", Fields: map[string]any{"title": "first", "list_id": "l"}}
+		a := app{client: apiclient.New(srv.URL), lists: []*appmodel.Entity{list}, todos: []*appmodel.Entity{todo}}
+		m, cmd := a.handleKey(tea.KeyPressMsg{Code: rune(key[0]), Text: key})
+		a = m.(app)
+		// Reorder the displayed snapshot while keeping the selected versions.
+		// A lost or changed target is separately covered by TestInputTUIDraft.
+		a = refresh(a, []*appmodel.Entity{{ID: "other", EntityVersion: "new-list"}, list}, []*appmodel.Entity{todo})
+		switch key {
+		case "a", "e":
+			a.input = []rune("edited")
+			_, cmd = a.handleInputKey(tea.KeyPressMsg{}, "enter")
+		case "d":
+			_, cmd = a.handleKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
+		}
+		if cmd == nil {
+			t.Fatalf("no command for %q", key)
+		}
+		if _, ok := cmd().(mutDoneMsg); !ok {
+			t.Fatalf("mutation failed for %q", key)
+		}
+		body := <-bodies
+		if key == "a" {
+			if body["list_id"] != "l" || body["list_version"] != "old-list" {
+				t.Fatal("creation followed a reordered list")
+			}
+		} else if body["entity_version"] != "old-todo" {
+			t.Fatal("action substituted a new todo version")
+		}
 	}
 }

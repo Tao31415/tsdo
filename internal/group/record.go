@@ -256,7 +256,13 @@ func writePrivate(path string, data []byte) error {
 // Publish the signed record last. If the first creation is interrupted
 // after installing the proof, read fails closed. All later transitions
 // replace one file and never rewrite the original replica proof.
-func (s *Store) write(r *record, first bool) error {
+func (s *Store) write(r *record, first bool) (ret error) {
+	release, err := s.ReserveWrite()
+	if err != nil {
+		return ErrSave
+	}
+	published := false
+	defer func() { release(published && ret != nil) }()
 	staging, err := os.MkdirTemp(s.dir, ".tsdo-group-*")
 	if err != nil {
 		return err
@@ -288,6 +294,7 @@ func (s *Store) write(r *record, first bool) error {
 		if err := os.Rename(tmp, dir); err != nil {
 			return err
 		}
+		published = true
 		if err := syncDir(s.dir); err != nil {
 			return err
 		}
@@ -295,6 +302,7 @@ func (s *Store) write(r *record, first bool) error {
 	if err := os.Rename(path, filepath.Join(s.dir, recordName)); err != nil {
 		return err
 	}
+	published = true
 	s.currentMigration(r)
 	return syncDir(s.dir)
 }

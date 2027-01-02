@@ -1,11 +1,8 @@
 package proc
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -24,16 +21,30 @@ const removing = "remove.lock"
 // A different writer or another removable directory at the same path must
 // never inherit the user's answer.
 type Uninstall struct {
-	dir, base, bound string
-	keepData         bool
-	info             os.FileInfo
-	state            core.State
+	dir, base, bound       string
+	keepData               bool
+	info                   os.FileInfo
+	tree                   removalTree
+	loss                   SubmissionLoss
+	fingerprint, ledger    string
+	ledgerRoot, ledgerLock os.FileInfo
+	accepted               bool
 }
 
 func PrepareUninstall(ctx context.Context, dir, base string, keepData bool) (*Uninstall, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, errors.New(i18n.T("cli.err.state"))
+	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
+	}
+	if !keepData {
+		original, e := os.Stat(dir)
+		selected, err := os.Lstat(abs)
+		if e != nil || err != nil || !selected.IsDir() || !os.SameFile(original, selected) || !localEntry(selected, selected) {
+			return nil, scopeError()
+		}
 	}
 	bound, err := Probe(ctx, abs, base)
 	if err != nil {
@@ -51,6 +62,10 @@ func PrepareUninstall(ctx context.Context, dir, base string, keepData bool) (*Un
 // Check eligibility before shutdown and again under the exclusive lease.
 // Do not call core.Open here. It can create or repair missing state.
 func (u *Uninstall) checkRemovable() error {
+	return u.inspect(nil, nil)
+}
+
+func (u *Uninstall) inspect(marker os.FileInfo, finish func() error) error {
 	dir := u.dir
 	invalid := errors.New(i18n.T("cli.err.state"))
 	fi, err := os.Lstat(dir)
@@ -60,28 +75,48 @@ func (u *Uninstall) checkRemovable() error {
 	if u.info != nil && !os.SameFile(u.info, fi) {
 		return errors.New(i18n.T("cli.err.replica"))
 	}
-	dirInfo := fi
-	path := filepath.Join(dir, "state.json")
-	fi, err = os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 65536 {
-		return invalid
+	tree, err := inspectTree(dir, fi, marker)
+	if err != nil {
+		return err
 	}
-	data, err := os.ReadFile(path)
+	path := filepath.Join(dir, "state.json")
+	st, err := core.ReadState(path)
 	if err != nil {
 		return invalid
 	}
-	var st core.State
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&st) != nil || dec.Decode(new(any)) != io.EOF || !opstore.ValidNode(st.NodeID) || st.CreatedAt.IsZero() {
-		return invalid
+	if st.Format != 2 {
+		return errors.New(i18n.T("cli.err.upgradeRequired"))
 	}
+	journal, err := core.OpenJournal(dir, false)
+	if err != nil {
+		return errors.New(i18n.T("cli.err.control"))
+	}
+	lg, err := opstore.OpenReadOnly(filepath.Join(dir, "ops"))
+	if err != nil || lg.Protected() {
+		return errors.New(i18n.T("cli.err.history"))
+	}
+	scope, err := core.VerifySubmissions(dir, st, journal, lg)
+	if err != nil {
+		return errors.New(i18n.T("cli.err.control"))
+	}
+	if err := checkMembership(group.New(dir, st.NodeID).Status()); err != nil {
+		return err
+	}
+	rows, err := journal.Records()
+	if err != nil {
+		return errors.New(i18n.T("cli.err.control"))
+	}
+	archived, gaps, e := core.RetiredRecords(dir, st)
+	if e != nil {
+		return errors.New(i18n.T("cli.err.control"))
+	}
+	rows = append(rows, archived...)
 	if u.info == nil {
-		u.info, u.state = dirInfo, st
-	} else if st.NodeID != u.state.NodeID || !st.CreatedAt.Equal(u.state.CreatedAt) {
-		return errors.New(i18n.T("cli.err.replica"))
+		u.info, u.tree = fi, tree
+	} else if !tree.matches(u.tree) {
+		return errors.New(i18n.T("cli.uninstall.changed"))
 	}
-	return checkMembership(group.New(dir, st.NodeID).Status())
+	return u.withLoss(scope, rows, gaps, finish)
 }
 
 func checkMembership(status group.Status) error {
@@ -115,6 +150,9 @@ func checkMembership(status group.Status) error {
 // Run rechecks the selection after the prompt. No reservation is held
 // during user input or while waiting for the writer to exit.
 func (u *Uninstall) Run(wait time.Duration) error {
+	if u.loss.NeedsConfirmation() && !u.accepted {
+		return errors.New(i18n.T("cli.uninstall.required"))
+	}
 	if !u.keepData {
 		if err := u.checkRemovable(); err != nil {
 			return err
@@ -149,7 +187,7 @@ func (u *Uninstall) removeStopped() error {
 		return errors.New(i18n.T("cli.err.replica"))
 	}
 	defer ln.Close()
-	lease, err := Acquire(abs)
+	lease, err := reserve(abs)
 	if err != nil {
 		return errors.New(i18n.T("cli.err.busy"))
 	}
@@ -157,28 +195,58 @@ func (u *Uninstall) removeStopped() error {
 	if err = u.checkRemovable(); err != nil {
 		return err
 	}
-	if _, e := os.Lstat(filepath.Join(abs, "start.lock")); !os.IsNotExist(e) {
-		return errors.New(i18n.T("cli.err.busy"))
-	}
 	tmp, err := os.MkdirTemp(filepath.Dir(abs), ".tsdo-uninstall-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
 	dst := filepath.Join(tmp, "replica")
-	// Windows cannot move the directory with the lock file open. Prevent a
-	// new writer from starting during the close/rename interval on all OSes.
-	marker := filepath.Join(abs, removing)
-	if err = os.Mkdir(marker, 0700); err != nil {
+	// The marker closes the lease-to-rename gap on Windows. A sender
+	// preparing the first action in a previously absent ledger checks it too.
+	path := filepath.Join(abs, removing)
+	if err = os.Mkdir(path, 0700); err != nil {
 		return err
 	}
-	if err = lease.Close(); err != nil {
-		os.Remove(marker)
+	marker, err := os.Lstat(path)
+	if err != nil || !marker.IsDir() {
+		return scopeError()
+	}
+	defer func() {
+		if cur, err := os.Lstat(path); err == nil && os.SameFile(cur, marker) {
+			os.Remove(path)
+		}
+	}()
+	err = u.inspect(marker, func() error {
+		if err := lease.Close(); err != nil {
+			return err
+		}
+		return os.Rename(abs, dst)
+	})
+	if err != nil {
 		return err
 	}
-	if err = os.Rename(abs, dst); err != nil {
-		os.Remove(marker)
+
+	// Re-open the detached directory by identity. If a concurrent change
+	// slipped through, restore only to a vacant path and keep every file.
+	detached := *u
+	detached.dir = dst
+	var verified removalTree
+	err = detached.inspect(marker, func() error {
+		var err error
+		verified, err = inspectTree(dst, u.info, marker)
+		if err != nil || !verified.matches(u.tree) {
+			return scopeError()
+		}
+		return nil
+	})
+	if err != nil {
+		if _, e := os.Lstat(abs); !os.IsNotExist(e) || os.Rename(dst, abs) != nil {
+			return errors.New(i18n.T("cli.uninstall.retained", dst))
+		}
 		return err
 	}
-	return os.RemoveAll(dst)
+	if err := verified.erase(dst, u.info); err != nil {
+		return errors.New(i18n.T("cli.uninstall.incomplete", dst))
+	}
+	return nil
 }

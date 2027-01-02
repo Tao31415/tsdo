@@ -190,7 +190,7 @@ func TestTailcatNearby(t *testing.T) {
 	stopB()
 	a, _, _ = startReplica(t, aDir, relay, 300*time.Millisecond, 8421)
 	b, _, _ = startReplica(t, bDir, relay, 300*time.Millisecond, 8421)
-	if _, err := a.CreateTodo("", "reconnected", "", 1, ""); err != nil {
+	if _, err := a.CreateTodo(left.Todos[0].Str("list_id"), "reconnected", "", 1, ""); err != nil {
 		t.Fatal(err)
 	}
 	waitSync(t, a, b, 3)

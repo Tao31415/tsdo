@@ -28,14 +28,24 @@ jobs:
       - name: Vet
         run: |
           go vet ./...
-          go vet -tags lite ./...
-      - name: Web UI syntax
-        run: node --check internal/api/web/app.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Web UI and installer checks
+        run: |
+          make js-check
+          sh -n install.sh
       - name: Test
         run: |
           go test ./...
-          go test -tags lite ./...
       - name: Build
         run: |
           go build ./...
-          go build -tags lite ./...
+
+      - name: Verify local full candidate and isolated installation
+        env:
+          DIST: ${{ runner.temp }}/local-candidate/dist
+        run: |
+          make release-local
+          make verify-local
+          TSDO_TEST_CANDIDATE="$DIST" go test -count=1 -run '^TestReleaseCandidate$' ./test

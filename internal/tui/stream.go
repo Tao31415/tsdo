@@ -2,6 +2,7 @@ package tui
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +16,7 @@ type eventStream struct {
 	url  string
 	mu   sync.Mutex
 	resp *http.Response
-	sc   *bufio.Scanner
+	sc   *bufio.Reader
 }
 
 func newEventStream(url string) *eventStream { return &eventStream{url: url} }
@@ -35,26 +36,34 @@ func (s *eventStream) Next() (string, error) {
 			return "", fmt.Errorf("events endpoint: %s", resp.Status)
 		}
 		s.resp = resp
-		s.sc = bufio.NewScanner(resp.Body)
-		s.sc.Buffer(make([]byte, 32*1024), 1<<20)
+		s.sc = bufio.NewReaderSize(resp.Body, 32*1024)
 	}
+	// Only event names are needed. Discard arbitrarily long data lines in
+	// bounded chunks, including a snapshot containing many 1 MiB todos.
 	evType := ""
-	for s.sc.Scan() {
-		line := s.sc.Text()
-		switch {
-		case strings.HasPrefix(line, "event:"):
-			evType = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		case line == "":
-			if evType != "" {
-				t := evType
-				evType = ""
-				return t, nil
-			}
+	var err error
+	for {
+		var line []byte
+		var more bool
+		line, more, err = s.sc.ReadLine()
+		if err != nil {
+			break
 		}
-	}
-	err := s.sc.Err()
-	if err == nil {
-		err = io.EOF
+		if more {
+			for more && err == nil {
+				_, more, err = s.sc.ReadLine()
+			}
+			if err != nil {
+				break
+			}
+			continue
+		}
+		if len(line) == 0 && evType != "" {
+			return evType, nil
+		}
+		if value, ok := bytes.CutPrefix(line, []byte("event:")); ok {
+			evType = strings.TrimSpace(string(value))
+		}
 	}
 	s.closeLocked()
 	return "", err

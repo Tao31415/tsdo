@@ -9,13 +9,17 @@ import (
 	"path/filepath"
 	"time"
 
+	"tsdo/internal/core"
 	"tsdo/internal/i18n"
 )
 
 // EnsureServer returns the URL of this specific local server instance.
 // Concurrent starters coordinate with start.lock. The server itself also
 // holds a kernel lock for its entire lifetime, independent of the port.
-func EnsureServer(stateDir, localURL string, args []string, logf func(string, ...any)) (string, error) {
+func EnsureServer(stateDir, localURL string, args []string, runningPath func() (string, error), logf func(string, ...any)) (string, error) {
+	if core.MaintenanceBlocked(stateDir) {
+		return "", errors.New(i18n.T("cli.err.maintenance"))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if bound, err := Probe(ctx, stateDir, localURL); bound != "" || (err != nil && !errors.Is(err, errBusy)) {
@@ -27,6 +31,9 @@ func EnsureServer(stateDir, localURL string, args []string, logf func(string, ..
 	lockPath := filepath.Join(stateDir, "start.lock")
 	spawned := false
 	for {
+		if core.MaintenanceBlocked(stateDir) {
+			return "", errors.New(i18n.T("cli.err.maintenance"))
+		}
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("%s (%s)", i18n.T("cli.err.start"), filepath.Join(stateDir, "logs", "server.log"))
 		}
@@ -42,7 +49,7 @@ func EnsureServer(stateDir, localURL string, args []string, logf func(string, ..
 				if logf != nil {
 					logf("starting tsdo server …")
 				}
-				if err := spawn(stateDir, args); err != nil {
+				if err := spawn(stateDir, args, runningPath); err != nil {
 					return "", fmt.Errorf("spawn server: %w", err)
 				}
 				spawned = true
@@ -63,11 +70,7 @@ func EnsureServer(stateDir, localURL string, args []string, logf func(string, ..
 	}
 }
 
-func spawn(stateDir string, args []string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
+func spawn(stateDir string, args []string, runningPath func() (string, error)) error {
 	logPath := filepath.Join(stateDir, "logs", "server.log")
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return err
@@ -77,6 +80,12 @@ func spawn(stateDir string, args []string) error {
 		return err
 	}
 	defer lf.Close()
+	// Probe, the start lock and even opening the log may block. Recheck
+	// the running image after those waits, while still holding the lease.
+	exe, err := runningPath()
+	if err != nil {
+		return err
+	}
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin = nil
 	cmd.Stdout = lf

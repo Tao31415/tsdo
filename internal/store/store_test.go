@@ -179,3 +179,141 @@ func TestTodoOrderOnEqualTimestamps(t *testing.T) {
 		t.Fatal("equal times must use stable todo IDs")
 	}
 }
+
+func TestEntityVersionIsStableAcrossReplayAndTracksFullState(t *testing.T) {
+	s := New()
+	create := model.Op{Node: "n1", Seq: 1, HLC: model.HLC{Wall: 10, Counter: 0, Node: "n1"}, Kind: model.KindTodoCreate, Target: "t1", Fields: map[string]any{"title": "same", "priority": 1}}
+	if !s.Apply(create) {
+		t.Fatal("create was not applied")
+	}
+	v1, err := s.EntityVersion(model.EntityTodo, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1 == "" {
+		t.Fatal("empty entity version")
+	}
+	rewrite := create
+	rewrite.Seq = 2
+	rewrite.HLC = model.HLC{Wall: 11, Counter: 0, Node: "n1"}
+	rewrite.Kind = model.KindTodoUpdate
+	rewrite.Fields = map[string]any{"title": "same"}
+	s.Apply(rewrite)
+	v2, err := s.EntityVersion(model.EntityTodo, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1 == v2 {
+		t.Fatal("field HLC rewrite did not change version")
+	}
+	deleteOp := model.Op{Node: "n1", Seq: 3, HLC: model.HLC{Wall: 12, Counter: 0, Node: "n1"}, Kind: model.KindTodoDelete, Target: "t1"}
+	s.Apply(deleteOp)
+	v3, err := s.EntityVersion(model.EntityTodo, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v2 == v3 {
+		t.Fatal("delete state did not change version")
+	}
+	if s.GetTodo("t1") != nil {
+		t.Fatal("deleted entity became visible")
+	}
+	if _, err := s.EntityVersion(model.EntityTodo, "missing"); err == nil {
+		t.Fatal("missing entity has a version")
+	}
+}
+
+func TestVersionFollowsOnlyWinningFieldsAndFullIdentity(t *testing.T) {
+	create := model.Op{Node: "a", HLC: model.HLC{Wall: 42, Counter: 7, Node: "a"}, Kind: model.KindTodoCreate, Target: "same-id", Fields: map[string]any{"title": "item", "priority": 2}}
+	update := create
+	update.Kind = model.KindTodoUpdate
+	update.HLC.Counter++
+	update.Fields = map[string]any{"priority": 2}
+	s := New()
+	get := func(s *Store, kind, id string) string {
+		t.Helper()
+		v, err := s.EntityVersion(kind, id)
+		if err != nil || v == "" {
+			t.Fatal("missing version")
+		}
+		return v
+	}
+	version := func() string { return get(s, model.EntityTodo, create.Target) }
+	s.Apply(create)
+	first := version()
+	s.Apply(update)
+	second := version()
+	if first == second {
+		t.Fatal("counter-only rewrite did not advance the version")
+	}
+	for _, other := range []model.Op{create, update} {
+		s.Apply(other)
+	}
+	list := create
+	list.Kind = model.KindListCreate
+	list.Fields = map[string]any{"priority": 2, "title": "item"}
+	s.Apply(list)
+	other := create
+	other.Target += "-2"
+	s.Apply(other)
+	if version() != second || get(s, model.EntityList, list.Target) == first || get(s, model.EntityTodo, other.Target) == first {
+		t.Fatal("type or full ID not isolated")
+	}
+	replayed := New()
+	replayed.Apply(update)
+	create.Fields["priority"] = float64(2)
+	replayed.Apply(create)
+	if get(replayed, model.EntityTodo, create.Target) != second {
+		t.Fatal("delivery order or equivalent JSON changed version")
+	}
+	rewrite := update
+	rewrite.Node = "z"
+	rewrite.HLC.Node = "z"
+	s.Apply(rewrite)
+	third := version()
+	if third == second {
+		t.Fatal("clock origin ignored")
+	}
+	del := model.Op{Kind: model.KindTodoDelete, Target: create.Target, HLC: model.HLC{Wall: 44, Node: "a"}}
+	s.Apply(del)
+	deleted := version()
+	del.Kind = model.KindTodoRestore
+	del.HLC.Counter++
+	s.Apply(del)
+	restored := version()
+	if deleted == third || restored == third || deleted == restored {
+		t.Fatal("delete and restore have no distinct versions")
+	}
+	lists, todos := s.Snapshot()
+	if lists[0].EntityVersion != get(s, model.EntityList, list.Target) || s.GetTodo(create.Target).EntityVersion != restored || s.GetList(list.Target).EntityVersion != lists[0].EntityVersion || s.Lists()[0].EntityVersion != lists[0].EntityVersion {
+		t.Fatal("read did not include the version of the returned fields")
+	}
+	for _, todo := range append(todos, s.Todos("", true)...) {
+		if todo.EntityVersion != get(s, todo.Kind, todo.ID) {
+			t.Fatal("inconsistent snapshot version")
+		}
+	}
+}
+
+func TestAssignmentSnapshotIsSeparateFromTodoVersion(t *testing.T) {
+	s := New()
+	todo := model.Op{Kind: model.KindTodoCreate, Target: "t", Fields: map[string]any{"title": "kept", "list_id": "old"}, HLC: model.HLC{Wall: 1, Node: "peer"}}
+	s.Apply(todo)
+	original := s.GetTodo("t")
+	if original.Assignment != "missing" {
+		t.Fatal("missing origin not distinguished")
+	}
+	list := model.Op{Kind: model.KindListCreate, Target: "old", Fields: map[string]any{"name": "same"}, HLC: model.HLC{Wall: 2, Node: "peer"}}
+	s.Apply(list)
+	lists, todos := s.Snapshot()
+	if todos[0].Assignment != "active" || todos[0].ListVersion != lists[0].EntityVersion || todos[0].EntityVersion != original.EntityVersion {
+		t.Fatal("list arrival changed the todo version or missed the snapshot")
+	}
+	s.Apply(model.Op{Kind: model.KindListDelete, Target: "old", HLC: model.HLC{Wall: 3, Node: "peer"}})
+	list.Target = "new"
+	s.Apply(list)
+	now := s.Todos("", true)[0]
+	if now.Assignment != "deleted" || now.ListVersion != "" || now.Str("list_id") != "old" || now.EntityVersion != original.EntityVersion || original.Assignment != "missing" {
+		t.Fatal("deletion rebound the todo or mutated an earlier snapshot")
+	}
+}

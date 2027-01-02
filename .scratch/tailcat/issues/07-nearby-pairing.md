@@ -2,7 +2,7 @@
 
 [任务总表](../README.md) · [首版规格](../spec.md) · [共同验收要求](../README.md#共同验收要求) · [术语表](../../../GLOSSARY.md)
 
-**状态**　已实现，2026-12-30 完成 [Mac 与 WSL 双机复验](#s30-双机复验)。S31 通过，S30 部分通过。同名与进程级隔离通过，Wi-Fi 接入点隔离待验。
+**状态**　开发已完成，2026-12-30 完成 [Mac 与 WSL 双机复验](#s30-双机复验)。S31 通过，S30 仍部分通过。同名、进程级隔离和 [Fedora 异网回退](#fedora-异网回退)通过，Wi-Fi 接入点隔离待验。该真机补证不阻止进入后续开发任务。
 
 **直接前置**　[T05 让两个已配对副本通过独立入口同步](05-authorized-sync.md)
 
@@ -87,40 +87,82 @@ git diff --check
 
 ### 双机复现
 
-仅在两台可信设备、允许发布测试窗口的网络中执行。准备已核验主机身份且支持非交互登录的 SSH 别名，使用本机 Wi-Fi 与对端同网段的活动网卡。关闭其他 tsdo 测试窗口。以下命令从仓库根目录执行，变量由操作者在当前终端提供。`TSDO_S30_SSH` 是 SSH 别名，`TSDO_MDNS_INTERFACE` 是本机网卡，`TSDO_S30_PEER_INTERFACE` 是对端网卡。命令适用于 macOS 和 Linux x86-64 对端。
+无真机条件时只运行下列回环命令。它使用两个进程、测试 DERP/STUN 和独立组播端口模拟隔离，不会连接 SSH。
 
 ```sh
 export GOPROXY=off GOFLAGS=-mod=readonly
-go test -tags s30 -count=1 -timeout=180s -run '^TestS30$' ./cmd
+go test -tags s30 -count=1 -timeout=180s -run '^TestS30(WorkerLifecycle)?$' ./cmd
+```
 
+仅在两台可信设备、允许发布测试窗口的网络中执行下面的双机命令。关闭其他测试窗口。对端须为 Linux amd64，提供 `sh`、`mktemp`、`head` 和 `sha256sum`。准备已核验主机身份、可非交互登录的 SSH 别名 `TSDO_S30_SSH`，以及同网段的本机 Wi-Fi 网卡 `TSDO_MDNS_INTERFACE` 和对端活动网卡 `TSDO_S30_PEER_INTERFACE`。不要将真实参数写入文件。
+
+在当前终端指定一次 `TSDO_S30_MODE`。同一网络用 `shared`，仅限制测试进程用 `host-only`。另在已获准的两个不同网段上验证发现受限时用 `separate`，无需同网段。两端都须关闭 `TS_DEBUG_ALWAYS_USE_DERP` 和 `TS_DEBUG_NEVER_DIRECT_UDP`。验收未完成的分支时，先独立确认接入点确实隔离跨机组播、两端仍能访问 DERP 且控制通道独立，再选 `isolated`。该模式保留 UDP 5353 和 IPv4 组播 TTL 255。命令本身不改系统或接入点设置。
+
+```sh
 (
   set -eu
+  umask 077
+  export GOPROXY=off GOFLAGS=-mod=readonly
   : "${TSDO_S30_SSH:?}" "${TSDO_MDNS_INTERFACE:?}" "${TSDO_S30_PEER_INTERFACE:?}"
+  case "${TSDO_S30_MODE:?}" in shared|host-only|separate|isolated) ;; *) exit 2 ;; esac
   export TSDO_S30_SSH TSDO_MDNS_INTERFACE TSDO_S30_PEER_INTERFACE
+  unset TSDO_S30_BIN
   work=$(mktemp -d)
-  remote=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" 'umask 077 && mktemp -d /tmp/tsdo-s30.XXXXXXXX')
-  printf '%s\n' "$remote" | grep -Eq '^/tmp/tsdo-s30\.[a-zA-Z0-9]{8}$'
-  export TSDO_S30_BIN="$remote/s30.test"
   cleanup() {
-    rm -f "$work/local.test" "$work/linux.test"
+    for file in "$work/local.test" "$work/linux.test"; do
+      if [ -f "$file" ]; then unlink "$file"; fi
+    done
     rmdir "$work"
-    ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" "rm -f '$TSDO_S30_BIN' && rmdir '$remote'"
   }
   trap cleanup EXIT
-  CGO_ENABLED=0 go test -tags s30 -c -o "$work/local.test" ./cmd
+  CGO_ENABLED=0 go test -trimpath -tags s30 -c -o "$work/local.test" ./cmd
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go test -trimpath -ldflags='-s -w' -tags s30 -c -o "$work/linux.test" ./cmd
-  ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" \
-    "umask 077 && cat > '$TSDO_S30_BIN' && chmod 700 '$TSDO_S30_BIN'" < "$work/linux.test"
-  expected=$(shasum -a 256 "$work/linux.test" | awk '{print $1}')
-  actual=$(ssh -T -oBatchMode=yes -oStrictHostKeyChecking=yes -oClearAllForwardings=yes "$TSDO_S30_SSH" "sha256sum '$TSDO_S30_BIN'" | awk '{print $1}')
-  test "$expected" = "$actual"
-  for mode in shared host-only; do
-    "$work/local.test" -test.run '^TestS30$' -test.v -test.timeout=190s -s30-mode "$mode"
-  done
+  export TSDO_S30_WORKER="$work/linux.test"
+  "$work/local.test" -test.run '^TestS30$' -test.v -test.timeout=300s -s30-mode "$TSDO_S30_MODE"
 )
 ```
 
-无双机条件时只运行第一条 `go test`。它在回环上使用两个进程、测试 DERP/STUN 和独立组播端口模拟隔离。双机命令默认按普通网络、进程隔离各跑一次。在接入点开启隔离后将循环改为 `for mode in isolated; do`，再执行双机命令。此模式使用标准 UDP 5353、IPv4 组播 TTL 255，不修改发送范围。不要把同机演练、进程隔离或 SSH 可达当成接入点隔离证据。
+[单连接准备与清理](../../../cmd/test_peer_remote_test.go)在发出测试程序前检查包、场景标签和平台。上传、SHA-256 校验、运行和清理共用一条禁止转发的 SSH 连接。中断时只核对本次私有目录，禁止按前缀批量清理。旧预部署方式仍可单独设置 `TSDO_S30_BIN`，不与 `TSDO_S30_WORKER` 同用。[2026-12-31 本机复验](10-reconnect.md#2026-12-31-本轮复验结果)覆盖 S30 回环、临时程序校验与退出清理，未用新程序重新部署。
+
+`isolated` 必须同时观察到本机窗口正常可见、对方公告和撤回均不可见、关闭本机窗口后两次成功空扫描、未发现的申请被拒、私密邀请加入后名单及双向内容一致。缺少独立接入点证据时，即使这些步骤通过也保留部分通过。
+
+### Fedora 异网回退
+
+2026-12-31，基线 `f1159d9` 加当前工作树。macOS arm64 的 Wi-Fi 与 Fedora 44 WSL amd64 的活动组播网卡处于不重叠的 IPv4 网段。经用户指定的 fish 入口核对对端，使用其 SSH 目标和独立控制通道。两端使用 Go 1.27.5、Tailcat v0.8.0、默认 DERP 目录和合成历史。按[双机复现](#双机复现)设置 `TSDO_S30_MODE=separate`。这次不覆盖组播端口或 TTL，不调整系统网络。
+
+- 单连接传输校验通过。`TestS30` 用时 23.79 秒。双方都能发现本机窗口，观察期间没有收到另一端窗口的公告或撤回。B 选中本机 C 后取消，A 的窗口仍开放。B 连续两次成功扫描均为空，申请未发现的窗口得到 HTTP 409 和 `nearby_closed`，身份和历史未变化。
+- 通过私密邀请加入后，A、B 名单均为第 2 版两名成员。两份清单、两条待办、两个来源各两条操作逐一核对一致。C 的单人组和历史不变。没有保留原始报文、控制消息或真实地址。
+- 旧断言只检查申请是否报错。临时 Go overlay 将未发现目标的拒绝改成服务不可用，原用例仍通过。现在 [s30RejectedUnseen](../../../cmd/s30_test.go) 同时检查 HTTP 状态和原因，反例失败。主进程只报告固定的预期原因。`TestS30UnseenRefusal` 覆盖五种响应组合。
+- 两个网段之间没有发现窗口，不能推断某个 Wi-Fi 接入点正在隔离组播。S30 仍为部分通过。后续只需在满足接入点条件时执行 `isolated`。
+
+### 逐条历史复验
+
+2026-12-31，在 `f1159d9` 的本地改动上执行。macOS arm64，Go 1.27.5。除比较两端结果外，[TestS30](../../../cmd/s30_test.go) 在开窗前保存每台副本自己的 Inbox、待办及两条操作来源。取消或拒绝后重新读取历史并比对。入组后各自核对原始实体和操作仍然一致，两名成员的向量均为 2，交叉核对两份清单、两条待办和四条连续操作。未选中的管理设备 C 保持原样。
+
+`go test -race -tags s30 -count=1 -timeout=240s -run '^TestS30' ./cmd` 的共享与隔离回环、临时程序生命周期共 8 项测试及子测试通过。未在物理网卡上发布窗口，未复验 Wi-Fi 接入点隔离。
+
+### 回环扫描串扰
+
+联合 full 竞态与其他组播测试同时执行时，`TestS30/isolated` 在取消后由 A 重新扫描的 `s30_test.go:199` 失败。首轮只保留了行号。在另一轮复现 `browse failed=false, expected 1 test windows, got 2`。同时运行两份隔离回环，两个进程都预期只有一个窗口，实测分别收到三个和两个。原本只有隔离演练的子进程使用独立端口，各自的管理端都在 UDP 5353 上扫描。
+
+[回环端口选择](../../../internal/discovery/s30.go)现在让每次演练的管理端先选临时端口。共享模式的两个进程共用该端口，隔离模式的子进程另选不同端口。只在套接字启动前选择，待所有副本和观察器关闭后恢复。仍严格比对完整列表。真机模式拒绝覆盖端口，继续使用 UDP 5353。
+
+以下命令同时运行两份隔离回环。修正后两份均通过。用临时 Go overlay 单独改动 A 在比较时所持的原始来源，得到预期拒绝 `original operation history changed`，未改真实数据。后续联合回归见 [T10](10-reconnect.md#2026-12-31-指定路径与切换复验)。
+
+```sh
+(
+  set -eu
+  export GOPROXY=off GOFLAGS=-mod=readonly
+  for n in 1 2; do
+    go test -race -tags s30 -count=1 -timeout=180s -run '^TestS30$/^isolated$' ./cmd &
+    if [ "$n" = 1 ]; then first=$!; else second=$!; fi
+  done
+  rc=0
+  wait "$first" || rc=1
+  wait "$second" || rc=1
+  exit "$rc"
+)
+```
 
 ### 开窗取消与冷启动
 

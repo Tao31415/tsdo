@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -64,6 +63,7 @@ type Engine struct {
 }
 
 type peerState struct {
+	progress        cycleProgress
 	peer            netx.Peer
 	running, queued bool
 	push            *model.Op // nil for a full pull/push cycle
@@ -112,6 +112,7 @@ func (e *Engine) Start(ctx context.Context) {
 	}
 	hcCopy := *hc
 	hcCopy.Timeout = 10 * time.Second
+	hcCopy.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	e.httpc = &hcCopy
 	e.core.OnLocalOp = e.OnLocalOp
 	e.wg.Add(1)
@@ -167,6 +168,9 @@ func (e *Engine) SyncNow() {
 }
 
 func (e *Engine) cycle() {
+	if e.core.Protection() != "" {
+		return
+	}
 	peers, err := e.net.Peers(e.ctx)
 	e.mu.Lock()
 	changed := e.discoveryFailed != (err != nil)
@@ -324,6 +328,9 @@ func (e *Engine) begin(ctx context.Context, p netx.Peer) (context.Context, func(
 }
 
 func (e *Engine) syncPeer(p netx.Peer, op *model.Op) error {
+	if err := e.core.CheckScope(); err != nil {
+		return err
+	}
 	if e.managed != nil && e.blocked(p) {
 		// Divergent operation histories do not invalidate roster evidence.
 		e.managed.VerifyPeer(e.ctx, p)
@@ -347,67 +354,14 @@ func (e *Engine) syncPeer(p netx.Peer, op *model.Op) error {
 	}
 	defer done()
 	if op != nil {
-		_, err = e.push(ctx, p, []model.Op{*op})
+		reply, err := e.push(ctx, p, []model.Op{*op})
+		if errors.Is(err, errTooLarge) || err == nil && reply.Vector[op.Node] < op.Seq {
+			// Reconcile via the real vector before classifying the gap.
+			return e.syncPeerAddr(ctx, p)
+		}
 		return err
 	}
 	return e.syncPeerAddr(ctx, p)
-}
-
-func (e *Engine) syncPeerAddr(ctx context.Context, p netx.Peer) error {
-	var remoteVC model.VectorClock
-	for range maxRounds {
-		if e.blocked(p) {
-			return errConflict
-		}
-		vc := e.core.Vector()
-		var pull PullResponse
-		start := time.Now()
-		req := PullRequest{Node: e.core.NodeID(), Vector: vc, Prefixes: e.core.Log.Prefixes(vc)}
-		if err := e.post(ctx, p.URL+"/sync/pull", req, &pull); err != nil {
-			return err
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if p.Node != pull.Node || pull.Node == e.core.NodeID() || e.diverged(pull.Vector, pull.Prefixes) {
-			return errConflict
-		}
-		e.mu.Lock()
-		e.stateLocked(p).rtt = time.Since(start)
-		e.mu.Unlock()
-		res, ok := e.merge(ctx, p, pull.Ops)
-		if !ok {
-			return ctx.Err()
-		}
-		if res.Conflict {
-			return errConflict
-		}
-		remoteVC = pull.Vector
-		if !pull.Truncated {
-			break
-		}
-		if maps.Equal(vc, e.core.Vector()) {
-			return errors.New("pull made no progress")
-		}
-	}
-	for range maxRounds {
-		ops, truncated := e.core.Log.OpsSince(remoteVC, maxOpsPerRound)
-		if len(ops) == 0 {
-			return nil
-		}
-		push, err := e.push(ctx, p, ops)
-		if err != nil {
-			return err
-		}
-		if maps.Equal(remoteVC, push.Vector) {
-			return errors.New("push made no progress")
-		}
-		remoteVC = push.Vector
-		if !truncated {
-			return nil
-		}
-	}
-	return nil
 }
 
 // Attach the known prefix immediately preceding the first op per origin.
@@ -422,21 +376,36 @@ func beforeBatch(ops []model.Op) model.VectorClock {
 	return vc
 }
 
-func (e *Engine) push(ctx context.Context, p netx.Peer, ops []model.Op) (PushResponse, error) {
-	send := func(batch []model.Op) (PushResponse, error) {
-		var reply PushResponse
-		if e.blocked(p) {
-			return reply, errConflict
-		}
-		req := PushRequest{Node: e.core.NodeID(), Ops: batch, Prefixes: e.core.Log.Prefixes(beforeBatch(batch))}
-		err := e.post(ctx, p.URL+"/sync/push", req, &reply)
-		if err == nil && (reply.Node != p.Node || reply.Node == e.core.NodeID() || reply.Vector[e.core.NodeID()] > e.core.Log.LastSeq(e.core.NodeID())) {
-			return reply, errConflict
-		}
+func (e *Engine) sendPush(ctx context.Context, p netx.Peer, req PushRequest) (PushResponse, error) {
+	var reply PushResponse
+	if err := e.readyForPage(ctx, p); err != nil {
 		return reply, err
 	}
+	if err := e.post(ctx, p.URL+"/sync/push", req, &reply); err != nil {
+		return reply, err
+	}
+	if err := e.readyForPage(ctx, p); err != nil {
+		return reply, err
+	}
+	if reply.Node != p.Node || reply.Node == e.core.NodeID() || reply.Vector[e.core.NodeID()] > e.core.Log.LastSeq(e.core.NodeID()) {
+		return reply, errConflict
+	}
+	if !validVector(reply.Vector) {
+		return reply, errPage
+	}
+	return reply, nil
+}
+
+func (e *Engine) push(ctx context.Context, p netx.Peer, ops []model.Op) (PushResponse, error) {
+	send := func(batch []model.Op) (PushResponse, error) {
+		req, err := e.pushBatch(batch)
+		if err != nil {
+			return PushResponse{}, err
+		}
+		return e.sendPush(ctx, p, req)
+	}
 	resp, err := send(ops)
-	if g, ok := resp.Gaps[e.core.NodeID()]; err == nil && ok && g[1] >= g[0] {
+	if g, ok := resp.Gaps[e.core.NodeID()]; err == nil && ok && g[0] > 0 && g[1] >= g[0] {
 		refill := e.core.Log.Range(e.core.NodeID(), g[0], g[1], maxOpsPerRound)
 		if len(refill) > 0 {
 			return send(refill)
@@ -473,6 +442,9 @@ func (e *Engine) recordLocked(st *peerState, err error) {
 	// An older, concurrent success cannot clear an observed fork.
 	switch {
 	case st.lastErr == errConflict.Error():
+	case errors.Is(err, errLocalSize):
+		// No exchange took place. A local size limit proves no contact.
+		return
 	case errors.Is(err, group.ErrPaused):
 		st.verified = time.Now()
 		st.checked = false
@@ -596,7 +568,7 @@ func (e *Engine) Status() Status {
 			last = ps.lastOK.Format(time.RFC3339)
 		}
 		st.Peers = append(st.Peers, PeerStatus{
-			Paused: paused, MemberID: ps.peer.MemberID, Node: ps.peer.Node, Hostname: ps.peer.Node,
+			Delays: slices.Clone(ps.progress.delays), Paused: paused, MemberID: ps.peer.MemberID, Node: ps.peer.Node, Hostname: ps.peer.Node,
 			Online:  online,
 			LastOK:  last,
 			LastErr: ps.lastErr,
@@ -624,16 +596,25 @@ func (e *Engine) post(ctx context.Context, url string, body any, out any) error 
 	if err != nil {
 		return err
 	}
+	if len(data) > maxMessageBytes {
+		return errLocalSize
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if err := e.core.CheckScope(); err != nil {
+		return err
+	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		return errTooLarge
+	}
 	if resp.StatusCode == http.StatusConflict {
 		return errConflict
 	}

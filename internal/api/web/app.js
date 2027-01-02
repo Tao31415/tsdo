@@ -25,13 +25,14 @@ const THEME_KEY = 'tsdo.theme';
 const CURRENT_KEY = 'tsdo.current';
 const state = {
   lists: [], todos: [],
-  current: safeGet(CURRENT_KEY) || '',
+  current: null, implicitInbox: false, unassigned: false, loaded: false, replica: null,
   info: null, sync: null, nodes: null, origins: null,
   theme: document.documentElement.dataset.theme || 'dark',
   query: '', filter: 'all',           // all | open | done
-  focusId: null, editingId: null,
+  focusId: null,
   visibleIds: [],
-  lastDeleted: new Map(),             // todo id -> { item, timer }
+  addTarget: null, edit: null, addBusy: false, navigation: 0,
+  lastDeleted: new Map(),             // deletion operation -> { item, timer }
 };
 let loading = false;
 let pendingReload = false;
@@ -42,17 +43,70 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 // reconnects. Device actions require the same instance prefix.
 const localPrefix = location.pathname.match(/^(\/local\/[0-9a-f]{32})\/web\//)?.[1] || '';
 let instanceChanged = false;
+function offlineNotice(reason) {
+  const zh = jsLang === 'zh';
+  const next = reason === 'upgradeRequired' ? 'tsdo upgrade-format' : 'tsdo doctor';
+  return (zh ? '离网只读。数据可能不完整，名单可能已过期。请运行 ' :
+    'Offline, read-only. Data may be incomplete and the roster stale. Run ') + next;
+}
+
 async function api(path, opts) {
+  if (state.info?.protection && opts?.method && opts.method !== 'GET') throw new Error(offlineNotice(state.info.protection));
   if (instanceChanged) throw new Error(tr('web.err.replica'));
-  const res = await fetch(localPrefix + path, { ...opts, redirect: 'error' });
+  const send = (route, request) => fetch(localPrefix + route, { ...request, redirect: 'error' });
+  let res;
+  try {
+    if (opts?.headers?.['X-Tsdo-Submission-ID']) {
+      res = await Submissions.send(path, opts, state.scope, send, reminderWarning);
+    } else if (opts?.action) {
+      const { action, ...request } = opts;
+      res = await Submissions.request(action.binding, action.kind, action.version, () => send(path, request), reminderWarning, action.shown);
+    } else res = await send(path, opts);
+  } catch (err) {
+    if (opts?.action || opts?.headers?.['X-Tsdo-Submission-ID']) {
+      const id = opts.action?.binding.id || opts.headers['X-Tsdo-Submission-ID'];
+      throw new Error(tr(err.message.startsWith('sub.') || err.message.startsWith('web.') ? err.message : 'sub.storage',id));
+    }
+    throw err;
+  }
   if (localPrefix && res.status === 412) {
     instanceChanged = true;
     setConnection('offline', tr('web.err.replica'));
     throw new Error(tr('web.err.replica'));
   }
-  if (!res.ok) throw new Error((await res.text()).trim() || res.statusText);
+  if (!res.ok) {
+    const msg = (await res.text()).trim() || res.statusText;
+    if (msg === 'submission_generation') throw new Error(tr('sub.generation'));
+    if (msg === 'submission_unknown') throw new Error(tr('sub.unverified'));
+    if (msg === 'submission_not_found') throw new Error(tr('sub.notFound'));
+    if ((msg === 'submission_request' && path.startsWith('/submissions/history')) || msg === 'submission_view_changed' || msg === 'deleted_view_changed' || msg === 'deleted_request') throw new Error(tr('sub.refresh'));
+    if (msg === 'submission_digest' || msg === 'submission_request') throw new Error(tr('sub.mismatch'));
+    if (msg.startsWith('submission_')) throw new Error(tr('sub.changed'));
+    if (msg === 'clock_skew') throw new Error(tr('sub.skew'));
+    if (path.startsWith('/todos') || path.startsWith('/lists') || path.startsWith('/submissions')) {
+      if (msg.startsWith('clock_skew ')) throw new Error(tr('web.err.clockSkew', msg.split(' ')[1]));
+      if (msg === 'clock_exhausted') throw new Error(tr('web.err.clockExhausted'));
+      if (res.status === 409 || res.status === 428) throw new Error(tr('web.err.targetChanged'));
+      if (msg.includes('MiB')) throw new Error(tr('web.err.requestSize'));
+      if (msg === 'invalid_request') throw new Error(tr('web.err.invalidRequest'));
+      if (msg === 'write_unverified') throw new Error(tr('web.err.writeUnverified'));
+    }
+    throw new Error(msg);
+  }
   const ct = res.headers.get('content-type') || '';
   return ct.includes('application/json') ? res.json() : null;
+}
+
+function reminderWarning() { showToast(tr('sub.residual'), 'error'); }
+
+function submissionID() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2, '0')).join('');
+}
+
+function mutation(method, fields, id = submissionID()) {
+  const request = json(method, fields);
+  request.headers['X-Tsdo-Submission-ID'] = id;
+  return request;
 }
 
 const json = (method, body) => ({
@@ -181,11 +235,19 @@ const I18N = {
     'group.members': 'Current members', 'group.adminLabel': 'Admin', 'group.memberLabel': 'Member',
     'group.online': 'Online', 'group.offline': 'Offline', 'group.disconnected': 'Not connected',
     'group.self': 'This device', 'group.conflict': 'Source conflict',
+    'sync.pull': 'Receiving',
+    'sync.push': 'Sending',
+    'sync.pending': 'Sync incomplete',
+    'sync.clock_skew': 'Waiting for clock difference to fall to five minutes or less',
+    'sync.size': 'Operation and envelope exceed 8 MiB',
+    'sync.remote_size': 'The peer reported a message size limit',
+    'sync.metadata': 'Sync metadata exceeds 8 MiB',
     'group.conflictHelp': 'Source conflict. Keep this directory. Join from an empty one.',
     'group.missingHistory': 'Awaiting records', 'group.handoffBlocked': 'Handoff conflict',
     'group.successionPending': 'Missing handoff records. Checking other devices automatically. Your pauses stay in effect.',
     'group.successionConflict': 'Trusted handoff records conflict. Sync stopped. Keep this directory and rebuild the group explicitly.',
     'group.waiting': 'Waiting for a verified peer. You can still edit locally.',
+    'group.leaveAdmin': 'Transfer admin before leaving. Offline members count.',
     'web.err.syncUnavailable': 'No sync peer is ready. Check pairing and network access.',
     'web.net.offline': 'local only', 'web.net.ready': 'Tailcat ready',
     'group.create': 'Create group and add a device', 'group.join': 'Join an existing group',
@@ -262,6 +324,12 @@ const I18N = {
     'web.msg.selectFirst': 'Select a todo first (J / K)',
     'web.err.generic': '{0} failed: {1}',
     'web.err.addTodo': 'Add todo failed: {0}', 'web.err.addList': 'Create list failed: {0}',
+    'web.err.targetChanged': 'The todo or list changed. Review your selection before trying again.',
+    'web.err.clockExhausted': 'The clock counter is full. Wait for the local clock to advance, then try again.',
+    'web.err.clockSkew': 'The local clock trails history by {0} ms. Try again when the gap is at most five minutes.',
+    'web.err.requestSize': 'Business data must fit in 1 MiB and the complete request in 2 MiB.',
+    'web.err.invalidRequest': 'Check the fields and use valid UTF-8 text.',
+    'web.err.writeUnverified': 'The write could not be verified. Check the local history before trying again.',
     'web.err.replica': 'The local server changed. Check the state directory and reopen tsdo web.',
     'web.label.update': 'Update',
   },
@@ -367,11 +435,19 @@ const I18N = {
     'group.members': '当前成员', 'group.adminLabel': '管理设备', 'group.memberLabel': '普通成员',
     'group.online': '在线', 'group.offline': '离线', 'group.disconnected': '未连接',
     'group.self': '本机', 'group.conflict': '来源冲突',
+    'sync.pull': '接收',
+    'sync.push': '发送',
+    'sync.pending': '同步未补齐',
+    'sync.clock_skew': '等待时钟偏差回到五分钟以内（含五分钟）',
+    'sync.size': '操作与消息封装合计超过 8 MiB',
+    'sync.remote_size': '对端报告消息大小超限',
+    'sync.metadata': '同步元数据超过 8 MiB',
     'group.conflictHelp': '来源冲突。请保留原目录，另用空目录加入。',
     'group.missingHistory': '待补齐交接记录', 'group.handoffBlocked': '交接冲突',
     'group.successionPending': '交接记录不完整，正在向组内设备补齐。核验通过后自动解除阻塞，保留原有暂停。',
     'group.successionConflict': '可信交接记录冲突，同步已停止。保留目录，手动重建组。',
     'group.waiting': '等待与对端核验身份，仍可本地编辑。',
+    'group.leaveAdmin': '退组前须先转交管理权，离线成员仍在名单中。',
     'web.err.syncUnavailable': '暂无可同步的设备，请检查配对和网络。仍可本地编辑。',
     'web.net.offline': '仅本机', 'web.net.ready': 'Tailcat 已就绪',
     'group.create': '创建组并添加设备', 'group.join': '加入已有组',
@@ -446,16 +522,50 @@ const I18N = {
     'web.msg.selectFirst': '请先选择一条待办（J / K）',
     'web.err.generic': '{0}失败：{1}',
     'web.err.addTodo': '添加待办失败：{0}', 'web.err.addList': '新建列表失败：{0}',
+    'web.err.targetChanged': '待办或清单已变化，请核对选择后再操作。',
+    'web.err.clockExhausted': '时钟计数已用尽，请等本机时钟越过当前毫秒后再操作。',
+    'web.err.clockSkew': '本机时钟落后历史记录 {0} 毫秒。请在偏差不超过五分钟后再操作。',
+    'web.err.requestSize': '业务内容上限为 1 MiB，完整请求上限为 2 MiB。',
+    'web.err.invalidRequest': '请核对输入字段，并使用有效的 UTF-8 文本。',
+    'web.err.writeUnverified': '写入结果无法核实，请先检查本机历史。',
     'web.err.replica': '本机服务已更换，请核对状态目录并重新运行 tsdo web。',
     'web.label.update': '更新',
   },
 };
 
+Object.assign(I18N.en, {
+  'input.title': 'Title', 'input.notes': 'Notes', 'input.list': 'List',
+  'input.file': 'File', 'input.options': 'Notes & files', 'input.titleFile': 'Title file',
+  'input.notesFile': 'Notes file', 'input.save': 'Save', 'input.cancel': 'Cancel',
+  'input.edit': 'Edit todo', 'input.unassigned': 'Unassigned', 'input.keep': 'Keep original assignment',
+  'input.empty': 'No original list', 'input.missing': 'List not found', 'input.deleted': 'List deleted',
+  'input.incomplete': 'Waiting for content', 'input.choose': 'Choose a list by ID or create one.',
+  'input.error': 'Choose a readable UTF-8 text file.', 'input.inbox': 'Create Inbox',
+  'input.target': 'Adding to {0}', 'input.find': 'Show todo',
+  'input.orphan': 'Review the original list before restoring this todo.',
+  'input.changed': 'The target changed. Your input is still here. Choose a list again.',
+  'input.stale': 'The todo or list changed. Copy your edits and reopen the current todo.',
+  'input.pending': '{0} incomplete · waiting for content',
+});
+Object.assign(I18N.zh, {
+  'input.title': '标题', 'input.notes': '备注', 'input.list': '清单',
+  'input.file': '文件', 'input.options': '备注与文件', 'input.titleFile': '标题文件',
+  'input.notesFile': '备注文件', 'input.save': '保存', 'input.cancel': '取消',
+  'input.edit': '编辑待办', 'input.unassigned': '未归属', 'input.keep': '保留原归属',
+  'input.empty': '原清单为空', 'input.missing': '原清单尚未找到', 'input.deleted': '原清单已删除',
+  'input.incomplete': '待补齐', 'input.choose': '请按 ID 选择清单或新建清单。',
+  'input.error': '请选择可读取的 UTF-8 文本文件。', 'input.inbox': '新建收件箱',
+  'input.target': '将添加到 {0}', 'input.find': '定位待办',
+  'input.orphan': '请重新核对原清单，选择有效归属后再恢复。',
+  'input.changed': '目标已变化，已保留输入。请重新选择清单。',
+  'input.stale': '待办或清单已变化。请先复制修改内容，再重新打开当前待办。',
+  'input.pending': '{0} 条待补齐，等待同步正文',
+});
 let jsLang = 'en';
 function tr(key, ...args) {
   const table = I18N[jsLang] || I18N.en;
   let s = table[key] !== undefined ? table[key] : (I18N.en[key] !== undefined ? I18N.en[key] : key);
-  args.forEach((a, i) => { s = s.replaceAll('{' + i + '}', String(a)); });
+  args.forEach((a, i) => { s = s.replaceAll('{' + i + '}', () => String(a)); });
   return s;
 }
 function detectLang() {
@@ -587,120 +697,196 @@ function showUndo(item) {
   undo.setAttribute('aria-label', tr('web.undo.aria'));
   toast.append(undo);
   const finish = () => {
+    if (state.lastDeleted.get(item.delete_operation) !== entry) return false;
     clearTimeout(entry.timer);
-    state.lastDeleted.delete(item.id);
+    state.lastDeleted.delete(item.delete_operation);
     toast.remove();
+    return true;
   };
-  const entry = {
-    item,
-    timer: setTimeout(finish, 6000),
-  };
+  const entry = { item, timer: setTimeout(finish, 6000) };
   undo.onclick = async () => {
-    finish();
+    if (!finish()) return;
+    if (!TodoInput.validUndo(item, state, localPrefix) || instanceChanged) {
+      showToast(tr(item.list_version ? 'web.err.targetChanged' : 'input.orphan'), 'error');
+      return;
+    }
+    const request = mutation('POST', {
+      entity_version: item.entity_version, delete_operation: item.delete_operation, list_version: item.list_version,
+    });
+    request.headers['X-Tsdo-Delete-ID'] = item.submission_id;
+    request.headers['X-Tsdo-Undo'] = item.undo;
     try {
-      await api('/todos/' + item.id + '/restore', { method: 'POST' });
-      state.focusId = item.id;
-      showToast(tr('web.msg.restored'));
+      const revision = state.navigation;
+      await api('/todos/' + encodeURIComponent(item.id) + '/restore', request);
       await load();
+      const visible = state.visibleIds.includes(item.id);
+      if (visible && revision === state.navigation && !state.edit && !state.addTarget) focusRow(item.id);
+      showToast(tr('web.msg.restored'), '', visible ? null : {
+        label: tr('input.find'), run: () => locateTodo(item.id),
+      });
     } catch (e) {
       showToast(tr('web.err.restore', e.message), 'error');
     }
   };
-  state.lastDeleted.set(item.id, entry);
+  state.lastDeleted.set(item.delete_operation, entry);
   $('#toast-stack').append(toast);
   while ($('#toast-stack').children.length > 4) $('#toast-stack').firstElementChild.remove();
 }
 
-// ---- Data loading ---------------------------------------------------------
-async function load() {
-  if (loading) { pendingReload = true; return; }
-  loading = true;
+async function removeTodo(t) {
+  if (t.incomplete || !state.visibleIds.includes(t.id)) return;
+  const submission = submissionID();
+  const item = { id: t.id, title: t.fields.title, instance: localPrefix, replica: state.replica };
   try {
-    const [l, t, h, s, n] = await Promise.all([
-      api('/lists'),
-      api('/todos?include_done=1'),
-      api('/health'),
-      api('/sync/status').catch(() => null),
-      api('/nodes').catch(() => null),
-    ]);
-    state.lists = l.lists || [];
-    state.todos = t.todos || [];
-    state.info = h;
-    state.sync = s;
-    state.nodes = n;
-    if (deviceDialog.open) renderDeviceSync();
-    if (state.current && !state.lists.some((x) => x.id === state.current)) state.current = '';
-    if (!state.current && state.lists.length) state.current = state.lists[0].id;
-    safeSet(CURRENT_KEY, state.current);
-    render();
-  } catch (e) {
-    setConnection('offline', tr('web.conn.offline', e.message));
-  } finally {
-    loading = false;
-    if (pendingReload) { pendingReload = false; load(); }
+    const result = await api('/todos/' + encodeURIComponent(t.id),
+      mutation('DELETE', { entity_version: t.entity_version, assignment: t.assignment }, submission));
+    if (result.submission_id !== submission || result.replica !== item.replica || state.replica !== item.replica) {
+      throw new Error(tr('web.err.replica'));
+    }
+    showUndo({ ...item, ...result });
+    if (state.focusId === t.id) state.focusId = null;
+    await load();
+  } catch (err) {
+    showToast(tr('web.err.delete', err.message), 'error');
   }
 }
 
+function locateTodo(id) {
+  const todo = state.todos.find(t => t.id === id);
+  if (!todo || state.edit || state.addTarget) { showToast(tr('web.err.targetChanged'), 'error'); return; }
+  $('#search').value = state.query = '';
+  state.filter = 'all';
+  document.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === 'all')));
+  selectList(todo.assignment === 'active' ? todo.fields.list_id : null);
+  focusRow(id);
+}
+
+// A requested reload invalidates older in-flight projections. The shared
+// promise resolves after any coalesced refresh, including a post-write read.
+function load() {
+  if (loading) { pendingReload = true; return loading; }
+  loading = (async () => {
+    do {
+      pendingReload = false;
+      try {
+        const [snap, h, s, n] = await Promise.all([
+          api('/snapshot'), api('/health'),
+          api('/sync/status').catch(() => null), api('/nodes').catch(() => null),
+        ]);
+        if (pendingReload || instanceChanged) continue;
+        if (!snap.replica || (state.replica && state.replica !== snap.replica)) {
+          instanceChanged = true;
+          throw new Error(tr('web.err.replica'));
+        }
+        state.replica = snap.replica;
+        state.scope = snap.scope;
+        state.lists = snap.lists || [];
+        state.todos = snap.todos || [];
+        state.info = h;
+        state.sync = s;
+        state.nodes = n;
+        if (deviceDialog.open) renderDeviceSync();
+        if (!state.loaded) {
+          const saved = safeGet(CURRENT_KEY);
+          state.current = TodoInput.initialList(state.lists, saved);
+          state.implicitInbox = saved !== state.current && state.lists.some(l => l.id === state.current && l.fields.name === 'Inbox');
+          state.unassigned = !state.lists.length && state.todos.length > 0;
+          state.loaded = true;
+        } else if (state.implicitInbox && TodoInput.initialList(state.lists) !== state.current) {
+          state.current = null;
+          state.focusId = null;
+          state.implicitInbox = false;
+          state.unassigned = !state.lists.length;
+        } else if (state.current && !state.lists.some(l => l.id === state.current)) {
+          state.current = null;
+          state.unassigned = true;
+          state.focusId = null;
+          safeSet(CURRENT_KEY, '');
+        }
+        if (state.addTarget && !TodoInput.validAdd(state.addTarget, state)) state.addTarget.missing = true;
+        render();
+      } catch (e) {
+        if (!pendingReload) setConnection('offline', tr('web.conn.offline', e.message));
+      }
+    } while (pendingReload);
+  })().finally(() => { loading = false; });
+  return loading;
+}
+
 function selectList(id) {
+  state.navigation++;
   state.current = id;
-  safeSet(CURRENT_KEY, id);
+  state.implicitInbox = false;
+  state.unassigned = id === null;
+  if (state.addTarget && !state.addBusy) state.addTarget = TodoInput.addTarget(state);
+  safeSet(CURRENT_KEY, id || '');
   state.focusId = null;
   render();
 }
 
-function visibleTodos() {
-  const todos = state.todos
-    .filter((t) => !state.current || t.fields.list_id === state.current)
-    .filter((t) => {
-      if (state.filter === 'open') return !t.fields.done;
-      if (state.filter === 'done') return !!t.fields.done;
-      return true;
-    });
-  const q = state.query;
-  if (q) {
-    return todos.filter((t) =>
-      (t.fields.title || '').toLowerCase().includes(q) ||
-      (t.fields.notes || '').toLowerCase().includes(q));
-  }
-  return todos;
+function visibleTodos() { return TodoInput.visible(state); }
+
+function listLabel(l) {
+  return (displayName(l.fields.name) || tr('web.empty.unnamed')) + ' · ' + l.id;
 }
 
-// ---- Rendering ------------------------------------------------------------
 function renderLists() {
   const ul = $('#lists');
   ul.replaceChildren();
   $('#list-total').textContent = String(state.lists.length);
-  for (const l of state.lists) {
+  const pending = state.todos.filter(t => t.incomplete);
+  $('#pending-items').textContent = pending.length ? tr('input.pending', pending.length) : '';
+  $('#pending-items').title = pending.map(t => t.id).join(', ');
+  const counts = new Map();
+  for (const t of state.todos) {
+    if (t.fields.done || t.incomplete) continue;
+    const key = t.assignment === 'active' ? t.fields.list_id : null;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  for (const l of [...state.lists, null]) {
     const li = document.createElement('li');
-    li.className = l.id === state.current ? 'active' : '';
+    const id = l?.id || null;
+    const active = l ? id === state.current : state.unassigned;
+    li.classList.toggle('active', active);
+    li.classList.toggle('virtual', !l);
+    li.tabIndex = 0;
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = displayName(l.fields.name) || tr('web.empty.unnamed');
+    name.textContent = l ? displayName(l.fields.name) || tr('web.empty.unnamed') : tr('input.unassigned');
+    if (l) {
+      li.title = listLabel(l);
+      const ref = document.createElement('small');
+      ref.className = 'list-ref';
+      ref.textContent = id;
+      name.append(ref);
+    }
     const right = document.createElement('span');
-    right.style.display = 'inline-flex';
-    right.style.alignItems = 'center';
-    right.style.gap = '8px';
+    right.style.cssText = 'display:inline-flex;align-items:center;gap:8px';
     const count = document.createElement('span');
     count.className = 'count';
-    count.textContent = state.todos.filter(
-      (t) => t.fields.list_id === l.id && !t.fields.done).length;
-    const del = document.createElement('button');
-    del.className = 'del';
-    del.type = 'button';
-    del.title = tr('web.action.deleteList');
-    del.setAttribute('aria-label', tr('web.action.deleteList') + ' ' + (l.fields.name || ''));
-    del.append(icon('i-trash'));
-    del.onclick = (e) => {
-      e.stopPropagation();
-      if (confirm(tr('web.confirm.deleteList', l.fields.name))) {
-        api('/lists/' + l.id, { method: 'DELETE' })
-          .then(() => { if (state.current === l.id) state.current = ''; return load(); })
-          .catch((err) => showToast(tr('web.err.deleteList', err.message), 'error'));
-      }
-    };
-    right.append(count, del);
+    count.textContent = counts.get(id) || 0;
+    right.append(count);
+    if (l && !state.info?.protection) {
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.type = 'button';
+      del.title = tr('web.action.deleteList');
+      del.setAttribute('aria-label', tr('web.action.deleteList') + ' ' + listLabel(l));
+      del.append(icon('i-trash'));
+      del.onclick = (e) => {
+        e.stopPropagation();
+        if (confirm(tr('web.confirm.deleteList', listLabel(l)))) {
+          api('/lists/' + encodeURIComponent(id), mutation('DELETE', { entity_version: l.entity_version }))
+            .then(load).catch(err => showToast(tr('web.err.deleteList', err.message), 'error'));
+        }
+      };
+      right.append(del);
+    }
     li.append(name, right);
-    li.onclick = () => selectList(l.id);
+    li.onclick = () => selectList(id);
+    li.onkeydown = e => {
+      if (e.target === li && ['Enter', ' '].includes(e.key)) { e.preventDefault(); selectList(id); }
+    };
     ul.append(li);
   }
 }
@@ -792,8 +978,9 @@ function renderNodes() {
 }
 
 function focusRow(id) {
-  const row = $('#todos .todo[data-id="' + id + '"]');
+  const row = $('#todos .todo[data-id="' + CSS.escape(id) + '"]');
   if (row) {
+    document.querySelectorAll('#todos .focused').forEach(el => el.classList.remove('focused'));
     state.focusId = id;
     row.classList.add('focused');
     row.focus({ preventScroll: true });
@@ -801,11 +988,8 @@ function focusRow(id) {
 }
 
 function renderTodos() {
-  // Never rebuild the list while an inline title editor is active.
-  if (state.editingId && $('#todos .title-edit')) return;
-
   const cur = state.lists.find((x) => x.id === state.current);
-  $('#current-name').textContent = cur ? displayName(cur.fields.name) : tr('web.list.untitled');
+  $('#current-name').textContent = cur ? displayName(cur.fields.name) : tr(state.unassigned ? 'input.unassigned' : state.lists.length ? 'input.choose' : 'web.list.untitled');
   const list = $('#todos');
   list.replaceChildren();
   const known = (state.nodes && state.nodes.nodes) || [];
@@ -815,8 +999,11 @@ function renderTodos() {
     if (pa !== pb) return pa - pb;
     return (a.fields.created_at || '').localeCompare(b.fields.created_at || '');
   });
-  $('#list-count').textContent = String(todos.length);
-  state.visibleIds = todos.map((t) => t.id);
+  state.visibleIds = todos.filter(t => !t.incomplete).map(t => t.id);
+  $('#list-count').textContent = String(state.visibleIds.length);
+  if (!state.visibleIds.includes(state.focusId)) state.focusId = null;
+  updateDraft();
+  updateEditor();
 
   if (!todos.length) {
     const tpl = $('#empty-tpl');
@@ -835,7 +1022,7 @@ function renderTodos() {
     row.dataset.id = t.id;
     if (!reduceMotion.matches) row.style.setProperty('--i', String(Math.min(idx, 10)));
     if (t.id === state.focusId) row.classList.add('focused');
-    row.onclick = () => { state.focusId = t.id; };
+    row.onclick = () => { if (!t.incomplete) { state.navigation++; focusRow(t.id); } };
 
     const cb = document.createElement('input');
     cb.type = 'checkbox';
@@ -844,16 +1031,16 @@ function renderTodos() {
     cb.setAttribute('aria-label', (t.fields.done ? tr('web.aria.uncomplete') : tr('web.aria.complete')) + ' ' + (t.fields.title || ''));
     cb.onclick = (e) => e.stopPropagation();
     cb.onchange = () => {
-      api('/todos/' + t.id, json('PATCH', { done: cb.checked }))
+      api('/todos/' + encodeURIComponent(t.id), mutation('PATCH', { done: cb.checked, entity_version: t.entity_version, assignment: t.assignment }))
         .then(load)
-        .catch((e) => showToast(tr('web.err.update', e.message), 'error'));
+        .catch(e => { cb.checked = !!t.fields.done; showToast(tr('web.err.update', e.message), 'error'); });
     };
 
     const title = document.createElement('span');
     title.className = 'title';
     title.textContent = t.fields.title || tr('web.empty.title');
     title.title = t.fields.notes || '';
-    title.ondblclick = (e) => { e.stopPropagation(); startEdit(t, title); };
+    title.ondblclick = (e) => { e.stopPropagation(); startEdit(t); };
 
     const p = t.fields.priority ?? 2;
     const prio = document.createElement('select');
@@ -869,13 +1056,20 @@ function renderTodos() {
     }
     prio.onclick = (e) => e.stopPropagation();
     prio.onchange = () => {
-      api('/todos/' + t.id, json('PATCH', { priority: Number(prio.value) }))
+      api('/todos/' + encodeURIComponent(t.id), mutation('PATCH', { priority: Number(prio.value), entity_version: t.entity_version, assignment: t.assignment }))
         .then(load)
-        .catch((e) => showToast(tr('web.err.priority', e.message), 'error'));
+        .catch(e => { prio.value = String(p); showToast(tr('web.err.priority', e.message), 'error'); });
     };
 
     const meta = document.createElement('span');
     meta.className = 'meta';
+    if (t.incomplete || t.assignment !== 'active') {
+      const reason = document.createElement('span');
+      reason.className = 'reason';
+      reason.textContent = tr('input.' + (t.incomplete ? 'incomplete' : t.assignment));
+      reason.title = t.fields.list_id || '';
+      meta.append(reason);
+    }
     if (t.fields.due) {
       const due = document.createElement('span');
       due.className = 'due';
@@ -913,17 +1107,19 @@ function renderTodos() {
     rm.append(icon('i-trash'));
     rm.onclick = (e) => {
       e.stopPropagation();
-      const item = { id: t.id, title: t.fields.title || '' };
-      api('/todos/' + t.id, { method: 'DELETE' })
-        .then(() => { showUndo(item); if (state.focusId === t.id) state.focusId = null; return load(); })
-        .catch((err) => showToast(tr('web.err.delete', err.message), 'error'));
+      removeTodo(t);
     };
-
-    row.append(cb, title, prio, meta, rm);
+    const edit = document.createElement('button');
+    edit.className = 'raw-btn';
+    edit.textContent = tr('input.edit');
+    edit.onclick = e => { e.stopPropagation(); startEdit(t); };
+    edit.disabled = cb.disabled = prio.disabled = rm.disabled = !!t.incomplete || !!state.info?.protection;
+    row.append(cb, title, prio, meta, edit, rm);
     list.append(row);
   });
 
-  if (state.focusId && state.visibleIds.includes(state.focusId)) focusRow(state.focusId);
+  if (state.focusId && document.activeElement === document.body && !state.edit && !state.addTarget &&
+      !$('dialog[open]')) focusRow(state.focusId);
 }
 
 function renderFooter() {
@@ -954,6 +1150,11 @@ function renderFooter() {
   const spanTz = document.createElement('span');
   spanTz.textContent = tr('web.footer.tz') + ': ' + TZ;
   footer.append(span1, span2, spanTz);
+  if (peers.some(p => p.online && p.delays?.length)) {
+    const incomplete = document.createElement('span');
+    incomplete.textContent = tr('sync.pending');
+    footer.prepend(incomplete);
+  }
   if (peers.some((p) => p.last_error === 'source_conflict')) {
     const warning = document.createElement('span');
     warning.className = 'source-conflict';
@@ -963,51 +1164,173 @@ function renderFooter() {
   if (state.info.warnings && state.info.warnings.length) {
     const span3 = document.createElement('span');
     span3.textContent = tr('web.footer.warnings') + ' ' + state.info.warnings.length;
-    span3.title = state.info.warnings.join('\n');
+    span3.title = state.info.warnings.map(w => w === 'clock_skew' ? tr('sync.clock_skew') : w).join('\n');
     footer.append(span3);
   }
 }
 
 function render() {
+  const reason = state.info?.protection;
+  document.body.toggleAttribute('data-protected', !!reason);
+  const banner = $('#protection');
+  banner.hidden = !reason;
+  banner.textContent = reason ? offlineNotice(reason) : '';
   renderLists();
   renderNodes();
   renderTodos();
+  if (reason) document.querySelectorAll('#todos .check,#todos .prio').forEach(el => el.disabled = true);
   renderFooter();
 }
 
-// ---- Inline title edit ----------------------------------------------------
-function startEdit(todo, titleEl) {
-  if (state.editingId) return;
-  state.editingId = todo.id;
-  const input = document.createElement('input');
-  input.className = 'title-edit';
-  input.type = 'text';
-  input.setAttribute('aria-label', tr('web.aria.editTitle'));
-  input.value = todo.fields.title || '';
-  titleEl.replaceChildren(input);
-  input.focus();
-  input.select();
-  let done = false;
-  const commit = (save) => {
-    if (done) return;
-    done = true;
-    state.editingId = null;
-    const value = input.value.trim();
-    if (!save || !value) { load(); return; }
-    api('/todos/' + todo.id, json('PATCH', { title: value }))
-      .then(() => { state.focusId = todo.id; return load(); })
-      .catch((e) => showToast(tr('web.err.editTitle', e.message), 'error'));
+// ---- In-memory text fields ------------------------------------------------
+// Native controls normalize CR and LF. Keep the original string until an
+// actual input event replaces it. A file picker never supplies its path.
+function textField(selector, button, change, begin = () => {}) {
+  const el = $(selector);
+  let raw = '', supplied = false, revision = 0, reading = false, failed = false;
+  const set = (value, provided = false) => {
+    ++revision;
+    reading = failed = false;
+    raw = value;
+    supplied = provided;
+    el.value = value;
   };
-  input.onkeydown = (e) => {
-    e.stopPropagation();
-    if (e.key === 'Enter') { e.preventDefault(); commit(true); }
-    else if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+  el.oninput = () => {
+    ++revision;
+    reading = failed = false;
+    supplied = true;
+    raw = el.value;
+    change();
   };
-  input.onblur = () => commit(true);
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = 'text/*,.txt,.md';
+  picker.hidden = true;
+  picker.id = button.slice(1) + '-picker';
+  $(button).after(picker);
+  $(button).onclick = () => {
+    const request = ++revision;
+    const openingTarget = TodoInput.addTarget(state);
+    const navigation = state.navigation;
+    picker.onchange = async () => {
+      const file = picker.files[0];
+      if (!file || request !== revision) { picker.value = ''; return; }
+      begin(navigation === state.navigation ? openingTarget : TodoInput.addTarget(state));
+      reading = true;
+      change();
+      try {
+        if (file.size > 2 * 1024 * 1024) throw new RangeError();
+        const value = TodoInput.decode(await file.arrayBuffer());
+        if (request === revision) set(value, true);
+      } catch (e) {
+        if (request !== revision) return;
+        failed = true;
+        reading = false;
+        const message = tr(e instanceof RangeError ? 'web.err.requestSize' : 'input.error');
+        if (state.edit) state.edit.error = message;
+        else showToast(message, 'error');
+      } finally {
+        picker.value = '';
+        change();
+      }
+    };
+    picker.click();
+  };
+  return { set, get raw() { return raw; }, get supplied() { return supplied; },
+    get blocked() { return reading || failed; }, get failed() { return failed; } };
 }
+
+const editor = $('#edit-dialog');
+const editTitle = textField('#edit-title', '#edit-title-file', updateEditor);
+const editNotes = textField('#edit-notes', '#edit-notes-file', updateEditor);
+function startEdit(todo) {
+  if (state.info?.protection) return;
+  if (state.edit || todo.incomplete || !state.visibleIds.includes(todo.id)) return;
+  const original = state.lists.find(l => l.id === todo.fields.list_id);
+  state.edit = { todo, replica: state.replica, destination: original, busy: false };
+  editTitle.set(todo.fields.title || '');
+  editNotes.set(todo.fields.notes || '');
+  const select = $('#edit-list');
+  const options = state.lists.map(l => new Option(listLabel(l), l.id));
+  if (!original) options.unshift(new Option(tr('input.keep') + ' · ' + tr('input.' + todo.assignment), ''));
+  select.replaceChildren(...options);
+  select.value = original?.id || '';
+  const candidates = state.lists;
+  select.onchange = () => {
+    state.edit.destination = candidates.find(l => l.id === select.value);
+    updateEditor();
+  };
+  $('#edit-id').textContent = todo.id;
+  updateEditor();
+  editor.showModal();
+  $('#edit-title').select();
+}
+
+function updateEditor() {
+  const d = state.edit;
+  if (!d) return;
+  const current = state.todos.find(t => t.id === d.todo.id);
+  const same = d.replica === state.replica && !instanceChanged && state.visibleIds.includes(d.todo.id) &&
+    TodoInput.sameTodo(d.todo, current);
+  const target = d.destination;
+  if (!same || (target && !TodoInput.sameList(target, state.lists.find(l => l.id === target.id)))) d.stale = true;
+  const error = $('#edit-conflict');
+  if (!editTitle.failed && !editNotes.failed && !d.unknown) d.error = '';
+  error.textContent = d.stale ? tr('input.stale') : (d.error || '');
+  error.hidden = !error.textContent;
+  $('#edit-preview').textContent = TodoInput.preview(editTitle.raw, true) + '\n' + TodoInput.preview(editNotes.raw);
+  $('#edit-todo [type=submit]').disabled = !!(d.busy || d.stale || d.unknown ||
+    editTitle.blocked || editNotes.blocked || !TodoInput.trim(editTitle.raw));
+}
+
+function endEdit() {
+  if (state.edit?.busy) return;
+  editor.close();
+  state.edit = null;
+  editTitle.set('');
+  editNotes.set('');
+  $('#edit-list').onchange = null;
+  $('#edit-list').replaceChildren();
+  $('#edit-preview').textContent = '';
+  $('#edit-id').textContent = '';
+  $('#edit-conflict').textContent = '';
+}
+editor.oncancel = e => { e.preventDefault(); endEdit(); };
+$('#edit-close').onclick = $('#edit-cancel').onclick = endEdit;
+$('#edit-title').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $('#edit-todo').requestSubmit();
+  }
+};
+$('#edit-todo').onsubmit = async e => {
+  e.preventDefault();
+  const d = state.edit;
+  if (!d) return;
+  updateEditor();
+  if ($('#edit-todo [type=submit]').disabled) return;
+  const fields = TodoInput.editFields(d.todo, editTitle.raw, editNotes.raw, d.destination);
+  if (!fields) { endEdit(); return; }
+  d.busy = true;
+  for (const el of e.currentTarget.elements) el.disabled = true;
+  try {
+    await api('/todos/' + encodeURIComponent(d.todo.id), mutation('PATCH', fields));
+    d.busy = false;
+    endEdit();
+  } catch (err) {
+    d.unknown = true;
+    d.error = err.message;
+  } finally {
+    d.busy = false;
+    for (const el of $('#edit-todo').elements) el.disabled = false;
+    updateEditor();
+    load();
+  }
+};
 
 // ---- Actions --------------------------------------------------------------
 function currentTodo() {
+  if (!state.visibleIds.includes(state.focusId)) return null;
   return state.todos.find((t) => t.id === state.focusId) || null;
 }
 
@@ -1038,7 +1361,7 @@ function moveFocus(delta) {
   const next = idx < 0 ? (delta > 0 ? 0 : ids.length - 1)
                        : Math.max(0, Math.min(ids.length - 1, idx + delta));
   focusRow(ids[next]);
-  const row = $('#todos .todo[data-id="' + ids[next] + '"]');
+  const row = $('#todos .todo[data-id="' + CSS.escape(ids[next]) + '"]');
   if (row) row.scrollIntoView({ block: 'nearest' });
 }
 
@@ -1046,8 +1369,8 @@ async function patchFocused(fields, label) {
   const t = currentTodo();
   if (!t) { showToast(tr('web.msg.selectFirst')); return; }
   try {
-    await api('/todos/' + t.id, json('PATCH', fields));
-    state.focusId = t.id;
+    if (Object.entries(fields).every(([k,v]) => t.fields[k] === v)) return;
+    await api('/todos/' + encodeURIComponent(t.id), mutation('PATCH', { ...fields, entity_version: t.entity_version, assignment: t.assignment }));
     await load();
   } catch (e) {
     showToast(tr('web.err.generic', label, e.message), 'error');
@@ -1057,10 +1380,7 @@ async function patchFocused(fields, label) {
 function deleteFocused() {
   const t = currentTodo();
   if (!t) { showToast(tr('web.msg.selectFirst')); return; }
-  const item = { id: t.id, title: t.fields.title || '' };
-  api('/todos/' + t.id, { method: 'DELETE' })
-    .then(() => { showUndo(item); state.focusId = null; return load(); })
-    .catch((e) => showToast(tr('web.err.delete', e.message), 'error'));
+  removeTodo(t);
 }
 
 function openHelp() {
@@ -1302,6 +1622,14 @@ function renderDeviceSync() {
     const actions = document.createElement('span');
     actions.className = 'device-actions';
     actions.append(contact);
+    if (status === 'online' || peer?.delays?.[0]?.reason === 'metadata') {
+      for (const d of peer?.delays || []) {
+        const line = document.createElement('span');
+        line.textContent = [tr('sync.'+d.direction), d.source && d.source+' '+d.from+'–'+d.to,
+          tr('sync.'+d.reason)].filter(Boolean).join(' · ');
+        actions.append(line);
+      }
+    }
     if (!self) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1484,6 +1812,7 @@ function renderDevices() {
     active && g.role === 'admin' && transfer?.phase !== 'released' ? tr('group.admin', g.members.length) :
     active ? tr('group.member', g.members.length) : tr('group.unavailable');
   $('#device-roster').hidden = !active;
+  $('#device-transfer-first').hidden = !(admin && g.members?.length > 1) || !!confirmTarget;
   $('#device-roster').textContent = active ?
     tr('group.roster', g.id, g.version, g.member_id.slice(0, 8)) : '';
   $('#device-previous').hidden = pending || !(g?.previous_group || g?.rejoin_blocked);
@@ -1812,6 +2141,7 @@ const SHORTCUTS = {
   'g': toggleTheme,
   's': syncNow,
   'v': openDevices,
+  'b': () => $('#history-open').click(),
   '?': openHelp,
   'j': () => moveFocus(1),
   'k': () => moveFocus(-1),
@@ -1819,8 +2149,8 @@ const SHORTCUTS = {
   'e': () => {
     const todo = currentTodo();
     if (todo) {
-      const titleEl = document.querySelector('#todos .todo[data-id="' + todo.id + '"] .title');
-      if (titleEl) startEdit(todo, titleEl);
+      const titleEl = document.querySelector('#todos .todo[data-id="' + CSS.escape(todo.id) + '"] .title');
+      if (titleEl) startEdit(todo);
     }
   },
   '0': () => patchFocused({ priority: 0 }, tr('web.help.priority')),
@@ -1830,8 +2160,9 @@ const SHORTCUTS = {
 };
 
 function onKeydown(e) {
-  if (e.defaultPrevented || deviceDialog.open) return;
+  if (e.defaultPrevented || $('#history-dialog').open || deviceDialog.open || state.edit || $('#origin-dialog').open) return;
   const key = e.key.toLowerCase();
+  if (state.info?.protection && ['n','l','s','x','e','0','1','2','3','delete','backspace'].includes(key)) return;
 
   // Ctrl/Cmd+K always focuses search.
   if ((e.ctrlKey || e.metaKey) && key === 'k') {
@@ -1873,11 +2204,13 @@ $('#help-close').onclick = () => $('#help-dialog').close();
 $('#help-dialog').addEventListener('close', () => $('#help-btn').focus());
 
 $('#search').oninput = (e) => {
-  state.query = e.target.value.trim().toLowerCase();
+  state.navigation++;
+  state.query = TodoInput.trim(e.target.value).toLowerCase();
   renderTodos();
 };
 document.querySelectorAll('[data-filter]').forEach((btn) => {
   btn.onclick = () => {
+    state.navigation++;
     state.filter = btn.dataset.filter;
     document.querySelectorAll('[data-filter]').forEach((b) =>
       b.setAttribute('aria-pressed', String(b === btn)));
@@ -1885,37 +2218,94 @@ document.querySelectorAll('[data-filter]').forEach((btn) => {
   };
 });
 
-$('#add-todo').onsubmit = async (e) => {
+function beginAdd(target) { state.addTarget ??= target || TodoInput.addTarget(state); }
+const newTitle = textField('#new-title', '#title-file', inputChanged, beginAdd);
+const newNotes = textField('#new-notes', '#notes-file', inputChanged, beginAdd);
+const newList = textField('#new-list', '#list-file', updateListDraft);
+
+function inputChanged() {
+  if (newTitle.raw || newNotes.raw || newTitle.blocked || newNotes.blocked) beginAdd();
+  else state.addTarget = null;
+  updateDraft();
+}
+function updateDraft() {
+  const target = state.addTarget;
+  const options = !$('#add-text').hidden;
+  const valid = target && !target.missing && TodoInput.validAdd(target, state);
+  const notice = $('#add-notice');
+  notice.dataset.error = String(!!target && !valid);
+  notice.textContent = !target ? '' : !valid ? tr('input.changed') :
+    tr('input.target', target.inbox ? tr('input.inbox') : listLabel(target.list));
+  $('#add-preview').textContent = options && (newTitle.supplied || newNotes.supplied) ?
+    TodoInput.preview(newTitle.raw, true) + '\n' + TodoInput.preview(newNotes.raw) : '';
+  $('#add-detail').hidden = !target && !options;
+  $('#add-todo [type=submit]').disabled = state.addBusy || !valid || newTitle.blocked ||
+    newNotes.blocked || !TodoInput.trim(newTitle.raw) || instanceChanged;
+}
+$('#add-options').onclick = e => {
+  const panel = $('#add-text');
+  panel.hidden = !panel.hidden;
+  e.currentTarget.setAttribute('aria-expanded', String(!panel.hidden));
+  updateDraft();
+};
+
+$('#add-todo').onsubmit = async e => {
   e.preventDefault();
-  const input = $('#new-title');
-  const title = input.value.trim();
-  if (!title) return;
-  input.value = '';
+  updateDraft();
+  if ($('#add-todo [type=submit]').disabled) return;
+  const target = state.addTarget;
+  const fields = { title: TodoInput.trim(newTitle.raw) };
+  if (target.implicit) fields.list_version = target.list.entity_version;
+  else if (target.list) Object.assign(fields, TodoInput.bind(target.list));
+  if (newNotes.supplied) fields.notes = newNotes.raw;
+  const controls = [...e.currentTarget.elements, $('#new-notes'), $('#title-file'), $('#notes-file')];
+  state.addBusy = true;
+  controls.forEach(el => { el.disabled = true; });
   try {
-    await api('/todos', json('POST', { title, list_id: state.current || undefined }));
+    const res = await api('/todos', mutation('POST', fields));
+    newTitle.set('');
+    newNotes.set('');
+    state.addTarget = null;
+    if (target.inbox && !state.current && !state.unassigned) {
+      state.current = res.todo.fields.list_id;
+      safeSet(CURRENT_KEY, state.current);
+    }
   } catch (err) {
-    if (!input.value) input.value = title;
+    target.missing = true;
     showToast(tr('web.err.addTodo', err.message), 'error');
   } finally {
+    state.addBusy = false;
+    controls.forEach(el => { el.disabled = false; });
+    updateDraft();
     load();
   }
 };
 
-$('#add-list').onsubmit = async (e) => {
+function updateListDraft() {
+  $('#list-preview').textContent = newList.raw ? TodoInput.preview(newList.raw, true) : '';
+  $('#list-submit').disabled = newList.blocked || !TodoInput.trim(newList.raw);
+}
+$('#add-list').onsubmit = async e => {
   e.preventDefault();
-  const input = $('#new-list');
-  const name = input.value.trim();
-  if (!name) return;
-  input.value = '';
+  const name = TodoInput.trim(newList.raw);
+  if (!name || newList.blocked || $('#new-list').disabled) return;
+  const revision = state.navigation;
+  const controls = [...e.currentTarget.elements];
+  controls.forEach(el => { el.disabled = true; });
   try {
-    const res = await api('/lists', json('POST', { name }));
-    if (res && res.list) state.current = res.list.id;
+    const res = await api('/lists', mutation('POST', { name }));
+    newList.set('');
+    await load();
+    if (!state.addTarget && !state.edit && revision === state.navigation &&
+        state.lists.some(l => l.id === res.list.id)) selectList(res.list.id);
   } catch (err) {
-    if (!input.value) input.value = name;
     showToast(tr('web.err.addList', err.message), 'error');
+  } finally {
+    controls.forEach(el => { el.disabled = false; });
+    updateListDraft();
   }
-  load();
 };
+updateListDraft();
 
 // ---- Live updates ---------------------------------------------------------
 let reloadTimer = null;

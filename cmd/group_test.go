@@ -46,9 +46,14 @@ func startReplica(t *testing.T, dir, relay string, interval time.Duration, syncP
 
 func startReplicaWithInfo(t *testing.T, dir, relay string, interval time.Duration, syncPort int, localInfo func() model.NodeInfo) (*apiclient.Client, config.Config, func()) {
 	t.Helper()
+	return startReplicaWithNetwork(t, dir, relay, interval, syncPort, localInfo, netx.NewTailcat)
+}
+
+func startReplicaWithNetwork(t *testing.T, dir, relay string, interval time.Duration, syncPort int, localInfo func() model.NodeInfo, newNetwork networkFactory) (*apiclient.Client, config.Config, func()) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("local listener failed: %T", err)
 	}
 	cfg := testConfig(t, dir, "http://"+ln.Addr().String())
 	cfg.Hostname = localInfo().Hostname
@@ -59,14 +64,14 @@ func startReplicaWithInfo(t *testing.T, dir, relay string, interval time.Duratio
 	ln.Close()
 	done := make(chan error, 1)
 	go func() {
-		done <- serveReplicaWithInfo(cfg, localInfo)
+		done <- serveReplicaWithInfo(cfg, localInfo, newNetwork)
 	}()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("local startup failed: %v", err)
+			t.Fatalf("local startup failed: %T", err)
 		case <-ctx.Done():
 			t.Fatal("timed out starting local server")
 		case <-time.After(10 * time.Millisecond):
@@ -85,17 +90,17 @@ func startReplicaWithInfo(t *testing.T, dir, relay string, interval time.Duratio
 				case err := <-done:
 					stopped = true
 					if err != nil {
-						t.Fatal(err)
+						t.Fatalf("replica shutdown failed: %T", err)
 					}
 					return
 				default:
 				}
 				if err := stopServer(cfg, true, 5*time.Second); err != nil {
-					t.Fatal(err)
+					t.Fatalf("replica shutdown failed: %T", err)
 				}
 				stopped = true
 				if err := <-done; err != nil {
-					t.Fatal(err)
+					t.Fatalf("replica shutdown failed: %T", err)
 				}
 			}
 			t.Cleanup(stop)
@@ -198,7 +203,7 @@ func snapshot(t *testing.T, cl *apiclient.Client) core.Snapshot {
 	t.Helper()
 	res, err := cl.HC.Get(cl.EventURL())
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("snapshot request failed: %T", err)
 	}
 	defer res.Body.Close()
 	s := bufio.NewScanner(res.Body)

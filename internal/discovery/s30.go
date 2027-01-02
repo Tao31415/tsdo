@@ -17,21 +17,24 @@ func LimitS30ToHost() func() {
 	return func() { multicastTTL = previous }
 }
 
-// SeparateS30Loopback puts the isolated rehearsal's child process on a
-// different UDP port. Call once before creating any sockets in that process.
-// The real two-host test and normal builds always use standard mDNS.
-func SeparateS30Loopback() error {
-	c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		return err
+// S30Loopback selects a private multicast port before any replicas start.
+// Zero allocates a new port. Only the shared rehearsal reuses the parent's
+// port. Restore after all observers and replicas have stopped.
+func S30Loopback(port int) (int, func(), error) {
+	if port == 0 {
+		c, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			return 0, nil, err
+		}
+		defer c.Close()
+		port = c.LocalAddr().(*net.UDPAddr).Port
 	}
-	defer c.Close()
-	port := c.LocalAddr().(*net.UDPAddr).Port
-	if port == multicast.Port {
-		return errUnavailable
+	if port <= 1023 || port > 65535 || port == multicast.Port {
+		return 0, nil, errUnavailable
 	}
-	multicast = &net.UDPAddr{IP: multicast.IP, Port: port}
-	return nil
+	old := multicast
+	multicast = &net.UDPAddr{IP: old.IP, Port: port}
+	return port, func() { multicast = old }, nil
 }
 
 // S30Trace contains no packet, address, identity or key.
