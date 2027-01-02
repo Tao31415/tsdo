@@ -10,6 +10,7 @@ import (
 
 	"tsdo/internal/config"
 	"tsdo/internal/core"
+	"tsdo/internal/persist"
 	"tsdo/internal/proc"
 )
 
@@ -140,6 +141,9 @@ func TestUpgradeFormatDoctor(t *testing.T) {
 				}
 			}
 			diagnose(0, true)
+			if _, err := os.Lstat(filepath.Join(cfg.StateDir, "server.lock")); !os.IsNotExist(err) {
+				t.Fatal("first offline inspection created a lock")
+			}
 			// An old identity alone does not imply a new grant is available.
 			if os.Mkdir(filepath.Join(cfg.StateDir, "upgrade"), 0700) != nil {
 				t.Fatal("incomplete preparation fixture")
@@ -150,5 +154,40 @@ func TestUpgradeFormatDoctor(t *testing.T) {
 			}
 			diagnose(2, false)
 		})
+	}
+}
+
+func TestInspectStoppedLegacyLock(t *testing.T) {
+	dir := oldReplica(t).StateDir
+	path := filepath.Join(dir, "server.lock")
+	if _, err := persist.Identity(path); !os.IsNotExist(err) {
+		t.Fatal("missing lock was not reported as absent")
+	}
+	check := func() {
+		t.Helper()
+		v, err := proc.InspectStopped(dir)
+		if err != nil || v.Code() != 0 || v.Reason() != "upgradeRequired" {
+			t.Fatal("expected a healthy legacy replica")
+		}
+	}
+	check()
+	lease, err := proc.Acquire(dir)
+	if err != nil {
+		t.Fatal("acquire lock")
+	}
+	defer lease.Close()
+	if _, err := proc.InspectStopped(dir); err == nil {
+		t.Fatal("inspection ignored the active writer")
+	}
+	if lease.Close() != nil {
+		t.Fatal("release lock")
+	}
+	check()
+	bad := oldReplica(t).StateDir
+	if os.Mkdir(filepath.Join(bad, "server.lock"), 0700) != nil {
+		t.Fatal("invalid lock fixture")
+	}
+	if _, err := proc.InspectStopped(bad); err == nil {
+		t.Fatal("invalid lock treated as absent")
 	}
 }
