@@ -26,9 +26,15 @@ uses Tailscale.
 
 The server is the single writer for its state directory. UIs never touch the
 store directly; they call the loopback API, so any number of UIs can attach
-concurrently. The CLI auto-spawns the server on first use and exits; `tsdo stop`
-asks the verified instance to shut down. Closing the listener alone does
-not establish that the writer has released the state directory.
+concurrently. The CLI auto-spawns the server on first use and exits.
+`tsdo stop` asks the verified instance to shut down and checks both the
+listener and the directory lock.
+
+During shutdown, the loopback HTTP server closes connections still waiting
+for their first complete request header, including connections accepted as
+the listener closes. Active requests keep the existing three-second drain
+budget. A timeout still returns an error. The writer retains the directory
+lock until the network workers have also stopped.
 
 A foreground or detached writer holds an exclusive OS lock from before
 opening the log until shutdown. A local client compares the per-start
@@ -368,17 +374,51 @@ after the user lifts the pause. Periodic [roster verification](../internal/netx/
 continues over its own tunnel, even when both replicas pause all transfers.
 See the [local API](protocol.md#sync-pauses).
 
-## Build variants
+## Release program
 
-Both build tags use Tailcat. The full and lite names remain for the
-existing updater and packaging until T23. Neither contacts a system
-daemon or initializes tsnet. Old peer overrides cannot select destinations.
+The candidate publishes one full Tailcat program per platform. It does not
+contact a system daemon or initialize the legacy `tsnet` login state. Old lite
+installations are migrated manually with the same state directory. Old peer
+overrides cannot select destinations.
+
+### Legacy format boundary
+
+The [service](../cmd/server.go) opens an old identity with a verified prefix
+and starts only the loopback reader. It does not initialize Tailcat, expire
+group records or resume a rebuild. The proof of a completed application
+update gives no permission to change the replica.
+
+[Explicit conversion](../internal/core/conversion.go) checks the selected
+directory, original identity, file identities, raw bytes and per-source
+logical prefixes. It publishes the preparation as a unit, seals the approved
+ranges, switches to the structured format 2 node and records completion
+before activation. The node value and creation time stay the same. Only a
+separate maintenance decision can admit a valid extension before sealing.
+The original operations retain their historical metadata and order. Local
+receipts start with new submissions and stay off the replication channel.
+After an interruption, use the [same selection](../README.md#move-a-v014-replica-to-tailcat)
+and the existing conversion record. Never reconstruct a grant from a vector.
+
+The offline diagnostic reports a verified checkpoint independently of the
+decision to resume. After `prepared`, ordinary startup can only project
+verified history until activation. The program publishes `sealed` before
+creating `conversion.first`. Either side of that creation can still have
+the old identity. Moving the prepared identity precedes recording
+`identity-switched`, and a separate completion record precedes `active`.
+Each explicit resume rechecks file identities, the original grant, the
+adjustment chain and all approved ranges. The [process tests](../test/s50_conversion_darwin_test.go)
+cover six valid combinations and ten contradictory ones. After activation,
+normal growth is checked against the original prefix and local receipts.
 
 ## State layout
 
 ```
 <state-dir>/
   state.json        node ID and creation time
+  maintenance/      maintenance phase and identity witness while held
+  upgrade/          legacy conversion approval, phase, initial journal and proof
+  conversion.first  independent binding for the sealed conversion
+  generations.json  references to retained generations and any pending reset
   ops/              append-only log, one file per node
   logs/server.log   detached server output
   tsnet/            legacy state left untouched during startup and edits

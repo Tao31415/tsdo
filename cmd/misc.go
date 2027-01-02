@@ -1,19 +1,19 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"errors"
+	"tsdo/internal/apiclient"
 	"tsdo/internal/group"
 	"tsdo/internal/i18n"
-	"tsdo/internal/opstore"
+	"tsdo/internal/proc"
 	"tsdo/internal/tui"
 )
 
@@ -52,6 +52,9 @@ func newStatusCmd() *cobra.Command {
 			h, err := cl.GetHealth()
 			if err != nil {
 				return err
+			}
+			if h.Protection != "" {
+				fmt.Fprintln(out, i18n.T("cli.offline"), i18n.T("cli.err."+h.Protection))
 			}
 			g, err := cl.GetGroup()
 			if err != nil {
@@ -130,57 +133,81 @@ func openBrowser(url string) error {
 	}
 }
 
+type integrityError struct{ error }
+
+func ExitCode(err error) int {
+	var confirmed integrityError
+	if errors.As(err, &confirmed) {
+		return 2
+	}
+	if err != nil {
+		return 1
+	}
+	return 0
+}
+
 func newDoctorCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "doctor",
-		Short: "validate the local operation log (read-only)",
+	return &cobra.Command{Use: "doctor", Args: cobra.NoArgs, Short: "check local integrity without writing (0 healthy, 1 incomplete, 2 damaged)",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg := resolveConfig()
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.stateDir"), cfg.StateDir)
-			statePath := filepath.Join(cfg.StateDir, "state.json")
-			if data, err := os.ReadFile(statePath); err == nil {
-				var st struct {
-					NodeID string `json:"node_id"`
+			if bound, e := proc.Probe(cmd.Context(), cfg.StateDir, cfg.LocalURL()); e != nil {
+				return errors.New(i18n.T("cli.err.check"))
+			} else if bound != "" {
+				h, e := apiclient.New(bound).GetHealth()
+				if e != nil || !h.OK {
+					return errors.New(i18n.T("cli.err.check"))
 				}
-				if json.Unmarshal(data, &st) != nil || !opstore.ValidNode(st.NodeID) {
-					return fmt.Errorf("%s", i18n.T("cli.err.state"))
+				fmt.Fprintln(out, i18n.T("cli.maintenance.online", time.Now().UTC().Format(time.RFC3339)))
+				if h.Protection != "" {
+					problem := errors.New(i18n.T("cli.err." + h.Protection))
+					if h.Protection == "check" {
+						return problem
+					}
+					if h.Protection != "upgradeRequired" {
+						return integrityError{problem}
+					}
+					fmt.Fprintln(out, problem)
 				}
-				fmt.Fprintf(out, "%s: %s\n", i18n.T("cli.field.node"), st.NodeID)
-				if group.New(cfg.StateDir, st.NodeID).Status().State == group.Unavailable {
-					fmt.Fprintln(out, i18n.T("cli.err.group"))
-				}
-			} else {
-				fmt.Fprintln(out, i18n.T("cli.stateMissing"))
+				return nil
 			}
-			lg, err := opstore.Open(filepath.Join(cfg.StateDir, "ops"), false)
+			if phase, e := proc.MaintenanceStatus(cfg.StateDir); phase != "off" || e != nil {
+				fmt.Fprintln(out, i18n.T("cli.maintenance."+phase))
+			}
+			v, err := proc.InspectStopped(cfg.StateDir)
 			if err != nil {
-				return err
+				return errors.New(i18n.T("cli.err.check"))
 			}
-			all := lg.All()
-			total := 0
-			for _, n := range lg.Nodes() {
-				cnt := len(all[n])
-				total += cnt
-				fmt.Fprintf(out, "node %-20s %6d ops\n", n, cnt)
+			switch v.Reason() {
+			case "upgradeRequired":
+				fmt.Fprintln(out, i18n.T("cli.err.upgradeRequired"))
+			case "conversion":
+				printConversionPhase(cmd, v.ConversionPhase)
 			}
-			fmt.Fprintln(out, i18n.T("cli.opsSummary", total, len(all)))
-			if gaps := lg.SeqGaps(); len(gaps) > 0 {
-				fmt.Fprintln(out, i18n.T("cli.seqGaps"))
-				for n, gs := range gaps {
-					fmt.Fprintf(out, "  %s: %v\n", n, gs)
+			if v.State.Format != 0 && group.New(cfg.StateDir, v.State.NodeID).Status().State == group.Unavailable {
+				fmt.Fprintln(out, i18n.T("cli.err.group"))
+			}
+			if v.Log != nil {
+				all := v.Log.All()
+				count := 0
+				for _, ops := range all {
+					count += len(ops)
+				}
+				fmt.Fprintln(out, i18n.T("cli.opsSummary", count, len(all)))
+				if n := len(v.Log.Warnings()); n > 0 {
+					fmt.Fprintln(out, i18n.T("cli.warningsN", n))
 				}
 			}
-			warnings := lg.Warnings()
-			if len(warnings) > 0 {
-				fmt.Fprintf(out, "%s\n", i18n.T("cli.warningsN", len(warnings)))
-				for _, w := range warnings {
-					fmt.Fprintf(out, "  - %s\n", w)
-				}
-			} else {
-				fmt.Fprintln(out, i18n.T("cli.logOk"))
+			if v.Incomplete {
+				fmt.Fprintln(out, i18n.T("cli.err.check"))
 			}
+			if v.Integrity != nil {
+				return integrityError{errors.New(i18n.T("cli.err." + v.Reason()))}
+			}
+			if v.Incomplete {
+				return errors.New(i18n.T("cli.err.check"))
+			}
+			fmt.Fprintln(out, i18n.T("cli.logOk"))
 			return nil
-		},
-	}
+		}}
 }

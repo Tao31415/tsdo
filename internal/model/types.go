@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 )
@@ -131,6 +132,15 @@ type Op struct {
 	Candidates []string       `json:"candidates,omitempty"`
 }
 
+// Clone detaches the mutable containers of an operation. Business fields
+// are JSON scalars, so a shallow map copy is sufficient.
+func (o Op) Clone() Op {
+	o.Fields = maps.Clone(o.Fields)
+	o.IPs = slices.Clone(o.IPs)
+	o.Candidates = slices.Clone(o.Candidates)
+	return o
+}
+
 // Origin returns the node metadata carried by this op.
 func (o *Op) Origin() NodeInfo {
 	return NodeInfo{
@@ -148,14 +158,32 @@ func (o *Op) EntityKind() string {
 	return EntityTodo
 }
 
+// EffectiveFields is the write set used by merging, admission and recovery.
+// A delete or restore changes only the tombstone, regardless of payload.
+func (o Op) EffectiveFields() map[string]any {
+	switch o.Kind {
+	case KindTodoDelete, KindListDelete:
+		return map[string]any{"deleted": true}
+	case KindTodoRestore:
+		return map[string]any{"deleted": false}
+	}
+	return o.Fields
+}
+
 // Entity is the materialized state of a list or todo. Fields holds the
 // normalized field values; FieldHLC keeps the HLC of the winning write per
 // field. FieldHLC is derived on replay and never persisted in snapshots.
 type Entity struct {
-	ID       string         `json:"id"`
-	Kind     string         `json:"kind"`
-	Fields   map[string]any `json:"fields"`
-	FieldHLC map[string]HLC `json:"-"`
+	ID            string         `json:"id"`
+	Kind          string         `json:"kind"`
+	Fields        map[string]any `json:"fields"`
+	FieldHLC      map[string]HLC `json:"-"`
+	EntityVersion string         `json:"entity_version,omitempty"`
+	// Assignment is derived on read. Related list changes do not rewrite
+	// a todo or change its own version.
+	Incomplete  bool   `json:"incomplete,omitempty"`
+	Assignment  string `json:"assignment,omitempty"`
+	ListVersion string `json:"list_version,omitempty"`
 }
 
 func NewEntity(id, kind string) *Entity {
@@ -164,10 +192,14 @@ func NewEntity(id, kind string) *Entity {
 
 func (e *Entity) Clone() *Entity {
 	c := &Entity{
-		ID:       e.ID,
-		Kind:     e.Kind,
-		Fields:   make(map[string]any, len(e.Fields)),
-		FieldHLC: make(map[string]HLC, len(e.FieldHLC)),
+		ID:            e.ID,
+		Kind:          e.Kind,
+		Fields:        make(map[string]any, len(e.Fields)),
+		FieldHLC:      make(map[string]HLC, len(e.FieldHLC)),
+		EntityVersion: e.EntityVersion,
+		Assignment:    e.Assignment,
+		Incomplete:    e.Incomplete,
+		ListVersion:   e.ListVersion,
 	}
 	for k, v := range e.Fields {
 		c.Fields[k] = v

@@ -111,7 +111,7 @@ func TestTailcatRestoreRelay(t *testing.T) {
 		if _, err = c.PatchTodo(items[i].ID, map[string]any{"title": fmt.Sprintf("changed-%d", i)}); err != nil {
 			t.Fatal("offline edit failed")
 		}
-		if _, err = c.CreateTodo("", fmt.Sprintf("offline-%d", i), "", 2, ""); err != nil {
+		if _, err = c.CreateTodo(items[i].Str("list_id"), fmt.Sprintf("offline-%d", i), "", 2, ""); err != nil {
 			t.Fatal("offline creation failed")
 		}
 		s := snapshot(t, c)

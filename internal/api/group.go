@@ -184,7 +184,13 @@ func (a *API) PairingMux() http.Handler {
 	a.pairingRoutes(mux)
 	mux.HandleFunc("POST /nearby/redeem", a.redeemNearby)
 	mux.HandleFunc("POST /migration/redeem", a.redeemMigration)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Err() != nil || a.core.Protection() != "" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (a *API) pairingRoutes(mux *http.ServeMux) {

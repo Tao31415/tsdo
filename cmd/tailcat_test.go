@@ -68,7 +68,8 @@ func TestTailcatSyncAndRestart(t *testing.T) {
 	if len(first.Vector) != 2 {
 		t.Fatal("missing history")
 	}
-	for _, cl := range []*apiclient.Client{a, b} {
+	originalLists := []string{x.Str("list_id"), y.Str("list_id")}
+	for i, cl := range []*apiclient.Client{a, b} {
 		h, err := cl.GetHealth()
 		if err != nil || h.Net.Mode != "tailcat" || h.Net.State != "ready" || cl.SyncNow() != nil {
 			t.Fatal("paired transport unavailable", err)
@@ -76,7 +77,7 @@ func TestTailcatSyncAndRestart(t *testing.T) {
 		if groupAction(cl, "redeem", "{}") == http.StatusOK {
 			t.Fatal("local redemption accepted")
 		}
-		if _, err := cl.CreateTodo("", "more", "", 2, ""); err != nil {
+		if _, err := cl.CreateTodo(originalLists[i], "more", "", 2, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -121,12 +122,12 @@ func TestTailcatSyncAndRestart(t *testing.T) {
 	// and persisted region can find the opposite service.
 	a, _, stopA = startReplica(t, aDir, "http://127.0.0.1:1", 300*time.Millisecond, 8421)
 	defer stopA()
-	if _, err = a.CreateTodo("", "offline a", "", 2, ""); err != nil {
+	if _, err = a.CreateTodo(x.Str("list_id"), "offline a", "", 2, ""); err != nil {
 		t.Fatal(err)
 	}
 	b, _, stopB = startReplica(t, bDir, "http://127.0.0.1:1", 300*time.Millisecond, 8421)
 	defer stopB()
-	if _, err = b.CreateTodo("", "offline b", "", 2, ""); err != nil {
+	if _, err = b.CreateTodo(y.Str("list_id"), "offline b", "", 2, ""); err != nil {
 		t.Fatal(err)
 	}
 	after := waitSync(t, a, b, 6)

@@ -25,3 +25,10 @@ func tryLock(f *os.File, exclusive bool) error {
 }
 
 const connectionRefused = syscall.ECONNREFUSED
+
+// Reject mount points, hard-linked files and links before opening entries.
+func localEntry(root, entry os.FileInfo) bool {
+	a, ok := root.Sys().(*syscall.Stat_t)
+	b, valid := entry.Sys().(*syscall.Stat_t)
+	return ok && valid && a.Dev == b.Dev && (entry.IsDir() || b.Nlink == 1) && entry.Mode()&os.ModeSymlink == 0
+}

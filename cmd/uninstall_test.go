@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,8 +16,12 @@ import (
 	"time"
 
 	"tsdo/internal/config"
+	"tsdo/internal/control"
+	"tsdo/internal/core"
 	"tsdo/internal/group"
+	"tsdo/internal/model"
 	"tsdo/internal/proc"
+	"tsdo/internal/reminder"
 	"tsdo/internal/testrelay"
 )
 
@@ -399,5 +404,294 @@ func TestUninstallRoleChanged(t *testing.T) {
 	}))
 	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "devices end") || !nearbyState(t, a).CanEnd() {
 		t.Fatal("stale confirmation bypassed a new role")
+	}
+}
+
+func lossFixture(t *testing.T) (config.Config, *core.Core, reminder.Store, reminder.Binding) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("TSDO_REMINDER_DIR", filepath.Join(t.TempDir(), "client"))
+	c, err := core.Open(dir)
+	if err != nil {
+		t.Fatal("fixture")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal("loopback unavailable")
+	}
+	defer ln.Close()
+	b := reminder.Binding{Scope: c.Scope(), ID: reminder.NewID(), Digest: strings.Repeat("a", 64)}
+	return testConfig(t, dir, "http://"+ln.Addr().String()), c, reminder.ForReplica(dir), b
+}
+
+func TestUninstallClientLoss(t *testing.T) {
+	for _, lang := range []string{"en", "zh"} {
+		for _, kind := range []string{"send", "muted", "old", "unavailable", "unlocated", "other", "terminal"} {
+			t.Run(lang+"/"+kind, func(t *testing.T) {
+				cfg, c, s, b := lossFixture(t)
+				ask := kind != "other" && kind != "terminal"
+				switch kind {
+				case "unavailable":
+					if os.Mkdir(s.Dir, 0700) != nil || os.WriteFile(filepath.Join(s.Dir, "pending.json"), []byte("{"), 0600) != nil {
+						t.Fatal("unreadable fixture")
+					}
+				case "unlocated":
+					t.Setenv("TSDO_REMINDER_DIR", "relative")
+				default:
+					switch kind {
+					case "other":
+						b.Replica = strings.Repeat("b", 64)
+					case "old":
+						b.Generation = reminder.NewID()
+					case "terminal":
+						if _, err := c.EndSubmission(core.Submission{Scope: c.Scope(), ID: b.ID, Digest: b.Digest}); err != nil {
+							t.Fatal("terminal fixture")
+						}
+					}
+					x, err := s.Prepare(b, "send", 0)
+					if err != nil {
+						t.Fatal("client action")
+					}
+					if kind == "muted" {
+						x, err = s.Mark(x)
+						if err != nil || s.Mute(x, true) != nil {
+							t.Fatal("muted fixture")
+						}
+					}
+				}
+				out, _ := uninstallCLI(t, cfg, lang, "", "--yes")
+				loss, outside := "Give up", "browsers"
+				if lang == "zh" {
+					loss, outside = "放弃核验", "浏览器"
+				}
+				if strings.Contains(out, loss) != ask || !strings.Contains(out, outside) || strings.Contains(out, b.Digest) {
+					t.Error("missing or excessive submission warning")
+				}
+				if kind == "other" && strings.Contains(out, b.ID) || ask && kind != "unavailable" && kind != "unlocated" && (!strings.Contains(out, b.ID) || !strings.Contains(out, b.Generation)) {
+					t.Error("wrong client scope")
+				}
+				if ask {
+					if _, err := os.Stat(cfg.StateDir); err != nil {
+						t.Fatal("ordinary yes erased a pending action")
+					}
+					if _, err := uninstallCLI(t, cfg, lang, "y\nn\n"); err != nil {
+						t.Fatal("cancel")
+					}
+					if _, err := os.Stat(cfg.StateDir); err != nil {
+						t.Fatal("one confirmation answered both questions")
+					}
+					if _, err := uninstallCLI(t, cfg, lang, "y\n是\n"); err != nil {
+						t.Fatal("independent consent rejected")
+					}
+				}
+				if _, err := os.Stat(cfg.StateDir); !os.IsNotExist(err) {
+					t.Fatal("removal not completed")
+				}
+				if kind != "unavailable" && kind != "unlocated" {
+					if rows, err := s.List(); err != nil || len(rows) != 1 {
+						t.Fatal("deleted reminders")
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestUninstallServerLoss(t *testing.T) {
+	for _, kind := range []string{"partial", "not-executed", "stale-send", "retry", "end", "finished", "unknown", "in-progress"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg, c, s, b := lossFixture(t)
+			fields := map[string]any{"title": "synthetic private input"}
+			b.Digest, _ = control.RequestDigest(model.KindTodoCreate, "", "", fields)
+			sub := core.Submission{Scope: c.Scope(), ID: b.ID, Digest: b.Digest, Mutation: core.Mutation{Kind: model.KindTodoCreate, Target: "item", Input: fields, Fields: fields}}
+			switch kind {
+			case "in-progress", "unknown":
+				q := control.Request{Replica: b.Replica, Generation: b.Generation, ID: b.ID, Digest: b.Digest, CreatedAt: time.Now().UTC(),
+					Plan: control.Plan{Version: 1, Normalization: 1, Steps: []control.PlanStep{{Index: 1, Kind: string(model.KindTodoCreate)}}}}
+				if _, err := c.Control.Begin(q); err != nil {
+					t.Fatal("prepare server")
+				}
+				if kind == "unknown" {
+					if _, err := c.Control.RecordStep(b.ID, control.StepResult{Index: 1, Outcome: control.StateUnknown, At: time.Now().UTC()}); err != nil {
+						t.Fatal("unknown server result")
+					}
+				}
+			default:
+				block := func() { c.Clock.Observe(model.HLC{Wall: time.Now().Add(time.Hour).UnixMilli()}) }
+				if kind == "partial" {
+					c.OnLocalOp = func(model.Op) { block() }
+				} else if kind != "finished" {
+					block()
+				}
+				r, _, err := c.Submit(sub)
+				if kind == "finished" && (err != nil || !r.Complete()) || kind != "finished" && (r.State != control.StateNotExecuted || (r.Completed() == 1) != (kind == "partial")) {
+					t.Fatal("unexpected server result")
+				}
+				if kind == "retry" || kind == "end" || kind == "stale-send" {
+					action, base := kind, r.Version
+					if kind == "stale-send" {
+						action, base = "send", 0
+					}
+					if _, err := s.Prepare(b, action, base); err != nil {
+						t.Fatal("new client action")
+					}
+				}
+			}
+			out, err := uninstallCLI(t, cfg, "en", "", "--yes")
+			ask := kind != "not-executed" && kind != "stale-send" && kind != "finished"
+			if strings.Contains(out, "Give up") != ask || strings.Contains(out, "synthetic private input") || strings.Contains(out, b.Digest) {
+				t.Error("wrong server warning")
+			}
+			if kind == "partial" && (!strings.Contains(out, "1/2") || !strings.Contains(out, b.ID)) || kind == "not-executed" && !strings.Contains(out, "retry") {
+				t.Error("missing progress or retry warning")
+			}
+			if _, e := os.Stat(cfg.StateDir); ask && e != nil || !ask && (!os.IsNotExist(e) || err != nil) {
+				t.Fatal("wrong server loss decision")
+			}
+		})
+	}
+}
+
+func TestUninstallLossRecheck(t *testing.T) {
+	for _, change := range []string{"mute", "new-action", "end", "sent", "another-store", "other-replica", "ledger-replaced", "child"} {
+		t.Run(change, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("TSDO_REMINDER_DIR", filepath.Join(t.TempDir(), "client"))
+			cl, cfg, _ := startLocal(t, dir)
+			scope, err := cl.Scope()
+			if err != nil {
+				t.Fatal("replica context")
+			}
+			s := reminder.ForReplica(dir)
+			b := reminder.Binding{Scope: scope, ID: reminder.NewID(), Digest: strings.Repeat("c", 64)}
+			x, err := s.Prepare(b, "retry", 1)
+			if err != nil {
+				t.Fatal("prepare")
+			}
+			if _, err := uninstallCLI(t, cfg, "en", "", "--yes"); err == nil {
+				t.Fatal("unattended loss returned success")
+			}
+			if _, err := cl.Scope(); err != nil {
+				t.Fatal("missing confirmation stopped the service")
+			}
+			root := NewRootCmd()
+			root.SetArgs([]string{"uninstall", "--yes", "--state-dir", dir, "--local-port", strconv.Itoa(cfg.LocalPort)})
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetIn(beforeConfirmation(func() {
+				var err error
+				switch change {
+				case "mute":
+					err = s.Mute(x, true)
+				case "new-action":
+					_, err = s.Prepare(b, "retry", 1)
+				case "end":
+					_, err = s.Prepare(b, "end", 1)
+				case "sent":
+					_, err = s.Mark(x)
+				case "child":
+					err = os.Mkdir(filepath.Join(dir, "nested"), 0700)
+				case "other-replica":
+					b.Replica = strings.Repeat("1", 64)
+					_, err = s.Prepare(b, "send", 0)
+				case "another-store", "ledger-replaced":
+					dest := s.Dir + "-new"
+					if err = os.CopyFS(dest, os.DirFS(s.Dir)); err != nil {
+						t.Fatal("copy ledger")
+					}
+					for _, name := range []string{"pending.lock", "pending.json"} {
+						if os.Chmod(filepath.Join(dest, name), 0600) != nil {
+							t.Fatal("private ledger")
+						}
+					}
+					if os.Chmod(dest, 0700) != nil {
+						t.Fatal("private store")
+					}
+					if change == "another-store" {
+						t.Setenv("TSDO_REMINDER_DIR", dest)
+					} else if err = os.Rename(s.Dir, s.Dir+"-original"); err == nil {
+						err = os.Rename(dest, s.Dir)
+					}
+				}
+				if err != nil {
+					t.Fatal("change fixture")
+				}
+			}))
+			err = root.Execute()
+			if change == "mute" || change == "other-replica" {
+				if _, e := os.Stat(dir); err != nil || !os.IsNotExist(e) {
+					t.Fatal("unrelated change invalidated consent")
+				}
+				if xs, e := s.List(); e != nil || len(xs) == 0 {
+					t.Fatal("external ledger lost")
+				}
+			} else {
+				if err == nil {
+					t.Fatal("changed scope inherited consent")
+				}
+				if now, err := cl.Scope(); err != nil || now != scope {
+					t.Fatal("changed scope stopped service")
+				}
+			}
+		})
+	}
+}
+
+func TestUninstallDuringShutdown(t *testing.T) {
+	for _, kind := range []string{"client", "nested", "identity", "control"} {
+		t.Run(kind, func(t *testing.T) {
+			cfg, c, s, b := lossFixture(t)
+			lease, err := proc.Acquire(cfg.StateDir)
+			if err != nil {
+				t.Fatal("lease")
+			}
+			defer lease.Close()
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal("listen")
+			}
+			cfg.LocalPort = ln.Addr().(*net.TCPAddr).Port
+			var changed atomic.Bool
+			server := http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Connection", "close")
+				if r.Method == "GET" {
+					io.WriteString(w, lease.ID)
+					return
+				}
+				if r.URL.Path != "/local/"+lease.ID+"/shutdown" {
+					w.WriteHeader(404)
+					return
+				}
+				var err error
+				switch kind {
+				case "client":
+					_, err = s.Prepare(b, "end", 0)
+				case "nested":
+					err = os.Mkdir(filepath.Join(cfg.StateDir, "nested"), 0700)
+				case "identity":
+					err = os.Rename(filepath.Join(cfg.StateDir, "state.json"), filepath.Join(cfg.StateDir, "displaced"))
+				case "control":
+					_, err = c.EndSubmission(core.Submission{ID: b.ID, Scope: c.Scope(), Digest: b.Digest})
+				}
+				if err != nil || lease.Close() != nil || ln.Close() != nil {
+					w.WriteHeader(500)
+					return
+				}
+				changed.Store(true)
+			})}
+			done := make(chan struct{})
+			go func() { defer close(done); _ = server.Serve(ln) }()
+			defer func() { server.Close(); <-done }()
+			_, err = uninstallCLI(t, cfg, "en", "", "--yes")
+			if err == nil || !changed.Load() {
+				t.Fatal("missed late change")
+			}
+			if _, err := os.Stat(filepath.Join(cfg.StateDir, "ops")); err != nil {
+				t.Fatal("removed changed replica")
+			}
+			if _, err := os.Stat(filepath.Join(cfg.StateDir, "remove.lock")); !os.IsNotExist(err) {
+				t.Fatal("stranded removal marker")
+			}
+		})
 	}
 }

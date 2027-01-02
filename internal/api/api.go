@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -16,7 +18,7 @@ import (
 	"tsdo/internal/model"
 )
 
-//go:embed web
+//go:embed web/index.html web/app.js web/input.js web/submission.js web/history.js
 var webFS embed.FS
 
 // Syncer is implemented by sync.Engine. Keeping it as an interface avoids an
@@ -36,11 +38,20 @@ type API struct {
 	groups   *group.Store
 	pairing  Pairing
 	instance string
+	undoKey  [32]byte
 	shutdown func()
 }
 
+const (
+	maxCompleteRequest = 2 << 20
+	maxBusinessPayload = 1 << 20
+)
+
+var errMissingEntityVersion = errors.New("entity_version required")
+
 func New(c *core.Core, s Syncer, version string, groups *group.Store) *API {
 	a := &API{core: c, sync: s, version: version, groups: groups}
+	rand.Read(a.undoKey[:])
 	if groups != nil {
 		groups.OnAdvance(a.groupChanged)
 	}
@@ -87,7 +98,7 @@ func (a *API) LocalMux(instance string) http.Handler {
 			io.WriteString(w, instance)
 		case strings.HasPrefix(r.URL.Path, prefix+"/"):
 			pinned.ServeHTTP(w, r)
-		case strings.HasPrefix(r.URL.Path, "/local/") || strings.HasPrefix(r.URL.Path, "/group") || r.URL.Path == "/origins" || (r.Method != http.MethodGet && r.Method != http.MethodHead):
+		case strings.HasPrefix(r.URL.Path, "/local/") || strings.HasPrefix(r.URL.Path, "/group") || strings.HasPrefix(r.URL.Path, "/submissions") || strings.HasPrefix(r.URL.Path, "/deleted") || r.URL.Path == "/origins" || r.URL.Path == "/snapshot" || strings.HasPrefix(r.URL.Path, "/lists/") || strings.HasPrefix(r.URL.Path, "/todos/") || (r.Method != http.MethodGet && r.Method != http.MethodHead):
 			http.Error(w, "local instance changed", http.StatusPreconditionFailed)
 		case r.URL.Path == "/" || r.URL.Path == "/web" || strings.HasPrefix(r.URL.Path, "/web/"):
 			http.Redirect(w, r, prefix+"/web/", http.StatusFound)
@@ -113,21 +124,35 @@ func (a *API) localRoutes() http.Handler {
 	if a.groups != nil {
 		a.groupRoutes(mux)
 	}
+	a.submissionRoutes(mux)
 	mux.HandleFunc("GET /health", a.handleHealth)
 	mux.HandleFunc("GET /nodes", a.handleNodes)
 	mux.HandleFunc("GET /origins", a.handleOrigins)
+	mux.HandleFunc("GET /snapshot", func(w http.ResponseWriter, r *http.Request) {
+		snap := a.core.Snapshot()
+		writeJSON(w, http.StatusOK, map[string]any{"lists": snap.Lists, "todos": snap.Todos, "replica": a.replicaRef(), "scope": a.core.Scope()})
+	})
+	mux.HandleFunc("GET /lists/{id}", func(w http.ResponseWriter, r *http.Request) {
+		list := a.core.Store.GetListAny(r.PathValue("id"))
+		if list == nil {
+			http.Error(w, "list_not_found", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"list": list})
+	})
 	mux.HandleFunc("GET /lists", a.handleLists)
 	mux.HandleFunc("POST /lists", a.handleCreateList)
 	mux.HandleFunc("PATCH /lists/{id}", a.handlePatchList)
 	mux.HandleFunc("DELETE /lists/{id}", a.handleDeleteList)
 	mux.HandleFunc("GET /todos", a.handleTodos)
+	mux.HandleFunc("GET /todos/{id}", a.handleTodoDetail)
 	mux.HandleFunc("POST /todos", a.handleCreateTodo)
 	mux.HandleFunc("PATCH /todos/{id}", a.handlePatchTodo)
 	mux.HandleFunc("DELETE /todos/{id}", a.handleDeleteTodo)
 	mux.HandleFunc("POST /todos/{id}/restore", a.handleRestoreTodo)
 	mux.HandleFunc("GET /events", a.handleEvents)
 	mux.HandleFunc("GET /sync/status", func(w http.ResponseWriter, r *http.Request) {
-		if a.sync == nil {
+		if a.sync == nil || a.core.Protection() != "" {
 			writeJSON(w, http.StatusOK, map[string]any{"node": a.core.NodeID(), "peers": []any{}})
 			return
 		}
@@ -178,21 +203,34 @@ func (a *API) localRoutes() http.Handler {
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/web/", http.StatusFound)
 	})
-	return mux
+	// A protected service has no worker, no transport and no grant to
+	// resume a group action. Even GET on pairing helpers can change state.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead
+		if !read && !(r.Method == http.MethodPost && r.URL.Path == "/shutdown") || strings.HasPrefix(r.URL.Path, "/group/") {
+			if reason := a.core.Protection(); reason != "" {
+				http.Error(w, "protected_"+reason, http.StatusConflict)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (a *API) handleHealth(w http.ResponseWriter, r *http.Request) {
 	mode, state := "local", "offline"
-	if a.pairing != nil && a.groups.Status().State == group.Active {
+	reason := a.core.Protection()
+	if reason == "" && a.pairing != nil && a.groups.Status().State == group.Active {
 		mode = "tailcat"
 		if ready, ok := a.sync.(interface{ Ready() bool }); ok && ready.Ready() {
 			state = "ready"
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"node":    a.core.NodeID(),
-		"version": a.version,
+		"ok":         true,
+		"protection": reason,
+		"node":       a.core.NodeID(),
+		"version":    a.version,
 		"net": map[string]any{
 			"mode":     mode,
 			"state":    state,
@@ -211,226 +249,68 @@ func (a *API) handleLists(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"lists": a.core.Store.Lists()})
 }
 
+func (a *API) handleTodos(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	done := q.Get("include_done")
+	writeJSON(w, http.StatusOK, map[string]any{"todos": a.core.Store.Todos(q.Get("list_id"), done == "1" || done == "true")})
+}
+
+func (a *API) handleTodoDetail(w http.ResponseWriter, r *http.Request) {
+	todo, deletion := a.core.TodoDetail(r.PathValue("id"))
+	if todo == nil {
+		http.Error(w, "todo_not_found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"todo": todo, "delete_operation": deletion})
+}
+
 func (a *API) handleCreateList(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Name string `json:"name"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	name := strings.TrimSpace(body.Name)
-	if name == "" {
-		http.Error(w, "name required", http.StatusBadRequest)
-		return
-	}
-	order := 0
-	for _, l := range a.core.Store.Lists() {
-		if l.Int("order") >= order {
-			order = l.Int("order") + 1
-		}
-	}
-	id := core.NewEntityID()
-	if _, err := a.core.Mutate(model.KindListCreate, id, map[string]any{
-		"name": name, "order": order, "created_at": model.NowRFC3339(),
-	}); err != nil {
-		httpError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"list": a.core.Store.GetList(id)})
+	a.mutate(w, r, model.KindListCreate)
 }
 
 func (a *API) handlePatchList(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if a.core.Store.GetList(id) == nil {
-		http.Error(w, "list not found", http.StatusNotFound)
-		return
-	}
-	var body map[string]any
-	if !readJSON(w, r, &body) {
-		return
-	}
-	fields := map[string]any{}
-	for _, k := range []string{"name", "order"} {
-		if v, ok := body[k]; ok {
-			fields[k] = v
-		}
-	}
-	if len(fields) == 0 {
-		http.Error(w, "no updatable fields", http.StatusBadRequest)
-		return
-	}
-	if _, err := a.core.Mutate(model.KindListUpdate, id, fields); err != nil {
-		httpError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"list": a.core.Store.GetList(id)})
+	a.mutate(w, r, model.KindListUpdate)
 }
 
 func (a *API) handleDeleteList(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if a.core.Store.GetList(id) == nil {
-		http.Error(w, "list not found", http.StatusNotFound)
-		return
-	}
-	if _, err := a.core.Mutate(model.KindListDelete, id, nil); err != nil {
-		httpError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-func (a *API) handleTodos(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	list := q.Get("list_id")
-	includeDone := q.Get("include_done") == "1" || q.Get("include_done") == "true"
-	writeJSON(w, http.StatusOK, map[string]any{"todos": a.core.Store.Todos(list, includeDone)})
-}
-
-func (a *API) ensureList(listID string) (string, error) {
-	if listID != "" {
-		if a.core.Store.GetList(listID) == nil {
-			return "", fmt.Errorf("unknown list %q", listID)
-		}
-		return listID, nil
-	}
-	for _, l := range a.core.Store.Lists() {
-		if strings.EqualFold(l.Str("name"), "Inbox") {
-			return l.ID, nil
-		}
-	}
-	id := core.NewEntityID()
-	if _, err := a.core.Mutate(model.KindListCreate, id, map[string]any{
-		"name": "Inbox", "order": 0, "created_at": model.NowRFC3339(),
-	}); err != nil {
-		return "", err
-	}
-	return id, nil
+	a.mutate(w, r, model.KindListDelete)
 }
 
 func (a *API) handleCreateTodo(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		ListID   string `json:"list_id"`
-		Title    string `json:"title"`
-		Notes    string `json:"notes"`
-		Priority *int   `json:"priority"`
-		Due      string `json:"due"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	title := strings.TrimSpace(body.Title)
-	if title == "" {
-		http.Error(w, "title required", http.StatusBadRequest)
-		return
-	}
-	listID, err := a.ensureList(body.ListID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	priority := 2
-	if body.Priority != nil {
-		priority = *body.Priority
-	}
-	if priority < 0 || priority > 3 {
-		http.Error(w, "priority must be 0..3", http.StatusBadRequest)
-		return
-	}
-	due, ok := normalizeDue(body.Due)
-	if !ok {
-		http.Error(w, "due must be YYYY-MM-DD (UTC midnight) or RFC3339; stored in UTC", http.StatusBadRequest)
-		return
-	}
-	id := core.NewEntityID()
-	if _, err := a.core.Mutate(model.KindTodoCreate, id, map[string]any{
-		"list_id":    listID,
-		"title":      title,
-		"notes":      body.Notes,
-		"priority":   priority,
-		"due":        due,
-		"done":       false,
-		"deleted":    false,
-		"created_at": model.NowRFC3339(),
-	}); err != nil {
-		httpError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, map[string]any{"todo": a.core.Store.GetTodo(id)})
+	a.mutate(w, r, model.KindTodoCreate)
 }
 
 func (a *API) handlePatchTodo(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if a.core.Store.GetTodo(id) == nil {
-		http.Error(w, "todo not found", http.StatusNotFound)
-		return
-	}
-	var body map[string]any
-	if !readJSON(w, r, &body) {
-		return
-	}
-	fields := map[string]any{}
-	for _, k := range []string{"title", "notes", "due", "done", "list_id"} {
-		if v, ok := body[k]; ok {
-			fields[k] = v
-		}
-	}
-	if v, ok := body["priority"]; ok {
-		p := model.AsInt(v)
-		if p < 0 || p > 3 {
-			http.Error(w, "priority must be 0..3", http.StatusBadRequest)
-			return
-		}
-		fields["priority"] = p
-	}
-	if v, ok := body["title"]; ok && strings.TrimSpace(model.AsString(v)) == "" {
-		http.Error(w, "title cannot be empty", http.StatusBadRequest)
-		return
-	}
-	if v, ok := body["list_id"]; ok {
-		if _, err := a.ensureList(model.AsString(v)); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-	}
-	if v, ok := body["due"]; ok {
-		due, valid := normalizeDue(model.AsString(v))
-		if !valid {
-			http.Error(w, "due must be YYYY-MM-DD (UTC midnight) or RFC3339; stored in UTC", http.StatusBadRequest)
-			return
-		}
-		fields["due"] = due
-	}
-	if len(fields) == 0 {
-		http.Error(w, "no updatable fields", http.StatusBadRequest)
-		return
-	}
-	if _, err := a.core.Mutate(model.KindTodoUpdate, id, fields); err != nil {
-		httpError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"todo": a.core.Store.GetTodo(id)})
+	a.mutate(w, r, model.KindTodoUpdate)
 }
 
 func (a *API) handleDeleteTodo(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if a.core.Store.GetTodo(id) == nil {
-		http.Error(w, "todo not found", http.StatusNotFound)
-		return
-	}
-	if _, err := a.core.Mutate(model.KindTodoDelete, id, nil); err != nil {
-		httpError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	a.mutate(w, r, model.KindTodoDelete)
 }
 
 func (a *API) handleRestoreTodo(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	if _, err := a.core.Mutate(model.KindTodoRestore, id, nil); err != nil {
-		httpError(w, err)
+	a.mutate(w, r, model.KindTodoRestore)
+}
+
+func (a *API) mutate(w http.ResponseWriter, r *http.Request, kind model.OpKind) {
+	m, err := readRequest(r, kind)
+	if err != nil {
+		status := http.StatusBadRequest
+		if errors.Is(err, errMissingEntityVersion) || errors.Is(err, core.ErrListVersionRequired) || errors.Is(err, errMissingAssignment) {
+			status = http.StatusPreconditionRequired
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"todo": a.core.Store.GetTodo(id)})
+	if !a.checkBinding(r, m) {
+		http.Error(w, "target_changed", http.StatusConflict)
+		return
+	}
+	if r.Header.Get(submissionHeader) == "" {
+		http.Error(w, "submission_id required", http.StatusPreconditionRequired)
+		return
+	}
+	a.boundMutation(w, r, m)
 }
 
 func (a *API) handleEvents(w http.ResponseWriter, r *http.Request) {
@@ -471,39 +351,10 @@ func (a *API) handleEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func normalizeDue(s string) (string, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return "", true
-	}
-	if len(s) == 10 {
-		// Date-only input is treated as midnight UTC, so every device stores
-		// the same absolute instant regardless of its local timezone.
-		if t, err := time.Parse("2006-01-02", s); err == nil {
-			return t.UTC().Format(time.RFC3339), true
-		}
-	}
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t.UTC().Format(time.RFC3339), true
-	}
-	return "", false
-}
-
-func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	defer r.Body.Close()
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(v); err != nil {
-		http.Error(w, "bad json: "+err.Error(), http.StatusBadRequest)
-		return false
-	}
-	return true
-}
-
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	json.NewEncoder(w).Encode(v)
-}
-
-func httpError(w http.ResponseWriter, err error) {
-	http.Error(w, err.Error(), http.StatusInternalServerError)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
 }

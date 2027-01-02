@@ -1,8 +1,9 @@
 package opstore
 
 import (
-	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,79 +11,134 @@ import (
 	"strings"
 	"sync"
 
+	"tsdo/internal/control"
 	"tsdo/internal/model"
+	"tsdo/internal/persist"
 )
 
 // Log is the append-only operation log. One JSONL file per originating node:
 // ops/<node>.jsonl. In-memory indexes are rebuilt from the files on Open.
 type Log struct {
-	dir      string
-	fsync    bool
-	mu       sync.Mutex
-	seqs     map[string]uint64
-	ops      map[string][]model.Op
-	warnings []string
-	prefixes map[string][]digest
+	dir       string
+	fsync     bool
+	mu        sync.Mutex
+	dirInfo   os.FileInfo
+	readOnly  bool
+	protected bool
+	receipts  map[string][]control.Proof
+	proofs    map[string]fileProof
+	gaps      map[string][][2]uint64
+	ops       map[string][]model.Op
+	warnings  []string
+	prefixes  map[string][]digest
 }
 
+var ErrProtected = errors.New("operation history requires inspection")
+
 func Open(dir string, fsync bool) (*Log, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	return open(dir, fsync, false)
+}
+
+// OpenReadOnly never creates the directory. Damaged histories retain only
+// their verified prefixes for local diagnosis, even when the writer refuses
+// startup.
+func OpenReadOnly(dir string) (*Log, error) {
+	return open(dir, false, true)
+}
+
+func open(dir string, fsync, readOnly bool) (*Log, error) {
+	if !readOnly {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
 		return nil, err
 	}
-	l := &Log{dir: dir, fsync: fsync, seqs: map[string]uint64{}, ops: map[string][]model.Op{}, prefixes: map[string][]digest{}}
+	if !info.IsDir() {
+		return nil, ErrProtected
+	}
+	l := &Log{receipts: map[string][]control.Proof{}, dir: dir, dirInfo: info, fsync: fsync, readOnly: readOnly, ops: map[string][]model.Op{}, prefixes: map[string][]digest{}, proofs: map[string]fileProof{}, gaps: map[string][][2]uint64{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	for _, ent := range entries {
-		name := ent.Name()
-		if ent.IsDir() || !strings.HasSuffix(name, ".jsonl") {
+		node, ok := strings.CutSuffix(ent.Name(), ".jsonl")
+		if !ok {
 			continue
 		}
-		node := strings.TrimSuffix(name, ".jsonl")
-		if err := l.loadFile(node, filepath.Join(dir, name)); err != nil {
+		if !ValidNode(node) {
+			l.protected = true
+			l.warnings = append(l.warnings, "invalid origin filename")
+			continue
+		}
+		o, err := l.readOrigin(node)
+		if err != nil {
 			return nil, err
 		}
+		if o.State != FileStable {
+			l.protected = true
+			l.warnings = append(l.warnings, fmt.Sprintf("%s: %s %s", node, o.State, o.Reason))
+			if o.gap[0] != 0 {
+				l.gaps[node] = [][2]uint64{o.gap}
+			}
+		}
+		if o.Duplicates > 0 {
+			l.warnings = append(l.warnings, fmt.Sprintf("%s: %d duplicate records", node, o.Duplicates))
+		}
+		if o.Identity != nil {
+			l.proofs[node] = o.proof
+		}
+		if len(o.ops) > 0 {
+			l.ops[node] = o.ops
+			l.receipts[node] = o.receipts
+			for _, op := range o.ops {
+				l.indexPrefix(op)
+			}
+		}
+	}
+	if !l.sameDirectory() {
+		return nil, ErrProtected
 	}
 	return l, nil
 }
 
-func (l *Log) loadFile(node, path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
+func (l *Log) sameDirectory() bool {
+	fi, err := os.Lstat(l.dir)
+	return err == nil && os.SameFile(l.dirInfo, fi)
+}
+
+func (l *Log) Protected() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.protected
+}
+
+// Protect stops all further appends if a durable operation and the
+// materialized result disagree. Only a fresh inspection can clear it.
+func (l *Log) Protect() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.protected = true
+	l.warnings = append(l.warnings, "operation result could not be verified")
+}
+
+// EntityOps returns only the verified history for one exact typed target.
+// Recovery checks must consider all origins, not just the latest entry.
+func (l *Log) EntityOps(kind, id string) []model.Op {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []model.Op
+	for _, ops := range l.ops {
+		for _, op := range ops {
+			if op.Target == id && op.EntityKind() == kind {
+				out = append(out, op.Clone())
+			}
+		}
 	}
-	for i, line := range bytes.Split(data, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
-		}
-		var op model.Op
-		if err := json.Unmarshal(line, &op); err != nil {
-			l.warnings = append(l.warnings, fmt.Sprintf("%s line %d: corrupt json (%v)", filepath.Base(path), i+1, err))
-			continue
-		}
-		if op.Node != node {
-			l.warnings = append(l.warnings, fmt.Sprintf("%s line %d: node mismatch %q", filepath.Base(path), i+1, op.Node))
-			continue
-		}
-		if op.Seq == 0 {
-			l.warnings = append(l.warnings, fmt.Sprintf("%s line %d: missing seq", filepath.Base(path), i+1))
-			continue
-		}
-		if op.ID == "" {
-			op.ID = fmt.Sprintf("%s:%d", op.Node, op.Seq)
-		}
-		l.ops[node] = append(l.ops[node], op)
-		if op.Seq > l.seqs[node] {
-			l.seqs[node] = op.Seq
-		}
-	}
-	sort.Slice(l.ops[node], func(a, b int) bool { return l.ops[node][a].Seq < l.ops[node][b].Seq })
-	for _, op := range l.ops[node] {
-		l.indexPrefix(op)
-	}
-	return nil
+	return out
 }
 
 // ValidNode reports whether node is safe to use as a log file name. Node IDs
@@ -102,60 +158,138 @@ func ValidNode(node string) bool {
 	return true
 }
 
-// Append persists op and updates in-memory indexes. Writes are idempotent:
-// an op at or below the known max seq for its node is ignored.
+// Append accepts only the next position or an exact replay. Any uncertain
+// disk outcome disables subsequent appends across all origins.
 func (l *Log) Append(op model.Op) error {
-	if !ValidNode(op.Node) || op.Seq == 0 {
-		return fmt.Errorf("invalid op %q", op.ID)
+	return l.AppendWithReceipt(op, nil, nil)
+}
+
+func (l *Log) VerifyLocal(node string, journal *control.Store, scope control.Scope) error {
+	l.mu.Lock()
+	proofs := append([]control.Proof(nil), l.receipts[node]...)
+	for source, rows := range l.receipts {
+		if source != node && len(rows) > 0 {
+			l.mu.Unlock()
+			return control.ErrProtected
+		}
+	}
+	l.mu.Unlock()
+	return journal.Verify(scope, proofs)
+}
+
+// CheckFiles detects replacement, truncation and unexpected origin files
+// before a live writer exposes its earlier snapshot to another peer.
+func (l *Log) CheckFiles() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	fail := func() error { l.protected = true; return ErrProtected }
+	if l.protected || !l.sameDirectory() {
+		return fail()
+	}
+	entries, err := os.ReadDir(l.dir)
+	if err != nil {
+		return fail()
+	}
+	seen := 0
+	for _, entry := range entries {
+		node, ok := strings.CutSuffix(entry.Name(), ".jsonl")
+		if !ok {
+			continue
+		}
+		prior := l.proofs[node].info
+		fi, err := entry.Info()
+		if err != nil || !persist.Unchanged(prior, fi) {
+			return fail()
+		}
+		seen++
+	}
+	if seen != len(l.proofs) {
+		return fail()
+	}
+	return nil
+}
+
+// Hold the log lock until the independent checkpoint is durable. Only the
+// disk representation has a receipt. Every in-memory index uses model.Op.
+func (l *Log) AppendWithReceipt(op model.Op, receipt []byte, finish func() error) error {
+	var local control.Proof
+	if receipt != nil {
+		var err error
+		local, err = control.DecodeProof(receipt, op)
+		if err != nil || finish == nil {
+			return ErrProtected
+		}
+	}
+	op, ok := normalize(op)
+	if !ok {
+		return fmt.Errorf("invalid operation")
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if op.Seq <= l.seqs[op.Node] {
-		return nil
+	if l.protected || l.readOnly {
+		return ErrProtected
 	}
-	if op.ID == "" {
-		op.ID = fmt.Sprintf("%s:%d", op.Node, op.Seq)
+	if !l.sameDirectory() {
+		l.protected = true
+		return ErrProtected
 	}
-	path := filepath.Join(l.dir, op.Node+".jsonl")
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-	if err != nil {
-		return err
+	if i, ok := l.position(op.Node, op.Seq); ok {
+		if receipt == nil && sameOperation(l.ops[op.Node][i], op) {
+			return nil
+		}
+		return fmt.Errorf("conflicting operation")
+	}
+	if op.Seq != uint64(len(l.ops[op.Node]))+1 {
+		return fmt.Errorf("operation sequence gap")
 	}
 	b, err := json.Marshal(op)
 	if err != nil {
-		f.Close()
 		return err
 	}
+	if receipt != nil {
+		b = append(b[:len(b)-1], []byte(`,"local_receipt":`)...)
+		b = append(b, receipt...)
+		b = append(b, '}')
+	}
 	b = append(b, '\n')
-	_, werr := f.Write(b)
-	if werr == nil && l.fsync {
-		werr = f.Sync()
+	path := filepath.Join(l.dir, op.Node+".jsonl")
+	proof := l.proofs[op.Node]
+	info, err := persist.Append(path, proof.info, b, l.fsync)
+	if err != nil {
+		l.protected = true
+		l.warnings = append(l.warnings, "operation append could not be verified")
+		return errors.Join(ErrProtected, err)
 	}
-	cerr := f.Close()
-	if werr != nil {
-		return werr
+	if finish != nil {
+		if err := finish(); err != nil {
+			l.protected = true
+			return errors.Join(ErrProtected, err)
+		}
+		l.receipts[op.Node] = append(l.receipts[op.Node], local)
 	}
-	if cerr != nil {
-		return cerr
+	if proof.raw == nil {
+		proof.raw = sha256.New()
 	}
-	l.ops[op.Node] = append(l.ops[op.Node], op)
+	proof.raw.Write(b)
+	proof.info = info
+	l.proofs[op.Node] = proof
+	l.ops[op.Node] = append(l.ops[op.Node], op.Clone())
 	l.indexPrefix(op)
-	l.seqs[op.Node] = op.Seq
 	return nil
 }
 
 func (l *Log) LastSeq(node string) uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.seqs[node]
+	return uint64(len(l.ops[node]))
 }
 
 func (l *Log) Vector() model.VectorClock {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	vc := make(model.VectorClock, len(l.seqs))
-	for k, v := range l.seqs {
-		vc[k] = v
+	vc := make(model.VectorClock, len(l.ops))
+	for k, v := range l.ops {
+		vc[k] = uint64(len(v))
 	}
 	return vc
 }
@@ -174,8 +308,21 @@ func (l *Log) Nodes() []string {
 // OpsSince returns ops missing from vc, ordered by node then seq, capped at
 // limit. truncated reports whether more ops remain.
 func (l *Log) OpsSince(vc model.VectorClock, limit int) ([]model.Op, bool) {
+	ops, more, _ := l.BatchSince(vc, limit)
+	return ops, more
+}
+
+// BatchSince takes the advertised vector and page under one read lock.
+// A concurrent append cannot turn an end-of-history page into a gap.
+func (l *Log) BatchSince(vc model.VectorClock, limit int) ([]model.Op, bool, model.VectorClock) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	view := make(model.VectorClock, len(l.ops))
+	for n, ops := range l.ops {
+		if len(ops) > 0 {
+			view[n] = uint64(len(ops))
+		}
+	}
 	nodes := make([]string, 0, len(l.ops))
 	for n := range l.ops {
 		nodes = append(nodes, n)
@@ -184,34 +331,35 @@ func (l *Log) OpsSince(vc model.VectorClock, limit int) ([]model.Op, bool) {
 	var out []model.Op
 	for _, n := range nodes {
 		after := vc[n]
-		for _, op := range l.ops[n] {
-			if op.Seq <= after {
-				continue
-			}
+		if after >= uint64(len(l.ops[n])) {
+			continue
+		}
+		for _, op := range l.ops[n][after:] {
 			if len(out) >= limit {
-				return out, true
+				return out, true, view
 			}
-			out = append(out, op)
+			out = append(out, op.Clone())
 		}
 	}
-	return out, false
+	return out, false, view
 }
 
 func (l *Log) Range(node string, from, to uint64, limit int) []model.Op {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var out []model.Op
-	for _, op := range l.ops[node] {
-		if op.Seq < from {
-			continue
-		}
+	start := max(from, 1) - 1
+	if start >= uint64(len(l.ops[node])) {
+		return nil
+	}
+	for _, op := range l.ops[node][start:] {
 		if op.Seq > to {
 			break
 		}
 		if len(out) >= limit {
 			break
 		}
-		out = append(out, op)
+		out = append(out, op.Clone())
 	}
 	return out
 }
@@ -221,7 +369,10 @@ func (l *Log) All() map[string][]model.Op {
 	defer l.mu.Unlock()
 	out := make(map[string][]model.Op, len(l.ops))
 	for n, ops := range l.ops {
-		out[n] = append([]model.Op{}, ops...)
+		out[n] = make([]model.Op, len(ops))
+		for i, op := range ops {
+			out[n][i] = op.Clone()
+		}
 	}
 	return out
 }
@@ -234,35 +385,20 @@ func (l *Log) Warnings() []string {
 
 func (l *Log) Dir() string { return l.dir }
 
-// SeqGaps reports, per node, missing seq ranges in the persisted log.
+// SeqGaps reports the first gap per origin. Nothing past that boundary
+// contributes to the vector, prefixes or further diagnostic claims.
 func (l *Log) SeqGaps() map[string][][2]uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	out := map[string][][2]uint64{}
-	for n, ops := range l.ops {
-		var want uint64 = 1
-		var start uint64
-		inGap := false
-		for _, op := range ops {
-			if op.Seq == want {
-				if inGap {
-					out[n] = append(out[n], [2]uint64{start, want - 1})
-					inGap = false
-				}
-				want++
-				continue
-			}
-			if op.Seq > want {
-				if !inGap {
-					start = want
-					inGap = true
-				}
-				want = op.Seq + 1
-			}
-		}
-		if inGap {
-			out[n] = append(out[n], [2]uint64{start, want - 1})
-		}
+	out := make(map[string][][2]uint64, len(l.gaps))
+	for n, gaps := range l.gaps {
+		out[n] = append([][2]uint64(nil), gaps...)
 	}
 	return out
+}
+
+// EmptyReadOnly represents an initialized identity with no operations on
+// disk yet. Unlike Open it cannot create the operations directory.
+func EmptyReadOnly(dir string) *Log {
+	return &Log{dir: dir, readOnly: true, ops: map[string][]model.Op{}}
 }

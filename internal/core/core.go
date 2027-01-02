@@ -2,17 +2,19 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"sync"
 	"time"
 
 	"tsdo/internal/clock"
+	"tsdo/internal/control"
 	"tsdo/internal/events"
 	"tsdo/internal/model"
 	"tsdo/internal/opstore"
@@ -21,67 +23,122 @@ import (
 
 const maxPendingPerNode = 10000
 
-type State struct {
-	NodeID    string    `json:"node_id"`
-	CreatedAt time.Time `json:"created_at"`
-}
+var ErrTargetChanged = errors.New("target_changed")
 
 // Core glues clock, store, log and event hub together. Local mutations are
 // serialized through mu so log append order and seq assignment are stable.
 type Core struct {
-	mu        sync.Mutex
-	state     State
-	statePath string
-	Clock     *clock.Clock
-	Store     *store.Store
-	Log       *opstore.Log
-	Hub       *events.Hub
+	mu              sync.Mutex
+	offline         context.Context
+	stopReplication context.CancelFunc
+	state           State
+	protection      string
+	scope           control.Scope
+	archived        []control.Record
+	gaps            []control.Gap
+	executing       map[string]bool
+	Clock           *clock.Clock
+	Store           *store.Store
+	Log             *opstore.Log
+	Control         *control.Store
+	Hub             *events.Hub
 
 	OnLocalOp func(model.Op)
 
-	pending  map[string]map[uint64]model.Op
-	vc       model.VectorClock
-	warnings []string
-	nodeInfo model.NodeInfo // identity stamped onto locally created ops
+	pending   map[string]map[uint64]model.Op
+	skipped   map[string]skippedOp
+	skipOrder uint64
+	vc        model.VectorClock
+	warnings  []string
+	nodeInfo  model.NodeInfo // identity stamped onto locally created ops
 }
 
 func Open(stateDir string) (*Core, error) {
-	statePath := filepath.Join(stateDir, "state.json")
-	var st State
-	data, err := os.ReadFile(statePath)
-	switch {
-	case err == nil:
-		if err := json.Unmarshal(data, &st); err != nil {
-			return nil, fmt.Errorf("parse state.json: %w", err)
-		}
-	case os.IsNotExist(err):
-		st = State{NodeID: newID(4), CreatedAt: time.Now()}
-		if err := writeStateFile(statePath, st); err != nil {
-			return nil, err
-		}
-	default:
-		return nil, err
+	if MaintenanceBlocked(stateDir) {
+		return nil, ErrMaintenance
 	}
-	if st.NodeID == "" {
-		st.NodeID = newID(4)
-		if err := writeStateFile(statePath, st); err != nil {
-			return nil, err
-		}
-	}
-	lg, err := opstore.Open(filepath.Join(stateDir, "ops"), false)
+	st, err := openState(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	c := &Core{
-		state:     st,
-		statePath: statePath,
-		Clock:     clock.New(st.NodeID),
-		Store:     store.New(),
-		Log:       lg,
-		Hub:       events.NewHub(),
-		pending:   map[string]map[uint64]model.Op{},
-		vc:        lg.Vector(),
-		warnings:  lg.Warnings(),
+	journal, err := OpenJournal(stateDir, true)
+	if err != nil {
+		return nil, err
+	}
+	lg, err := opstore.Open(filepath.Join(stateDir, "ops"), true)
+	if err != nil {
+		return nil, err
+	}
+	if lg.Protected() {
+		return nil, opstore.ErrProtected
+	}
+	scope, err := VerifySubmissions(stateDir, st, journal, lg)
+	if err != nil {
+		return nil, err
+	}
+	journal.BindPosition(func() (control.BusinessPosition, error) { return lg.Position(st.NodeID) })
+	c := materialize(st, scope, journal, lg)
+	c.archived, c.gaps, err = RetiredRecords(stateDir, st)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// OpenService can project the verified business prefix without granting
+// any write or network authority. A protected handle is never promoted.
+func OpenService(dir string) (*Core, error) {
+	if MaintenanceBlocked(dir) {
+		return nil, ErrMaintenance
+	}
+	if !HasReplica(dir) {
+		return Open(dir)
+	}
+	v := Inspect(dir)
+	if v.Reason() == "" {
+		return Open(dir)
+	}
+	if v.Log == nil {
+		return nil, ErrCheck
+	}
+	c := materialize(v.State, control.Scope{}, nil, v.Log)
+	c.protection = v.Reason()
+	return c, nil
+}
+
+// Offline closes once on the first observed storage or ownership failure.
+// Shutdown runs outside the mutation lock and leaves the local API open.
+func (c *Core) Offline() <-chan struct{} { return c.offline.Done() }
+
+func (c *Core) Protection() string {
+	if c.protection != "" {
+		return c.protection
+	}
+	if c.Log.Protected() {
+		c.stopReplication()
+		return "history"
+	}
+	if err := c.CheckScope(); err != nil {
+		if errors.Is(err, ErrMaintenance) {
+			return "maintenance"
+		}
+		return "control"
+	}
+	return ""
+}
+
+func materialize(st State, scope control.Scope, journal *control.Store, lg *opstore.Log) *Core {
+	offline, stop := context.WithCancel(context.Background())
+	c := &Core{offline: offline, stopReplication: stop, scope: scope, executing: map[string]bool{},
+		state:   st,
+		Clock:   clock.New(st.NodeID),
+		Store:   store.New(),
+		Log:     lg,
+		Control: journal,
+		Hub:     events.NewHub(),
+		pending: map[string]map[uint64]model.Op{},
+		skipped: make(map[string]skippedOp),
+		vc:      lg.Vector(),
 	}
 	var maxH model.HLC
 	for _, ops := range lg.All() {
@@ -92,18 +149,8 @@ func Open(stateDir string) (*Core, error) {
 			}
 		}
 	}
-	if maxH.Wall > 0 {
-		c.Clock.Observe(maxH)
-	}
-	return c, nil
-}
-
-func writeStateFile(path string, st State) error {
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, data, 0o644)
+	c.Clock.Observe(maxH)
+	return c
 }
 
 func newID(n int) string {
@@ -184,7 +231,16 @@ func (c *Core) Warnings() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	out := append([]string{}, c.warnings...)
+	if len(c.skipped) > 0 {
+		out = append(out, "clock_skew")
+	}
 	out = append(out, c.Log.Warnings()...)
+	if c.protection != "" {
+		out = append(out, c.protection)
+	} else if err := c.Control.Check(); err != nil {
+		c.stopReplication()
+		out = append(out, err.Error())
+	}
 	return out
 }
 
@@ -194,41 +250,9 @@ func (c *Core) Vector() model.VectorClock {
 	return c.vc.Clone()
 }
 
-// Mutate appends a locally-originated op, applies it and broadcasts it.
-func (c *Core) Mutate(kind model.OpKind, target string, fields map[string]any) (model.Op, error) {
-	c.mu.Lock()
-	seq := c.Log.LastSeq(c.state.NodeID) + 1
-	info := c.nodeInfo.Clone()
-	op := model.Op{
-		ID:         fmt.Sprintf("%s:%d", c.state.NodeID, seq),
-		Node:       c.state.NodeID,
-		Seq:        seq,
-		HLC:        c.Clock.Now(),
-		Kind:       kind,
-		Target:     target,
-		Fields:     fields,
-		IPs:        info.IPs,
-		Hostname:   info.Hostname,
-		Account:    info.Account,
-		Platform:   info.Platform,
-		Username:   info.Username,
-		SyncIP:     info.SyncIP,
-		VerifyIP:   info.VerifyIP,
-		Candidates: info.Candidates,
-	}
-	if err := c.Log.Append(op); err != nil {
-		c.mu.Unlock()
-		return op, err
-	}
-	c.Store.Apply(op)
-	c.vc.Raise(op.Node, op.Seq)
-	c.mu.Unlock()
-
-	c.publish(op)
-	if cb := c.OnLocalOp; cb != nil {
-		cb(op)
-	}
-	return op, nil
+// EntityVersion returns the current opaque server version for one entity.
+func (c *Core) EntityVersion(kind, id string) (string, error) {
+	return c.Store.EntityVersion(kind, id)
 }
 
 func (c *Core) publish(op model.Op) {
@@ -238,9 +262,11 @@ func (c *Core) publish(op model.Op) {
 }
 
 type ReceiveResult struct {
-	Conflict bool
-	Applied  int
-	Gaps     map[string][2]uint64
+	Conflict  bool
+	Protected bool
+	Deferred  map[string]uint64
+	Applied   int
+	Gaps      map[string][2]uint64
 }
 
 // Never prefer one of two observed versions of a sequence, including
@@ -267,6 +293,9 @@ func (c *Core) conflictLocked(ops []model.Op) bool {
 			return true
 		}
 		seen[k] = i
+		if skipped, ok := c.skipped[op.Node]; ok && skipped.seq == op.Seq && skipped.digest != control.Fingerprint(op) {
+			return true
+		}
 		if old, ok := c.pending[op.Node][op.Seq]; ok && !sameOp(old, op) {
 			return true
 		}
@@ -286,18 +315,15 @@ func (c *Core) conflictLocked(ops []model.Op) bool {
 // arrive early are buffered until the gap is filled.
 func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 	c.mu.Lock()
+	if c.verifyScopeLocked() != nil || c.Log.Protected() {
+		c.mu.Unlock()
+		return ReceiveResult{Protected: true}
+	}
 	res := ReceiveResult{Gaps: map[string][2]uint64{}}
 	var applied []model.Op
-	now := time.Now().UnixMilli()
-	const skew = int64(5 * 60 * 1000)
 	valid := make([]model.Op, 0, len(ops))
 	for _, op := range ops {
 		if !opstore.ValidNode(op.Node) || op.Seq == 0 {
-			continue
-		}
-		if op.HLC.Wall > now+skew {
-			c.warnings = append(c.warnings,
-				fmt.Sprintf("rejected op %s:%d: HLC wall too far ahead (%dms)", op.Node, op.Seq, op.HLC.Wall-now))
 			continue
 		}
 		if op.HLC.Node == "" {
@@ -305,8 +331,7 @@ func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 		} else if op.HLC.Node != op.Node {
 			// HLC values are always issued by the op's origin node; anything
 			// else would allow crafting equal timestamps and breaking LWW.
-			c.warnings = append(c.warnings,
-				fmt.Sprintf("rejected op %s:%d: HLC node mismatch %q", op.Node, op.Seq, op.HLC.Node))
+			c.warnOnce("HLC node mismatch")
 			continue
 		}
 		if op.ID == "" {
@@ -321,12 +346,21 @@ func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 	}
 	for _, op := range valid {
 		cur := c.vc[op.Node]
-		if op.Seq <= cur {
+		if op.Seq <= cur || c.deferAhead(op, &res) {
 			continue
 		}
 		if op.Seq == cur+1 {
-			if c.applyRemoteLocked(op, &applied) {
-				c.drainPendingLocked(op.Node, &applied)
+			if !c.applyRemoteLocked(op, &applied) {
+				res.Protected = c.Log.Protected()
+				if res.Protected {
+					break
+				}
+				continue
+			}
+			delete(c.pending[op.Node], op.Seq)
+			c.drainPendingLocked(op.Node, &applied, &res)
+			if res.Protected {
+				break
 			}
 			continue
 		}
@@ -336,7 +370,7 @@ func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 			c.pending[op.Node] = m
 		}
 		if len(m) < maxPendingPerNode {
-			m[op.Seq] = op
+			m[op.Seq] = op.Clone()
 		}
 	}
 	for node, m := range c.pending {
@@ -353,6 +387,9 @@ func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 			res.Gaps[node] = [2]uint64{c.vc[node] + 1, maxSeq}
 		}
 	}
+	if res.Protected {
+		c.stopReplication()
+	}
 	c.mu.Unlock()
 	res.Applied = len(applied)
 	for _, op := range applied {
@@ -363,17 +400,20 @@ func (c *Core) ReceiveOps(ops []model.Op) ReceiveResult {
 
 func (c *Core) applyRemoteLocked(op model.Op, applied *[]model.Op) bool {
 	if err := c.Log.Append(op); err != nil {
-		c.warnings = append(c.warnings, fmt.Sprintf("append %s: %v", op.ID, err))
+		c.warnOnce("operation append failed")
 		return false
 	}
 	c.Store.Apply(op)
 	c.vc.Raise(op.Node, op.Seq)
+	if c.skipped[op.Node].seq == op.Seq {
+		delete(c.skipped, op.Node)
+	}
 	c.Clock.Observe(op.HLC)
 	*applied = append(*applied, op)
 	return true
 }
 
-func (c *Core) drainPendingLocked(node string, applied *[]model.Op) {
+func (c *Core) drainPendingLocked(node string, applied *[]model.Op, res *ReceiveResult) {
 	m := c.pending[node]
 	for {
 		if m == nil {
@@ -383,10 +423,15 @@ func (c *Core) drainPendingLocked(node string, applied *[]model.Op) {
 		if !ok {
 			break
 		}
-		delete(m, c.vc[node]+1)
-		if !c.applyRemoteLocked(next, applied) {
+		// The clock may have rolled back since this position was buffered.
+		if c.deferAhead(next, res) {
 			break
 		}
+		if !c.applyRemoteLocked(next, applied) {
+			res.Protected = c.Log.Protected()
+			break
+		}
+		delete(m, next.Seq)
 	}
 	if len(m) == 0 {
 		delete(c.pending, node)
@@ -401,6 +446,8 @@ type Snapshot struct {
 }
 
 func (c *Core) Snapshot() Snapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	lists, todos := c.Store.Snapshot()
-	return Snapshot{Node: c.state.NodeID, Vector: c.Vector(), Lists: lists, Todos: todos}
+	return Snapshot{Node: c.state.NodeID, Vector: c.vc.Clone(), Lists: lists, Todos: todos}
 }

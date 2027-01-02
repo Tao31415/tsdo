@@ -77,6 +77,8 @@
     font: 14px/1.5 var(--font-ui); color: var(--fg); background: var(--bg);
     overflow-x: hidden;
   }
+  #protection { z-index:1; padding:10px 20px; background:var(--bg-elev); color:var(--warn); overflow-wrap:anywhere }
+  body[data-protected] :is(#add-list,#add-todo,#add-detail,#sync-now,#todos .rm,#todos .raw-btn,#device-dialog button:not(#device-close,#device-retry),#device-dialog textarea) { display:none }
   body::before {
     content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
     background-image:
@@ -419,6 +421,43 @@
     .topbar-actions { align-items: center; gap: 0; }
   }
 
+  /* Text files are inputs, never attachments. Keep the editable preview
+     separate from the original bytes held in memory. */
+  .raw-btn { border: 1px solid var(--border); background: var(--panel); color: var(--fg-muted);
+    cursor: pointer; font: inherit; font-size: 12px; border-radius: var(--r-1); padding: 6px 9px; flex: none; }
+  .raw-btn:hover, .raw-btn:focus-visible { color: var(--accent); border-color: var(--accent); }
+  .raw-btn:disabled, .primary-btn:disabled { opacity: .55; cursor: default; }
+  .raw-preview, .draft-hint, .list-ref { overflow-wrap: anywhere; white-space: pre-wrap; margin: 0;
+    color: var(--fg-muted); font-size: 12px; line-height: 1.5; }
+  .raw-preview { font-family: var(--font-mono); overflow-y: auto; max-height: 9dvh; }
+  .draft-hint[data-error="true"], .draft-hint[role=alert] { color: var(--danger); }
+  #add-detail { display: grid; gap: var(--sp-2); padding: 0 var(--sp-6) var(--sp-2); }
+  #add-detail[hidden], #edit-conflict[hidden] { display: none; }
+  #add-text, #edit-todo { display: grid; gap: var(--sp-2); }
+  #add-text[hidden] { display: none; }
+  .field-row { display: flex; align-items: center; gap: var(--sp-2); }
+  .field-row label { flex: 1; font-size: 13px; }
+  #add-text textarea, #edit-todo :is(textarea,select) {
+    min-width: 0; width: 100%; padding: 8px 10px; font: inherit; resize: vertical;
+    background: var(--panel); color: var(--fg); border: 1px solid var(--border-strong); border-radius: var(--r-1); }
+  #add-text textarea { max-height: 10dvh; }
+  #edit-dialog { position: fixed; max-height: 92dvh; overflow-y: auto; }
+  #edit-todo { padding: var(--sp-4) var(--sp-5); }
+  #edit-todo .actions { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-2); }
+  #lists .list-ref { display: block; font: 10px var(--font-mono); color: var(--dim); }
+  #lists li.virtual { border-top: 1px solid var(--border); }
+  #current-name { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+  #new-list { min-width: 0; }
+  .todo .reason { font-size: 11px; color: var(--warn); }
+  #list-preview:empty { display: none; }
+  #add-detail:has(#add-text:not([hidden])) { max-height: 24dvh; overflow: auto; flex: none; }
+  @media (max-width: 720px) {
+    #add-detail { padding-inline: var(--sp-4); }
+    .todo .meta { flex-wrap: wrap; }
+    .add-todo .icon { display: none; }
+    .add-todo { gap: var(--sp-1); }
+  }
+
   /* ---- Responsive ---- */
   @media (max-width: 720px) {
     :root { --sidebar-w: 100%; }
@@ -453,7 +492,15 @@
       transition-duration: .01ms !important; scroll-behavior: auto !important;
     }
   }
-</style>
+#history-dialog { position:fixed; width:min(42rem,94vw); max-height:88dvh; overflow:auto; overflow-wrap:anywhere }
+  #history-dialog nav, #history-dialog .actions { display:flex; flex-wrap:wrap; gap:6px; margin-block:10px }
+  #history-dialog section { border-top:1px solid var(--border); padding:10px 0; white-space:pre-wrap }
+  #history-dialog .line { display:block; width:100%; white-space:pre-wrap; text-align:left; padding:10px; overflow-wrap:anywhere; color:var(--fg); border-top:1px solid var(--border) }
+  #history-dialog .line:hover { background:var(--panel-hover) }
+  #history-dialog :is(input,select,textarea) { display:block; width:100%; margin:6px 0; color:var(--fg); background:var(--bg); padding:6px }
+  #history-dialog pre { overflow-wrap:anywhere; white-space:pre-wrap; max-height:9rem; overflow:auto }
+  #history-error { color:var(--danger) }
+  </style>
 </head>
 <body>
 
@@ -479,6 +526,7 @@
   </div>
   <span id="status" class="conn" data-state="ok" role="status" aria-live="polite"></span>
   <div class="topbar-actions">
+    <button id="history-open" class="lang-btn" type="button" data-i18n="sub.open" aria-keyshortcuts="B" aria-haspopup="dialog">History</button>
     <button id="device-open" class="lang-btn" type="button" data-i18n="group.add" aria-keyshortcuts="V" aria-haspopup="dialog">Add device</button>
     <button id="lang-toggle" class="lang-btn" type="button" data-i18n-aria="web.lang.switch" data-i18n-title="web.lang.switch">EN</button>
     <button id="sync-now" class="icon-btn" type="button" data-i18n-aria="web.action.sync" data-i18n-title="web.action.sync" aria-keyshortcuts="S">
@@ -492,11 +540,13 @@
     </button>
   </div>
 </header>
+<div id="protection" role="alert" hidden></div>
 
 <div class="shell">
   <aside class="sidebar">
     <div class="section-label"><span data-i18n="web.sidebar.lists">Lists</span><span id="list-total" class="count"></span></div>
     <ul id="lists"></ul>
+    <div class="draft-hint" id="pending-items" role="status"></div>
     <details id="nodes-panel">
       <summary>
         <svg class="icon chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
@@ -508,7 +558,10 @@
       <form id="add-list" autocomplete="off">
         <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
         <input id="new-list" data-i18n-placeholder="web.placeholder.newList" data-i18n-aria="web.aria.newList">
+        <button class="raw-btn" type="button" id="list-file" data-i18n="input.file">File</button>
+        <button class="raw-btn" type="submit" id="list-submit" aria-label="Add" data-i18n-aria="web.action.add">+</button>
       </form>
+      <p class="raw-preview" id="list-preview" aria-live="polite"></p>
     </div>
   </aside>
 
@@ -529,9 +582,22 @@
       </div>
     </div>
     <div id="todos" role="list"></div>
+    <div id="add-detail" hidden>
+      <p id="add-notice" class="draft-hint" aria-live="polite"></p>
+      <div id="add-text" hidden>
+        <div class="field-row">
+          <label for="new-notes" data-i18n="input.notes">Notes</label>
+          <button class="raw-btn" type="button" id="title-file" data-i18n="input.titleFile">Title file</button>
+          <button class="raw-btn" type="button" id="notes-file" data-i18n="input.notesFile">Notes file</button>
+        </div>
+        <textarea rows="2" id="new-notes" autocomplete="off"></textarea>
+        <p class="raw-preview" id="add-preview" aria-live="polite"></p>
+      </div>
+    </div>
     <form id="add-todo" class="add-todo" autocomplete="off">
       <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
       <input id="new-title" data-i18n-placeholder="web.placeholder.newTodo" data-i18n-aria="web.aria.newTodo">
+      <button type="button" class="raw-btn" id="add-options" aria-expanded="false" aria-controls="add-text" data-i18n="input.options">Notes &amp; files</button>
       <button type="submit" class="primary-btn" data-i18n="web.action.add">Add</button>
     </form>
     <footer id="footer"></footer>
@@ -558,6 +624,7 @@
   <div class="device-body">
     <strong id="device-state"></strong>
     <p id="device-roster" class="mono"></p>
+    <p id="device-transfer-first" data-i18n="group.leaveAdmin" hidden></p>
     <p id="device-previous" hidden></p>
     <p id="device-access" role="status" hidden></p>
     <section id="device-transfer" hidden>
@@ -628,7 +695,7 @@
     <div class="device-actions">
       <button id="device-create" type="button" data-i18n="group.create"></button>
       <button id="device-join" type="button" data-i18n="group.join" aria-describedby="device-warning"></button>
-      <button id="device-invite" type="button" data-i18n="group.invite"></button>
+      <button id="device-invite" type="button" data-i18n="group.invite" aria-describedby="device-warning"></button>
       <button id="device-cancel-invite" type="button" data-i18n="group.cancelInvite"></button>
       <button id="device-recover" type="button" aria-describedby="device-pending" hidden></button>
       <button id="device-discard" type="button" hidden></button>
@@ -648,6 +715,42 @@
   </div>
 </dialog>
 
+<dialog id="edit-dialog" aria-labelledby="edit-heading">
+  <div class="dialog-head">
+    <h2 id="edit-heading" data-i18n="input.edit">Edit todo</h2>
+    <button type="button" id="edit-close" class="icon-btn" data-i18n-aria="web.action.close">
+      <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+    </button>
+  </div>
+  <form id="edit-todo" autocomplete="off">
+    <div class="list-ref" id="edit-id"></div>
+    <div class="field-row">
+      <label for="edit-title" data-i18n="input.title">Title</label>
+      <button type="button" class="raw-btn" id="edit-title-file" data-i18n="input.file">File</button>
+    </div>
+    <textarea id="edit-title" class="title-edit" rows="2"></textarea>
+    <div class="field-row">
+      <label for="edit-notes" data-i18n="input.notes">Notes</label>
+      <button type="button" class="raw-btn" id="edit-notes-file" data-i18n="input.file">File</button>
+    </div>
+    <textarea id="edit-notes" rows="3"></textarea>
+    <label for="edit-list" data-i18n="input.list">List</label>
+    <select id="edit-list"></select>
+    <p id="edit-preview" class="raw-preview"></p>
+    <p id="edit-conflict" class="draft-hint" role="alert" hidden></p>
+    <div class="actions">
+      <button id="edit-cancel" class="raw-btn" type="button" data-i18n="input.cancel">Cancel</button>
+      <button class="primary-btn" type="submit" data-i18n="input.save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="history-dialog" aria-labelledby="history-heading">
+  <div class="dialog-head"><strong id="history-heading" data-i18n="sub.history"></strong><button type="button" class="lang-btn" id="history-close" data-i18n="input.cancel"></button></div>
+  <nav id="history-nav"></nav>
+  <div id="history-error" role="alert"></div>
+  <div id="history-content"></div>
+</dialog>
 <dialog id="origin-dialog" aria-labelledby="origin-title">
   <div class="dialog-head">
     <h2 id="origin-title"></h2>
@@ -684,6 +787,9 @@
   </table>
 </dialog>
 
+<script src="input.js"></script>
+<script src="submission.js"></script>
 <script src="app.js"></script>
+<script src="history.js"></script>
 </body>
 </html>

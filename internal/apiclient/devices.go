@@ -1,6 +1,7 @@
 package apiclient
 
 import (
+	"fmt"
 	"strings"
 
 	"tsdo/internal/group"
@@ -41,6 +42,20 @@ func (s SyncStatus) HasConflict() bool {
 	return false
 }
 
+// DelayLines displays the last verified incomplete ranges separately from
+// contact status. A remote vector alone cannot establish a clock problem.
+func (p PeerStatus) DelayLines() []string {
+	var lines []string
+	for _, d := range p.Delays {
+		label := i18n.T("sync." + d.Direction)
+		if d.Source != "" {
+			label += fmt.Sprintf(" %s %d–%d", terminalText(d.Source), d.From, d.To)
+		}
+		lines = append(lines, label+" · "+i18n.T("sync."+d.Reason))
+	}
+	return lines
+}
+
 // MemberLines is shared by the terminal clients. Never infer membership or
 // connectivity from a matching machine name or a forwarded operation.
 func (s SyncStatus) MemberLines(g group.Status, n Nodes) []string {
@@ -79,6 +94,11 @@ func (s SyncStatus) MemberLines(g group.Status, n Nodes) []string {
 			parts = append(parts, i18n.T("group.paused"))
 		}
 		parts = append(parts, n.Label(m.Node))
+		// Keep exactly one selectable row per member in the TUI.
+		if len(p.Delays) > 0 && (p.Online || p.Delays[0].Reason == "metadata") {
+			parts = append(parts, i18n.T("sync.pending"))
+			parts = append(parts, p.DelayLines()...)
+		}
 		lines = append(lines, strings.Join(parts, " · "))
 	}
 	return lines

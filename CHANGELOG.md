@@ -5,8 +5,22 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A terminal that enters read-only protection now blocks existing edit and
+  deletion prompts. The deleted-item and device views keep inspection
+  available and hide actions that cannot be performed.
+- Administrators now see why they must transfer control before leaving
+  even when all other members are offline. The CLI directs the last
+  administrator to the separate end-group confirmation.
+
 ### Added
 
+- The T23 candidate keeps a single full program per platform. Existing
+  v0.1.4 full installations retain their asset name. Lite users need to
+  manually install full and select the original state directory. Review
+  the [migration steps](README.md#move-a-v014-replica-to-tailcat) before
+  explicitly converting each offline replica. Candidate acceptance is pending.
 - T10 limits outgoing sync to four peers at a time, coalesces bursts of
   edits and backs off separately for each unavailable peer. A restarted
   peer can receive changes again even if it never initiates a connection.

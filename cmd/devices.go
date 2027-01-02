@@ -59,6 +59,9 @@ func newDevicesCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if action != "" && cl.Protection != "" {
+				return errors.New(i18n.T("cli.err." + cl.Protection))
+			}
 			out := cmd.OutOrStdout()
 			if action == "create" {
 				g, err := cl.CreateGroup()
@@ -179,6 +182,9 @@ func newDevicesCmd() *cobra.Command {
 				fmt.Fprintln(out, i18n.T("group.rebuilt"))
 				printGroup(out, view)
 			case "leave":
+				if g.CanEnd() {
+					return errors.New(i18n.T("group.endAlone"))
+				}
 				if g.CanInvite() {
 					return errors.New(i18n.T("group.leaveAdmin"))
 				}
@@ -234,6 +240,9 @@ func newDevicesCmd() *cobra.Command {
 					return errors.New(i18n.T("api.group_join_changed"))
 				}
 				if !discard && !g.CanEnd() {
+					if g.CanInvite() && len(g.Members) > 1 {
+						return errors.New(i18n.T("group.leaveAdmin"))
+					}
 					return errors.New(i18n.T("api.group_changed"))
 				}
 				prompt := i18n.T("group.confirm", g.ID)

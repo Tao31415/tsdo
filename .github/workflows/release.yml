@@ -1,116 +1,75 @@
-name: Release
+name: Reviewed release draft
 
+# Never rebuild, publish or create a tag here. The operator supplies the
+# reviewed candidate and acceptance record from a separate, successful run.
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag, e.g. v1.2.3"
+        description: Existing exact vX.Y.Z or vX.Y.Z-rc.N tag
         required: true
         type: string
-      draft:
-        description: "Create a draft release"
-        required: false
-        default: true
-        type: boolean
       prerelease:
-        description: "Mark as a pre-release"
-        required: false
-        default: false
+        description: Selected tag is an RC
+        required: true
         type: boolean
+      run_id:
+        description: Run holding the reviewed candidate bundle
+        required: true
+        type: string
+      approval:
+        description: SHA-256 of the reviewed acceptance.json
+        required: true
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Vet and test
-        run: |
-          go vet ./...
-          go vet -tags lite ./...
-          go test ./...
-          go test -tags lite ./...
-
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [full, lite]
-        target:
-          - { goos: linux, goarch: amd64, asset: tsdo-linux-x86_64 }
-          - { goos: darwin, goarch: arm64, asset: tsdo-macos-arm64 }
-          - { goos: windows, goarch: amd64, asset: tsdo-windows-x86_64.exe }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Resolve tag
-        id: meta
-        shell: bash
-        run: echo "tag=${{ inputs.version || github.ref_name }}" >> "$GITHUB_OUTPUT"
-      - name: Build
-        shell: bash
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          set -euo pipefail
-          asset="${{ matrix.target.asset }}"
-          tags=""
-          if [ "${{ matrix.variant }}" = "lite" ]; then
-            tags="-tags lite"
-            case "$asset" in
-              *.exe) asset="${asset%.exe}-lite.exe" ;;
-              *) asset="${asset}-lite" ;;
-            esac
-          fi
-          mkdir -p dist
-          GOOS="${{ matrix.target.goos }}" GOARCH="${{ matrix.target.goarch }}" \
-            go build $tags -trimpath \
-              -ldflags "-s -w \
-                -X tsdo/internal/buildinfo.Version=${{ steps.meta.outputs.tag }} \
-                -X tsdo/internal/buildinfo.Commit=${{ github.sha }} \
-                -X tsdo/internal/buildinfo.Date=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
-                -X tsdo/internal/buildinfo.Repo=${{ github.repository }}" \
-              -o "dist/$asset" .
-          ls -l "dist/$asset"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: tsdo-${{ matrix.target.goos }}-${{ matrix.target.goarch }}-${{ matrix.variant }}
-          path: dist/*
-          if-no-files-found: error
-
-  release:
-    needs: build
+  draft:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
+    env:
+      TAG: ${{ inputs.version }}
+      RC: ${{ inputs.prerelease }}
+      APPROVAL: ${{ inputs.approval }}
+      REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Require the reviewed source and tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.[1-9][0-9]*)?$ ]]
+          [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]]
+          [[ "$RC" == true && "$TAG" == *-rc.* || "$RC" == false && "$TAG" != *-rc.* ]]
+          [[ "$APPROVAL" =~ ^[0-9a-f]{64}$ ]]
       - uses: actions/download-artifact@v4
         with:
-          path: dist
-          merge-multiple: true
-      - name: Generate checksums
-        run: cd dist && sha256sum tsdo-* > checksums.txt
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.version || github.ref_name }}
-          draft: ${{ (github.event_name == 'workflow_dispatch' && inputs.draft) || github.event_name == 'push' }}
-          prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease }}
-          generate_release_notes: true
-          files: |
-            dist/*
-            install.sh
+          name: reviewed-candidate
+          path: ${{ runner.temp }}/reviewed
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Check reviewed files and evidence
+        run: |
+          set -eu
+          go run ./internal/releasecmd -verify -dist "$RUNNER_TEMP/reviewed/dist" -tag "$TAG" -repo "$REPO" -approved "$APPROVAL"
+      - name: Create a draft with the four reviewed attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=(--draft --verify-tag --title "$TAG")
+          if [[ "$RC" == true ]]; then args+=(--prerelease); fi
+          d="$RUNNER_TEMP/reviewed/dist"
+          gh release create "$TAG" "${args[@]}" --notes "Installer / 安装脚本 https://raw.githubusercontent.com/$REPO/$GITHUB_SHA/install.sh" \
+            "$d/tsdo-linux-x86_64" "$d/tsdo-macos-arm64" "$d/tsdo-windows-x86_64.exe" "$d/checksums.txt"

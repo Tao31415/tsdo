@@ -387,7 +387,7 @@ func (n *TailcatNet) Peers(ctx context.Context) ([]Peer, error) {
 			if !ok {
 				keys = clientKeys{Verify: key.NewNode(), Sync: key.NewNode()}
 				n.state.Clients[p.MemberID] = keys
-				if n.state.save(n.cfg.StateDir) != nil {
+				if n.cfg.saveIdentity(n.state) != nil {
 					delete(n.state.Clients, p.MemberID)
 					return nil, errIdentity
 				}

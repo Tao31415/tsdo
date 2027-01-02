@@ -42,6 +42,12 @@ func NewWithConnectHook(t testing.TB, before func()) string {
 // both ends before closing the gate to exclude existing direct paths.
 func NewWithGate(t testing.TB, allow func() bool) string {
 	t.Helper()
+	url, _ := newWithGate(t, allow)
+	return url
+}
+
+func newWithGate(t testing.TB, allow func() bool) (string, *derpserver.Server) {
+	t.Helper()
 	const host = "127.0.0.1"
 	stun, stop := stuntest.ServeWithPacketListener(t, nettype.Std{})
 	t.Cleanup(stop)
@@ -72,5 +78,5 @@ func NewWithGate(t testing.TB, allow func() bool) string {
 	t.Cleanup(srv.Close)
 	// Tailcat caches maps by URL for an hour. A recycled loopback port
 	// must not point a new fixture at a previous fixture's closed relay.
-	return fmt.Sprintf("%s/derp/%d", srv.URL, mapID.Add(1))
+	return fmt.Sprintf("%s/derp/%d", srv.URL, mapID.Add(1)), relay
 }

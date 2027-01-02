@@ -1,21 +1,30 @@
 // Package buildinfo holds release metadata injected at build time with
-// -ldflags "-X tsdo/internal/buildinfo.Version=...".
+// a single linker-injected release descriptor.
 package buildinfo
 
 import (
 	"fmt"
 	"runtime"
+
+	"tsdo/internal/candidate"
 )
 
 var (
-	Version = "0.1.0"
-	Commit  = "none"
-	Date    = "unknown"
-	Repo    = "Tao31415/tsdo"
+	Descriptor string
+	Version    = "dev"
+	Commit     = "none"
+	Date       = "unknown"
+	Repo       = "Tao31415/tsdo"
 )
 
 // Short is a one-line description of the current build.
 func Short() string {
 	return fmt.Sprintf("tsdo %s (commit %s, built %s, %s/%s)",
 		Version, Commit, Date, runtime.GOOS, runtime.GOARCH)
+}
+
+func init() {
+	if d, err := candidate.Decode(Descriptor); err == nil && d.Asset == candidate.AssetName() {
+		Version, Commit = d.Tag, d.Commit
+	}
 }

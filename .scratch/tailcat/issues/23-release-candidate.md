@@ -2,7 +2,13 @@
 
 [任务总表](../README.md) · [首版规格](../spec.md) · [共同验收要求](../README.md#共同验收要求) · [术语表](../../../GLOSSARY.md)
 
-**状态**　`ready-for-agent`
+**状态**　已完成本机实现与发布候选检查（2027-01-02，macOS arm64）。S50 待验，仍缺正式旧版原件、正式受验包和实机升级复验。
+
+**实施计划**　[本地实施计划](23-release-candidate-plan.md)已确认 Q1–Q346。Task 1–6 本地范围完成，维护、离网只读、首次转换、受控意图恢复、显式换代和旧代次查询均有本机回归。Task 7 已完成本地标签升级、[三端交错与日志中断复验](23-release-candidate-evidence.md#s50-clients)、[发送、容量与换代边界复验](23-release-candidate-evidence.md#s50-boundaries)、[旧标签同步处理器、候选中断和启动复验](23-release-candidate-evidence.md#s50-wire)。[停服修复与共用程序复验](23-release-candidate-evidence.md#s50-shutdown)在 macOS 本机通过。[首次转换中断与续办](23-release-candidate-evidence.md#s50-conversion)复验了六种合法与十种矛盾组合、封存后变化和可信原件复位，修复了 doctor 和 info 在中断后仍建议首次转换的问题。
+
+**本批复核（2027-01-02）**　[Q341–344 受管理安装](23-release-candidate-evidence.md#s50-managed)补齐元数据检查、换源确认、能力缩减拒绝、共用程序替换、原件重取与四处中断。专用副本被另一文件替换时，即便内容相同也拒绝续办并保留文件。安装已完成、仅余清理标记时只清理，不重装。[53 条逐项映射](23-scenario-matrix.md#scenario-tests)区分四套全仓共同通过、扩展标签、指定候选和 `s50` 脚本。原记录仍为通过 48 条、仅合成与本机范围通过 2 条、部分通过 2 条、待验 1 条。仍缺正式原件和实机复验，S50 待验。
+
+[内嵌网页空白修正后](23-release-candidate-evidence.md#s50-managed-recheck)已重新核对两版程序、三平台清单与外置记录，并复验受管理安装、两条旧版路径及受影响的 Web 行为。全仓与完整脚本结果沿用各自原始批次范围。
 
 **直接前置**　[T08 按操作查看历史来源与两种隧道地址](08-origin-info.md)、[T10 断网后自动重连并在十台设备间收敛](10-reconnect.md)、[T20 续办、取消迁移并处理残留登记](20-migration-recovery.md)、[T21 重建后转交管理权并继续办理迁移](21-migration-transfer.md)、[T22 按组角色与接任进度安全卸载](22-safe-uninstall.md)
 
@@ -21,6 +27,8 @@
 - [ ] 逐一汇总 53 条场景的正反例、CLI/TUI/Web 中英文交互、错端口、暂停与移除、转交中所有邀请类型、真机网络和 10 台恢复证据。执行新版本构建、测试及并发回归。任一缺测、受阻或失败都单独列出。
 
 ## 验证方式
+
+[53 条复验矩阵与设计分组](23-scenario-matrix.md) · [本地候选复核记录和未测范围](23-release-candidate-evidence.md)
 
 只生成并检查本地候选及验收报告。对比三平台构建清单和两条升级路径，附可复验的命令、环境、结果和遗留项。本任务不自动打标签、推送或发布。
 

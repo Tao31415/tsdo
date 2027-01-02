@@ -1,9 +1,13 @@
 package clock
 
 import (
+	"errors"
+	"math"
 	"sort"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"tsdo/internal/model"
 )
@@ -49,7 +53,7 @@ func TestNowConcurrentUnique(t *testing.T) {
 
 func TestObserveAdvancesPastRemote(t *testing.T) {
 	c := New("n1")
-	remote := model.HLC{Wall: 1e13, Counter: 5, Node: "n2"}
+	remote := model.HLC{Wall: time.Now().UnixMilli() + 1000, Counter: 5, Node: "n2"}
 	c.Observe(remote)
 	next := c.Now()
 	if !remote.Less(next) {
@@ -65,4 +69,70 @@ func TestObserveNeverGoesBackwards(t *testing.T) {
 	if next.Compare(first) <= 0 {
 		t.Fatalf("clock went backwards: %v -> %v", first, next)
 	}
+}
+
+func TestObserveSaturatesCounterWithoutWrap(t *testing.T) {
+	c := New("n1")
+	remote := model.HLC{Wall: 1e13, Counter: math.MaxUint32, Node: "n2"}
+	c.Observe(remote)
+	if _, err := c.NowChecked(); !errors.Is(err, ErrClockSkew) && !errors.Is(err, ErrCounterExhausted) {
+		t.Fatalf("unexpected error after saturated remote clock: %v", err)
+	}
+	if got := c.Now(); got.Counter != math.MaxUint32 {
+		t.Fatalf("failed Now should not wrap the counter: %+v", got)
+	}
+}
+
+func TestObserveLeavesFinalCounterAvailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New("local")
+		h := model.HLC{Wall: time.Now().UnixMilli() + 300000, Counter: math.MaxUint32 - 1, Node: "z"}
+		c.Observe(h)
+		c.Observe(h)
+		c.Observe(model.HLC{Wall: h.Wall, Counter: 33, Node: "earlier"})
+		next, err := c.NowChecked()
+		if err != nil || next.Wall != h.Wall || next.Counter != math.MaxUint32 || next.Node != "local" {
+			t.Fatalf("last available counter lost: %v", err)
+		}
+		if _, err = c.NowChecked(); !errors.Is(err, ErrCounterExhausted) {
+			t.Fatal("counter wrapped")
+		}
+		time.Sleep(5 * time.Minute)
+		if _, err = c.NowChecked(); !errors.Is(err, ErrCounterExhausted) {
+			t.Fatal("premature recovery")
+		}
+		time.Sleep(time.Millisecond)
+		next, err = c.NowChecked()
+		if err != nil || next.Wall != h.Wall+1 || next.Counter != 0 {
+			t.Fatal("counter did not recover")
+		}
+	})
+}
+
+func TestBusinessReadyObservationAndRollback(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New("local")
+		now := time.Now()
+		h := model.HLC{Wall: now.UnixMilli() + 300001, Counter: math.MaxUint32 - 1, Node: "z"}
+		c.Observe(h)
+		if ok, lead := c.BusinessReady(now); ok || lead != 5*time.Minute+time.Millisecond {
+			t.Fatal("rollback boundary missed")
+		}
+		if _, err := c.NowChecked(); !errors.Is(err, ErrClockSkew) {
+			t.Fatal("rollback was accepted")
+		}
+		time.Sleep(time.Millisecond)
+		if ok, lead := c.BusinessReady(time.Now()); !ok || lead != 5*time.Minute {
+			t.Fatal("inclusive boundary rejected")
+		}
+		if !errors.Is(c.CheckSteps(2), ErrCounterExhausted) {
+			t.Fatal("two-step preflight consumed the last tick")
+		}
+		if got, err := c.NowChecked(); err != nil || got.Counter != math.MaxUint32 {
+			t.Fatal("lost final tick")
+		}
+		if ok, _ := c.BusinessReady(time.Now()); ok {
+			t.Fatal("exhausted clock ready")
+		}
+	})
 }

@@ -42,15 +42,16 @@ type RangeResponse struct {
 }
 
 type PeerStatus struct {
-	Paused   bool   `json:"paused,omitempty"`
-	MemberID string `json:"member_id,omitempty"`
-	Node     string `json:"node"`
-	Hostname string `json:"hostname"`
-	Online   bool   `json:"online"`
-	LastOK   string `json:"last_ok,omitempty"`
-	LastErr  string `json:"last_error,omitempty"`
-	RTTMS    int64  `json:"rtt_ms,omitempty"`
-	RTTUS    int64  `json:"rtt_us,omitempty"`
+	Delays   []model.SyncDelay `json:"delays,omitempty"`
+	Paused   bool              `json:"paused,omitempty"`
+	MemberID string            `json:"member_id,omitempty"`
+	Node     string            `json:"node"`
+	Hostname string            `json:"hostname"`
+	Online   bool              `json:"online"`
+	LastOK   string            `json:"last_ok,omitempty"`
+	LastErr  string            `json:"last_error,omitempty"`
+	RTTMS    int64             `json:"rtt_ms,omitempty"`
+	RTTUS    int64             `json:"rtt_us,omitempty"`
 }
 
 type Status struct {

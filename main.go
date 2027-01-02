@@ -10,6 +10,6 @@ import (
 func main() {
 	if err := cmd.NewRootCmd().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "tsdo:", err)
-		os.Exit(1)
+		os.Exit(cmd.ExitCode(err))
 	}
 }

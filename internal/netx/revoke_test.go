@@ -42,9 +42,24 @@ func TestTailcatRemoveIdleAndRedial(t *testing.T) {
 	}
 	verifyOnce(200)
 	cl := tunnelClient(t, target.Info.SyncAddr, target.Info.Port, sk)
+	started := time.Now()
 	conn, err := cl.Transport.(*http.Transport).DialContext(t.Context(), "tcp", "sync")
 	if err != nil {
-		t.Fatal("authorized dial failed")
+		// The verifier completed above. Keep diagnostics for the separate sync
+		// channel without logging peer addresses, credentials or raw errors.
+		category := "transport"
+		var ne net.Error
+		switch {
+		case errors.Is(err, context.Canceled):
+			category = "cancelled"
+		case errors.Is(err, context.DeadlineExceeded):
+			category = "deadline"
+		case errors.As(err, &ne) && ne.Timeout():
+			category = "timeout"
+		case errors.Is(err, net.ErrClosed):
+			category = "closed"
+		}
+		t.Fatalf("authorized dial failed after verification: sync %s (%s)", category, time.Since(started).Round(time.Millisecond))
 	}
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(5 * time.Second))

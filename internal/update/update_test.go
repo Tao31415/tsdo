@@ -1,6 +1,7 @@
 package update
 
 import (
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -25,11 +26,14 @@ func TestCompare(t *testing.T) {
 }
 
 func TestAssetName(t *testing.T) {
-	full, lite := AssetName("full"), AssetName("lite")
-	if full == "" || lite == "" || full == lite {
-		t.Fatalf("invalid asset names: full=%q lite=%q", full, lite)
+	asset := AssetName()
+	if asset == "" || strings.Contains(asset, "-lite") {
+		t.Fatalf("invalid single release asset: %q", asset)
 	}
-	if !strings.Contains(lite, "-lite") {
-		t.Fatalf("lite asset %q lacks -lite suffix", lite)
+	if !strings.HasPrefix(asset, "tsdo-") {
+		t.Fatalf("asset %q lacks tsdo prefix", asset)
+	}
+	if runtime.GOOS == "windows" && !strings.HasSuffix(asset, ".exe") {
+		t.Fatalf("windows asset %q lacks executable suffix", asset)
 	}
 }

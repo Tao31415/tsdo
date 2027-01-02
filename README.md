@@ -1,18 +1,20 @@
 # tsdo
 
 Local-first todo list with a CLI, terminal UI and embedded web UI. Each device
-keeps an append-only operation log. The released v0.1.4 syncs over Tailscale.
-The development build syncs paired replicas over Tailcat without a login.
+keeps an append-only operation log. The T23 release candidate syncs paired
+replicas over Tailcat without a login.
 
 [中文](docs/README.zh-CN.md) · [Architecture](docs/architecture.md) · [Protocol](docs/protocol.md) · [Changelog](CHANGELOG.md)
 
-## Working tree · T18
+## Release candidate · T23
 
 The development build runs offline on this machine. Before switching, stop
 the old daemon with its original binary. Use a separate loopback port for
 each state directory. The new daemon keeps your operation log, node ID and
-old `tsnet/` directory. It never opens the old login data. Both build tags
-use the same Tailcat transport. The local API stays bound to loopback. The release instructions below cover v0.1.4.
+old `tsnet/` directory. It never opens the old login data. The candidate has
+one full program per platform and uses Tailcat. The local API stays bound to
+loopback. The historical v0.1.4 instructions are retained below for migration
+reference only.
 
 ```sh
 go build -o tsdo .
@@ -26,6 +28,71 @@ second="$HOME/.tsdo-second"
 ./tsdo --state-dir "$second" --local-port 8423 devices join
 ./tsdo --state-dir "$second" --local-port 8423 devices recover  # only if interrupted
 ```
+
+### Install or check a candidate
+
+Use the installer from the reviewed source revision. The example below assumes that the specified release exists. The local T23 build has not been published. A first installation needs Python 3 and curl or wget. The shell script accepts an absolute `TSDO_INSTALL_DIR` and installs one full program for the platform.
+
+```sh
+sh install.sh --version v0.2.0-rc.1
+tsdo update --check --version v0.2.0-rc.1
+```
+
+An omitted version or `latest` selects an eligible stable release. Pin each RC explicitly. Only the installer reads `TSDO_VERSION`, with command-line options taking precedence. Metadata checks show the source, version direction and local installation status. They do not download or validate the candidate. A same-version reinstall or downgrade within this release family requires an exact tag and `--force`.
+
+The CLI checks the executable again just before starting a background service. If another file has replaced it, verify the installation before trying again.
+
+For replacement, specify the existing replica and port with `--state-dir DIR --local-port PORT`. Stop other instances sharing the program. The selected service is checked before download and again before shutdown. The installer records the source and coordination locks next to the program in `tsdo.install/` (on Windows, `tsdo.exe.install/`). Keep that directory separate from all replicas and reminder storage.
+
+Managed updates default to the recorded source. Changing it with `TSDO_UPDATE_REPO=owner/repo` requires confirmation before contacting the new source, even with `--force`. A check authorizes only that query. A replacement must preserve all capabilities declared by the installed program, including support for unfinished conversions.
+
+Development builds and unrecognized binaries cannot replace themselves. To adopt a recognized unmanaged full build, pause automatic startup, stop all instances and use `sh install.sh --manage` with the same explicit options and target.
+
+#### Resume an interrupted installation
+
+Stop all services sharing the program. Run `tsdo update --resume --state-dir DIR --local-port PORT` with the original replica and port. The updater checks its saved copy offline first.
+
+- **Missing or damaged copy.** Keep any damaged files. If the installation record is intact, add either `--original FILE` for an exact match or `--refetch` to retrieve the recorded tag from the recorded source. The manifest and program must match the original task. Changing `TSDO_UPDATE_REPO` cannot redirect it. If a matching original completes the installation but a damaged copy remains, keep it for inspection. That warning can return a nonzero exit code even after the installation has completed.
+- **Different file at the saved path.** Stop and preserve the files. Even a byte-for-byte copy has a different file identity. The updater refuses to use or delete it. Neither option overrides an ownership conflict.
+- **Installation complete, cleanup pending.** Run the same resume command without extra options. It checks the installed program and removes only its verified private copy. If the copy has already been removed, it clears just the cleanup marker. `Installation cleanup complete` means the program stayed in place. Your original file is preserved.
+
+### Move a v0.1.4 replica to Tailcat
+
+Keep a backup of the old program and data. Disable automatic restarts and stop every old instance. Check each replica's original directory and port. Keep the legacy `tsnet/` directory in place.
+
+- **Old full** uses the same platform filename. Once a verified release exists, explicitly select its full tag in the old updater. Verify the release and checksum independently. The old updater can skip a missing checksum and its stop request is best effort.
+- **Old lite** has no matching new asset. Install the verified full executable manually in a separate program location. Point it at the original data directory and port. Do not create a lite alias.
+
+Changing the program leaves the data format unchanged. The new server opens the old directory offline and read-only. Only verified history is shown and the roster may be stale. CLI `ls --all`, the TUI **B** panel and Web **History** let you inspect data before deciding. In protection mode the panel shows deleted items without restore controls. The [local rehearsal](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-local) used tag builds and simulated release responses. Original release binaries still need separate verification.
+
+Use the original directory and port explicitly once per command. Replace the sample values before running commands. For a complete offline inspection, run `doctor` with the service stopped.
+
+```sh
+tsdo doctor --state-dir /path/to/replica --local-port 8420
+tsdo upgrade-format --state-dir /path/to/replica --local-port 8420
+```
+
+Check the node, creation time and history before confirming. Once the program publishes `prepared`, you cannot cancel the upgrade. If it stops midway, keep the original files and run `doctor` with the service stopped. It reports the recorded phase when it can verify it. `info` shows configuration and the recorded phase without a full history check. To continue that task, use the same directory and port.
+
+```sh
+tsdo upgrade-format --resume --state-dir /path/to/replica --local-port 8420
+```
+
+The command rechecks the original grant, identity and history. From `sealed` until activation, any change to the approved history blocks the upgrade, even an identical duplicate or a new source. Keep the evidence intact and seek trusted originals. Never truncate a log or replace the identity. A successful conversion leaves the service stopped and keeps any maintenance hold in effect. See the [interruption scenarios](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-conversion).
+
+After conversion start the new program on each original directory. Check local edits and deleted items before pairing. On one device explicitly create the group, then use a fresh invitation on the other. Compare both histories and restart each service. Never reopen the converted directory with an old program or replace its identity to force a downgrade.
+
+For repair, run `maintenance enter` with both flags. Repeat it if `maintenance status` shows `pending`. Wait for `active` and preserve all originals. Use `maintenance recover` only for a missing or torn marker with intact independent evidence. In active maintenance, `maintenance accept-history` can authorize reviewed additions only before sealing. It does not perform the upgrade. Use `maintenance recover-submissions` only for a verified interrupted intent with unchanged original history. No operation found after recovery does not prove it never ran. Neither command resends a request. Run `doctor` offline, then `maintenance exit` with both flags. Exit checks again and never starts a service. Doctor returns 0 for a successful check including warnings, 1 for an incomplete check and 2 for a confirmed integrity problem or unfinished conversion. An online report cannot establish offline integrity. Keep conflicting files and seek trusted original material. Never reuse a stale backup as a live replica.
+
+If the current submission journal is damaged, first look for trusted, up-to-date originals. If restoration and intent recovery are unavailable, an activated replica with independently verifiable history may qualify for a generation change. Keep external restarts disabled. In active maintenance, use the same directory and port and review the separate loss prompt.
+
+```sh
+tsdo maintenance reset-submissions --state-dir DIR --local-port PORT
+# Only after an interruption of that authorized change
+tsdo maintenance reset-submissions --resume --state-dir DIR --local-port PORT
+```
+
+This preserves the original files in place. It permanently disables retry and end for all older generations. An interrupted initial format upgrade must be completed separately. A verified step may survive even when the overall outcome is unknown. Never repeat an uncertain action based on an empty search result. Finish with an offline check and explicit maintenance exit. If a running service detects a storage fault, it disconnects and keeps local reads available until stopped.
 
 Press `v` in the TUI or select **Add device** on the Web. In the TUI use
 `c` to create, `j` to paste an invitation, `i` to issue one and `x` to cancel
@@ -114,6 +181,12 @@ case you can keep editing or run `tsdo devices leave`. In the TUI press
 `v`, then `l` and confirm. On the Web choose **Leave on this device**.
 Leaving stops all contact, including roster updates. It preserves your
 history and replica proof and leaves the administrator’s roster unchanged.
+
+**Leaving as administrator.** Check the roster in `tsdo devices`. Offline
+members still count. If anyone else is listed, transfer administration
+and wait for the matching receipt before leaving. If only your device
+remains, confirm `tsdo devices end`, press `e` in the TUI device panel,
+or choose **End group** on the Web. Your local history stays on disk.
 
 <a id="rejoin"></a>
 
@@ -337,12 +410,63 @@ replica proof.** Use `tsdo devices` to check the group first.
   can relay the matching receipt. If completion is permanently impossible,
   review `tsdo devices rebuild` before deciding to start a separate group.
 
-`--yes` skips the prompt only. If the replica or service cannot be verified,
-check `--state-dir` and `--local-port`, wait for shutdown to finish and retry.
-Keep the original directory if its records are unreadable. The command
-prints the binary path for manual removal.
+The command checks the real directory before and after confirmation and under the stopped replica’s exclusive lease. Unknown files or directories, nested replicas, links, installation files, overlapping reminder storage and legacy `tsnet/` prevent deletion. Use `--keep-data` to stop only the selected service. Keep the original files if any check fails.
 
-## Released v0.1.4
+`--yes` skips only the ordinary prompt. Pending server steps, unresolved local actions (including muted ones and old generations), or unknown reminder scope require a separate answer. A verified refusal with no steps executed and no newer action only loses its retry option. A changed action requires a new review. Changing only the mute setting does not. External client records remain. Use `tsdo pending --all` and review each `tsdo pending forget <local-action-id>` separately. Clearing a reminder cannot cancel an in-flight request or remove records from browsers or other users.
+
+### Choosing a list and keeping your draft
+
+Use `tsdo list ls` to see full list IDs and open counts. `add --list NAME` and `edit ID --list NAME` use a unique exact name or request creation if it is absent. If a name has multiple matches or only differs in case, select a full ID. An empty list argument resolves Inbox. A deleted list leaves the original references on its todos.
+
+```sh
+tsdo ls --unassigned --all
+tsdo add --title-file title.txt --notes-file notes.txt --list-file list.txt --preview
+tsdo edit FULL_TODO_ID --list FULL_LIST_ID
+```
+
+Use one input per field. File input requires valid UTF-8 and preserves the BOM and line endings. Titles and list names lose surrounding Unicode whitespace. Notes keep their original text. Review the escaped preview before confirming with `y`. For scripts, repeat the previewed command with `--expect-digest DIGEST` in place of `--preview`. A changed digest stops the request. The preview and its digest are local checks. Neither proves that a previous action succeeded.
+
+In the TUI, `u` opens Unassigned, `f` cycles the completion filter, `/` searches, and `m` moves a todo. Use `Tab` to choose a destination, then `Enter` to confirm. While entering a title or list name, `Ctrl+F` reads a text file. Use `Ctrl+N` for notes. On the Web, open **Notes & files** or **Edit todo**. An invalidated target keeps your draft in memory for review. Reloading or quitting discards it. Undo applies only to the original deletion on the same running replica.
+
+The limit is 1 MiB for normalized business fields encoded as compact UTF-8 JSON and 2 MiB for the entire request body. A file just under 1 MiB can still exceed the first limit once field names, quotes and escapes are included. If the TUI rejects the size before sending, replace the file in the same draft and confirm again. Check an uncertain submission in history first.
+
+### Verify an interrupted write
+
+If a save times out, look up the original submission before doing anything else. A missing result does not prove that the request failed. Both history and deleted todos are local to this replica. Use full IDs.
+
+```sh
+tsdo submissions
+tsdo submissions --cursor CURSOR
+tsdo submissions show SUBMISSION_ID
+tsdo submissions show SUBMISSION_ID --generation GENERATION
+tsdo submissions retry SUBMISSION_ID --title-file title.txt --notes-file notes.txt --priority 2
+tsdo submissions end SUBMISSION_ID
+tsdo pending --all
+tsdo deleted
+tsdo show TODO_ID
+tsdo restore TODO_ID --list LIST_ID
+```
+
+History lists the generation and the last verified control sequence before each gap. Select a row or use the full ID with @generation in CLI, TUI or Web. A duplicate ID requires a generation. Full removal requires separate loss confirmation even for a gap with no known IDs.
+
+Supply exactly the fields shown for the original request. For a list name or a planned new list, use `--list` or `--list-file`. Review the inputs and confirm explicitly. A retry resumes the remaining steps. Ending keeps completed steps and blocks the rest. Use `restore` without `--list` if the original list is still active. Otherwise select a valid list by full ID or explicitly name a new list. A move can complete while the todo is still hidden.
+
+CLI and TUI share a private `tsdo-reminders` directory under the user configuration directory. Keep it separate from all replicas. Web uses IndexedDB for the current browser origin. Changing browsers or ports can hide earlier reminders. History contains metadata only. If neither the server nor the original client has a record, the request cannot be reconstructed from an ID.
+
+Use `pending mute LOCAL_ACTION_ID`, `pending unmute LOCAL_ACTION_ID` and `pending forget LOCAL_ACTION_ID` offline. Forgetting may erase your only lead and cannot cancel delivery. With the original replica running, `pending end LOCAL_ACTION_ID` can stop an outstanding request even when the server has no result yet.
+
+If another window clears a reminder or changes its action while you are reviewing it, refresh before confirming again. A mute change alone is harmless. In the TUI, enlarge the window if you cannot see the action states and the full loss warning. A request marked **Possibly sent** can still arrive after you clear its reminder.
+
+After requesting an end, check the original result before retrying. Other browser profiles and the CLI may have different reminders. A retry that received no reply stays pending even if history still shows the previous attempt as unexecuted.
+
+Muted checks stay in local storage. Use `pending --all`, press `a` in the TUI reminder panel, or choose **Show muted** on the Web to see them again. Clearing a reminder requires a separate confirmation, even if it is muted.
+
+In the TUI press `b`, then `h` for history, `p` for reminders, `d` for deleted items, or `/` for exact lookup. Use `[` and `]` to page, `g` to refresh, Enter for details and `Ctrl+F` for field files. In Web open **History**. Refresh from page one if the displayed results change.
+
+## Legacy v0.1.4
+
+The following section describes the historical release only. Do not use its
+login or lite commands for the T23 candidate.
 
 ### Features
 
@@ -368,12 +492,11 @@ prints the binary path for manual removal.
 curl -fsSL https://raw.githubusercontent.com/Tao31415/tsdo/main/install.sh | sh
 ```
 
-Installs to `$HOME/.local/bin`. Overrides: `TSDO_INSTALL_DIR` (target dir),
-`TSDO_VERSION=vX.Y.Z` (pin a release), `TSDO_UPDATE_REPO=owner/repo` (fork),
-and `install.sh --lite` for the smaller build. Downloads are verified with
-`checksums.txt` when available.
+This historical installer accepted full and lite variants. The T23 installer
+above publishes one full asset per platform. Old lite installations need a
+manual replacement with the same state directory.
 
-To build the development version from source, see [T18](#working-tree--t18).
+To build the candidate from source, use `make build` or `make release-local`.
 
 ### Quick start
 
@@ -440,21 +563,11 @@ Fields merge by HLC, so concurrent edits converge. Details: [Protocol](docs/prot
 
 #### First sync on a new device
 
-A fresh device has an empty op log and pulls all history from peers. Before
-adding one, check:
+Pair with a reachable group member that has the history you need. Open **Devices** or use `tsdo status` to check the member and any missing ranges. A device can be online while records are still arriving.
 
-- **Hostname prefix** — discovery only accepts tailnet hostnames starting with
-  `tsdo-` (the default `tsdo-<machine>` qualifies). If you set `TSDO_HOSTNAME`
-  to something else (`tao`, `mac`, ...), set the same `TSDO_PEER_PREFIX` on
-  **every** node; otherwise they will not see each other.
-- **At least one reachable peer** — history is replicated in every node's op
-  log, so one online node is enough. All nodes must share the sync port
-  (default `8421`); for two instances in one network namespace use
-  `TSDO_PEER_HOST` / `TSDO_PEER_PORT` / `TSDO_SYNC_BIND`. Pulls are capped at
-  500 ops per 5s round, so a large history converges over several rounds.
-- **Reasonably accurate clocks** — ops whose HLC is more than 5 minutes ahead
-  of the receiving machine are rejected with a warning. Keep device clocks
-  in sync (NTP).
+A new sender fits up to 500 complete operations into an 8 MiB JSON message. The size includes the vector, prefixes and envelope where applicable. If one old operation cannot fit, the status shows its source and the outstanding range. Keep the original history intact. For example, if operation 2 of 3 is too large, the receiver keeps operation 1 and reports 2–3 as outstanding. Other verified sources can still sync. Upgrade both legacy installations and explicitly pair them before syncing.
+
+The receiver defers operations more than five minutes ahead of its clock. Exactly five minutes is allowed. A blocked source keeps its last continuous position while other verified sources and reverse transfers can proceed. If local history is too far ahead, check the original submission after the clock recovers and explicitly retry if eligible. The service never changes the system clock.
 
 ### Date & time
 
@@ -478,7 +591,7 @@ for all writes and group requests. See the [architecture](docs/architecture.md),
 ```sh
 make check          # fmt + vet + tests + both builds
 make test
-make release-local  # cross-build 6 assets + checksums into dist/
+make release-local  # cross-build 3 full assets + checksums into dist/
 ```
 
 CI runs on push/PR; tag push builds and publishes a release (configurable via
