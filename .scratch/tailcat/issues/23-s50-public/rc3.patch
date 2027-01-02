@@ -1,0 +1,81 @@
+--- a/public_test.go
++++ b/public_test.go
+@@ -36 +36 @@
+-const s50Tag = "v0.2.0-rc.1"
++const s50Tag = "v0.2.0-rc.3"
+@@ -540 +540,4 @@
+-			s50Require(t, ops[3].Kind == model.KindTodoUpdate && ops[4].Kind == model.KindTodoUpdate && ops[5].Kind == model.KindTodoDelete && ops[6].Kind == model.KindTodoCreate && ops[6].Account == "", "wrong operation boundary")
++			for _, op := range ops[6:] {
++				s50Require(t, op.Kind == model.KindTodoCreate && op.Account == "", "new operation type or account")
++			}
++			s50Require(t, ops[3].Kind == model.KindTodoUpdate && ops[4].Kind == model.KindTodoUpdate && ops[5].Kind == model.KindTodoDelete, "wrong operation boundary")
+@@ -551,2 +554,2 @@
+-// Keep the initial Windows doctor defect visible and separate from
+-// the actual installation, format upgrade and post-start diagnostics.
++// Both languages must diagnose an untouched legacy directory without
++// creating a service lock. Test again online and after the first clean stop.
+@@ -562,6 +565 @@
+-	win := runtime.GOOS == "windows"
+-	if win {
+-		s50Require(t, errors.Is(idErr, persist.ErrChanged) && checkErr != nil, "missing lock behavior changed")
+-	} else {
+-		s50Require(t, os.IsNotExist(idErr) && checkErr == nil, "absent lock should be accepted")
+-	}
++	s50Require(t, os.IsNotExist(idErr) && checkErr == nil, "absent lock should be accepted")
+@@ -569,0 +568,2 @@
++		_, e := os.Lstat(lock)
++		s50Require(t, os.IsNotExist(e), "lock created before first doctor")
+@@ -574,6 +574 @@
+-		if win {
+-			s50Require(t, e != nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 1 && bytes.Contains(out, []byte([]string{"Inspection incomplete", "检查未完成"}[i])), "unexpected first doctor result")
+-			t.Log("DEFECT " + r.side + " " + lang + " first doctor exit 1 absent lock classified changed")
+-		} else {
+-			s50Require(t, e == nil && bytes.Contains(out, []byte("upgrade-format")) && bytes.Contains(out, []byte([]string{"log ok", "日志正常"}[i])), "legacy doctor")
+-		}
++		s50Require(t, e == nil && cmd.ProcessState.ExitCode() == 0 && bytes.Contains(out, []byte("upgrade-format")) && bytes.Contains(out, []byte([]string{"log ok", "日志正常"}[i])), "first doctor")
+@@ -582,0 +578 @@
++		t.Logf("%s %s first doctor exit 0 log ok upgrade required lock absent originals unchanged", r.side, lang)
+@@ -602 +598 @@
+-func TestS50Public(t *testing.T) {
++func TestS50PublicRC3(t *testing.T) {
+@@ -611,2 +607,2 @@
+-		"tsdo-windows-x86_64.exe": {"702a5287115e9d4a979cf032ea9473d6929ec95acfd40941ad7c908eff1abed4", "bc89a871da98c8f0b0644a953d152273d6613ef03a929d58497ba8975362499f", "85352e3fa59c75c06642bd729f4c070fb9c55b68d7b7115d7ff2d30b0f7ac9ca"},
+-		"tsdo-linux-x86_64":       {"beade4de61856495ab4d7264efb23121c1f7880c54ec107d052f939952a30441", "a199177a33a5130e14e727f190951da44e6b2f4fa04b789596fce8ec613e1352", "fce7f69e34fc2eead2508f53eb4758bd6f7ecd5b1efba76cd41648de5912080f"},
++		"tsdo-windows-x86_64.exe": {"702a5287115e9d4a979cf032ea9473d6929ec95acfd40941ad7c908eff1abed4", "bc89a871da98c8f0b0644a953d152273d6613ef03a929d58497ba8975362499f", "35d4785479304349bfdd99dd7466a675fb9630e9d486bb2e5b16c54c185870eb"},
++		"tsdo-linux-x86_64":       {"beade4de61856495ab4d7264efb23121c1f7880c54ec107d052f939952a30441", "a199177a33a5130e14e727f190951da44e6b2f4fa04b789596fce8ec613e1352", "94cfb0eff8ed1a74dbb5d94edcb2e62fbbfb4a26332e428546dfa1e55f07183f"},
+@@ -616 +612 @@
+-	s50Require(t, e == nil && candidate.Sum(manifest) == "998acdf8666387119baf448f45e4de65453830e7a1ac8d3db68ef2cebf99063b" && candidate.Sum(program) == sums[asset] && sums[asset] == pins[asset][2], "original release digest")
++	s50Require(t, e == nil && candidate.Sum(manifest) == "aced2793c1ca922b5202621e3e078306bb3d88fac17f4e36ef22261e00c9294c" && candidate.Sum(program) == sums[asset] && sums[asset] == pins[asset][2], "original release digest")
+@@ -618 +614 @@
+-	s50Require(t, e == nil && desc.Commit == "5361f5f13c271d06c059d1c3b10f1856b55196a0", "candidate commit")
++	s50Require(t, e == nil && desc.Commit == "70212b2a6ea8490502e4639c6fd5151841d7c4a5", "candidate commit")
+@@ -654 +650 @@
+-	t.Log("original full lite rc1 checksums descriptor and marker controls verified")
++	t.Log("original full lite rc3 checksums descriptor and marker controls verified")
+@@ -710,0 +707,21 @@
++	for round := 1; round <= 6; round++ {
++		for _, r := range pair {
++			r.start(t)
++		}
++		// Deliberately no sync-status check or delay before stopping.
++		s50Merged(t, a, b, id, 7)
++		for _, r := range pair {
++			begin := time.Now()
++			if round <= 3 {
++				r.stop(t, false)
++			} else {
++				lang := []string{"en", "zh"}[round%2]
++				r.cli(t, lang, "", true, "stop")
++				r.stop(t, true)
++			}
++			v, err := proc.InspectStopped(r.dir)
++			s50Require(t, err == nil && v.Code() == 0 && v.State.NodeID == r.legacy.NodeID, "stopped lock or identity")
++			t.Logf("QA early round %d %s ms %d", round, r.side, time.Since(begin).Milliseconds())
++		}
++		checkMergedDisk(t, a, b, 7)
++	}
+@@ -720,0 +738 @@
++	requireLink(t, a, b)
+@@ -730 +748 @@
+-		s50Require(t, bytes.Equal(s50Read(t, r.exe), program), "installed bytes changed")
++		s50Require(t, core.Inspect(r.dir).Code() == 0 && bytes.Equal(s50Read(t, r.exe), program), "final inspection or installed bytes")

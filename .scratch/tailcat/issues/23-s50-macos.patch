@@ -1,0 +1,127 @@
+--- a/test/s50_darwin_test.go
++++ b/test/s50_darwin_test.go
+@@ -81 +81,2 @@
+-  (remote unix-socket (regex #"/[^/]*tailscale[^/]*$"))
++  (remote unix-socket (regex #"tailscale"))
++  (require-all (remote unix-socket (regex #"^/")) (require-not (vnode-type REGULAR-FILE)))
+@@ -311,0 +313,3 @@
++		r.driver(t, lang, "tty-protected", "remove-"+r.side)
++		r.driver(t, lang, "protected", "remove-"+r.side)
++		r.checkOriginal(t, 1, false)
+@@ -407,0 +412,12 @@
++	// This overlay changes test observations only. Neither binary is rebuilt.
++	auditFile := func(name string) {
++		t.Helper()
++		before, err := os.Lstat(name)
++		s50Require(t, err == nil && before.Mode().IsRegular(), "expected private file")
++		original := s50Read(t, name)
++		t.Cleanup(func() {
++			after, err := os.Lstat(name)
++			s50Require(t, err == nil && os.SameFile(before, after) && before.Mode() == after.Mode() &&
++				before.ModTime().Equal(after.ModTime()) && bytes.Equal(original, s50Read(t, name)), "preserved file changed")
++		})
++	}
+@@ -445,0 +462,19 @@
++	oldLite := b.exe
++	auditFile(oldLite)
++	for _, r := range replicas {
++		state, err := os.Lstat(r.dir)
++		s50Require(t, err == nil && state.IsDir(), "missing state directory")
++		login := filepath.Join(r.dir, "tsnet")
++		original, err := os.Lstat(login)
++		s50Require(t, err == nil && original.IsDir(), "missing login directory")
++		auditFile(filepath.Join(login, "tailscaled.state"))
++		port := r.port
++		t.Cleanup(func() {
++			st, err := os.Lstat(r.dir)
++			s50Require(t, err == nil && os.SameFile(st, state) && r.port == port, "state or port changed")
++			now, err := os.Lstat(login)
++			s50Require(t, err == nil && os.SameFile(original, now) && now.Mode() == original.Mode() && now.ModTime().Equal(original.ModTime()), "login directory changed")
++			entries, err := os.ReadDir(login)
++			s50Require(t, err == nil && len(entries) == 1 && entries[0].Name() == "tailscaled.state", "login contents changed")
++		})
++	}
+@@ -499,0 +535,6 @@
++	for _, r := range replicas {
++		ln, err := net.Listen("tcp", "127.0.0.1:"+r.port)
++		s50Require(t, err == nil && ln.Close() == nil && r.server == nil, "legacy port still occupied")
++	}
++	beforeFull, e := os.Lstat(a.exe)
++	s50Require(t, e == nil, "missing original full")
+@@ -500,0 +542,2 @@
++	afterFull, e := os.Lstat(a.exe)
++	s50Require(t, e == nil && !os.SameFile(beforeFull, afterFull), "full executable not replaced")
+@@ -504 +547,16 @@
+-	s50Require(t, os.WriteFile(b.exe+".new", program, 0700) == nil && os.Rename(b.exe+".new", b.exe) == nil, "manual reinstall")
++	s50Require(t, os.Mkdir(filepath.Join(root, "lite", "current"), 0700) == nil, "new program directory")
++	b.exe = filepath.Join(root, "lite", "current", "tsdo")
++	install := exec.CommandContext(t.Context(), "/usr/bin/install", "-m", "700", filepath.Join(dist, asset), b.exe)
++	s50Require(t, install.Run() == nil, "install into independent location")
++	auditFile(a.exe)
++	auditFile(b.exe)
++	for _, name := range []string{oldLite, filepath.Join(dist, asset)} {
++		previous, e := os.Lstat(name)
++		now, e2 := os.Lstat(b.exe)
++		s50Require(t, e == nil && e2 == nil && !os.SameFile(previous, now), "new program aliases old program or candidate")
++	}
++	for _, alias := range []string{"tsdo-lite", asset + "-lite"} {
++		_, e := os.Lstat(filepath.Join(filepath.Dir(b.exe), alias))
++		s50Require(t, os.IsNotExist(e), "unexpected lite alias")
++	}
++	s50Require(t, bytes.Equal(s50Read(t, oldLite), s50Read(t, filepath.Join(old, "tsdo-lite"))), "old lite was overwritten")
+@@ -508,0 +567,4 @@
++		for _, lang := range []string{"en", "zh"} {
++			r.cli(t, lang, "", true, "doctor")
++			r.checkOriginal(t, 1, false)
++		}
+@@ -571 +633 @@
+-	sock := filepath.Join(r.root, "tailscaled.sock")
++	sock := filepath.Join(r.root, "audit.sock")
+@@ -583 +645 @@
+-	controls := [][]string{{"/bin/cat", marker}, {"/usr/bin/stat", marker}, {"/usr/bin/nc", "-w", "1", "-U", sock}}
++	controls := [][]string{{"/bin/cat", marker}, {"/usr/bin/stat", marker}, {"/bin/ls", filepath.Dir(marker)}, {"/usr/bin/nc", "-w", "1", "-U", sock}}
+@@ -597 +659,25 @@
+-}
++	// Regular-file links can trigger network-outbound checks on Darwin.
++	// Exercise a link in the disposable root, never inside tsnet.
++	source := filepath.Join(r.root, r.side+"-source")
++	link := source + "-link"
++	s50Require(t, os.WriteFile(source, []byte("sample"), 0600) == nil, "link control source")
++	s50Require(t, r.sandbox(ctx, true, "/bin/ln", source, link).Run() == nil, "regular link killed")
++	a, e := os.Lstat(source)
++	b, e2 := os.Lstat(link)
++	s50Require(t, e == nil && e2 == nil && os.SameFile(a, b), "expected real hard link")
++	listener, err := net.Listen("tcp", "127.0.0.1:0")
++	s50Require(t, err == nil, "control listener")
++	defer listener.Close()
++	// Exercise the deny rule against our own listener, with the loopback
++	// exception disabled. No packet to an off-machine endpoint is needed.
++	for _, allow := range []bool{false, true} {
++		c := r.sandbox(ctx, allow, "/usr/bin/nc", "-w", "1", "-z", "127.0.0.1", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
++		e := c.Run()
++		var failure *exec.ExitError
++		if allow {
++			s50Require(t, e == nil, "loopback exception failed")
++		} else {
++			s50Require(t, ctx.Err() == nil && errors.As(e, &failure) && failure.ProcessState.Sys().(syscall.WaitStatus).Signal() == syscall.SIGKILL, "TCP control missed")
++		}
++	}
++}
+--- a/test/s50_clients_darwin_test.go
++++ b/test/s50_clients_darwin_test.go
+@@ -238 +238 @@
+-	path, err := filepath.Abs(filepath.Join("testdata", file))
++	path, err := filepath.Abs(filepath.Join(os.Getenv("TSDO_S50_LEGACY"), "extra", file))
+--- a/test/testdata/s50tty.py
++++ b/test/testdata/s50tty.py
+@@ -51 +51 @@
+-        wait_for("deleted", "removed", b"b")
++        wait_for("deleted", submission or "removed", b"b")
+@@ -54 +54 @@
+-        wait_for("protected-return", "removed", b"ry\x1b")
++        wait_for("protected-return", submission or "removed", b"ry\x1b")
+--- a/test/testdata/s50web.cjs
++++ b/test/testdata/s50web.cjs
+@@ -291 +291 @@
+-  await history(page).locator('button.line').filter({hasText:'removed'}).click();
++  await history(page).locator('button.line').filter({hasText:id || 'removed'}).click();

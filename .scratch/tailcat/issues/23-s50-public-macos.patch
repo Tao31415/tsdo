@@ -1,0 +1,94 @@
+--- a/test/s50_darwin_test.go
++++ b/test/s50_darwin_test.go
+@@ -65 +65,9 @@
+-	s50Require(t, err == nil, "fixture read")
++	if err != nil {
++		k := filepath.Base(path)
++		switch k {
++		case "tsdo", "tsdo-lite", "driver", "driver-lite", "state.json", "tailscaled.state", "tsdo-macos-arm64", "checksums.txt", "s50web.cjs", "s50tty.py":
++		default:
++			k = "other" + filepath.Ext(path)
++		}
++		t.Fatalf("fixture read %s missing=%v denied=%v", k, os.IsNotExist(err), os.IsPermission(err))
++	}
+@@ -407,4 +415,2 @@
+-// TestS50Legacy uses two native legacy processes. Only the release HTTP
+-// transport and the stop callback in the separately compiled v0.1.4 updater
+-// driver are substituted. Both old processes must already have exited.
+-// Run with test/testdata/s50.sh, never against an installed application.
++// Only the legacy seed fixture creates the common synthetic prefix.
++// All update and check commands run unmodified release executables.
+@@ -488,0 +495 @@
++	t.Log("seed starting")
+@@ -489,0 +497 @@
++	t.Log("seed ready")
+@@ -494,0 +503 @@
++		t.Log("edit done " + r.side)
+@@ -510,20 +519,35 @@
+-	for _, mode := range []string{"check", "damaged", "lite"} {
+-		driver(mode)
+-		for i, r := range replicas {
+-			s50Require(t, bytes.Equal(s50Read(t, r.exe), s50Read(t, filepath.Join(old, []string{"tsdo", "tsdo-lite"}[i]))), "changed old program before authorized replacement")
+-			r.checkOriginal(t, 1, false)
+-		}
+-	}
+-	// Separately exercise both historical CLI variants, including the
+-	// executable self-replacement path, with only HTTP responses substituted.
+-	for i, r := range replicas {
+-		probe := r.exe + "-cli"
+-		saved := s50Read(t, filepath.Join(old, []string{"driver", "driver-lite"}[i]))
+-		s50Require(t, os.WriteFile(probe, saved, 0700) == nil, "CLI probe")
+-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+-		cmd := r.sandbox(ctx, false, probe, "update", "--version", s50Tag)
+-		cmd.Env = append(cmd.Env, "TSDO_UPDATE_REPO=sample/project")
+-		out, err := cmd.CombinedOutput()
+-		cancel()
+-		if i == 0 {
+-			s50Require(t, err == nil && bytes.Equal(s50Read(t, probe), program), "legacy CLI self replacement")
++	// Both legacy services must already be stopped.
++	public := func(r *s50Replica, check bool) {
++		t.Helper()
++		ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
++		defer cancel()
++		args := []string{"--lang", "en", "--state-dir", r.dir, "--local-port", r.port, "update", "--version", s50Tag}
++		if check {
++			args = append(args, "--check")
++		}
++		saved := s50Read(t, r.exe)
++		// The updater uses the system resolver and TLS, but no legacy login material.
++		rules := `(version 1)
++(allow default)
++(deny file-read-data file-write* (subpath (param "A")) (subpath (param "B")))
++(deny network-outbound (remote unix-socket (regex #"tailscale")) (remote ip "*:*"))
++(allow network-outbound (remote ip "localhost:*") (remote tcp "*:443") (remote ip "*:53"))
++`
++		cmd := r.sandboxWithRules(ctx, true, "", r.exe, args...)
++		cmd.Args[6] = rules
++		s50Require(t, cmd.Args[5] == "-p" && cmd.Args[7] == r.exe, "updater profile")
++		cmd.Env = append(cmd.Env, "TSDO_UPDATE_REPO=Tao31415/tsdo", "HTTPS_PROXY="+os.Getenv("S50_OS_ROUTE"), "NO_PROXY=localhost,127.0.0.1,::1,api.github.com")
++		out, e := cmd.CombinedOutput()
++		unchanged := bytes.Equal(s50Read(t, r.exe), saved)
++		t.Logf("public %s check=%v exit=%d unchanged=%v", r.side, check, cmd.ProcessState.ExitCode(), unchanged)
++		if e != nil {
++			for _, class := range []string{"TLS", "EOF", "connection reset", "certificate", "handshake", "timeout", "deadline exceeded", "no such host", "permission denied", "Operation not permitted", "sandbox", "invalid", "not found", "unknown flag", "403", "404", "502", "Bad Gateway", "connection refused", "checksum", "has no asset", "network is unreachable", "not allowed", "no route to host", "could not resolve", "i/o timeout", "lookup", "dial tcp", "download", "stop server", "service unavailable", "not a valid", "rate limit", "proxyconnect", "forbidden", "quota", "access denied", "service unavailable", "429", "requires authentication", "bad status", "failed to verify", "authentication required", "unable to connect", "context canceled"} {
++				if bytes.Contains(bytes.ToLower(out), bytes.ToLower([]byte(class))) {
++					t.Log("public diagnostic " + class)
++				}
++			}
++		}
++		if r == b {
++			s50Require(t, e != nil && cmd.ProcessState.ExitCode() == 1 && unchanged && bytes.Contains(out, []byte("release "+s50Tag+" has no asset")) && bytes.Contains(out, []byte(asset+"-lite")), "public lite artifact selection")
++		} else if check {
++			s50Require(t, e == nil && unchanged && bytes.Contains(out, []byte(s50Tag)) && bytes.Contains(out, []byte(asset)), "public full check")
+@@ -531 +555 @@
+-			s50Require(t, err != nil && bytes.Contains(out, []byte("has no asset")) && bytes.Contains(out, []byte(asset+"-lite")) && bytes.Equal(s50Read(t, probe), saved), "legacy CLI missing lite")
++			s50Require(t, e == nil && !unchanged && bytes.Equal(s50Read(t, r.exe), program), "public full upgrade")
+@@ -541 +565,3 @@
+-	driver("full")
++	public(b, false)
++	public(a, true)
++	public(a, false)
+@@ -571,0 +598 @@
++		t.Log("converted " + r.side)
+@@ -593,0 +621 @@
++	t.Log("paired and restarted")
