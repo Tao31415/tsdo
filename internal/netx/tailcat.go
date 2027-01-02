@@ -46,6 +46,7 @@ type TailcatNet struct {
 	stop                                    context.CancelFunc
 	windows                                 sync.WaitGroup
 	seen                                    map[string]selection
+	localInfo                               model.NodeInfo
 	nextInfo                                time.Time
 }
 
@@ -136,9 +137,14 @@ func (n *TailcatNet) Bind(syncMux, pairMux http.Handler) {
 }
 
 func (n *TailcatNet) listen(ctx context.Context, d *diskState, k serviceKey, port uint16, allow func(key.NodePublic) bool, handler func(*tailcat.Server) http.Handler) (*service, error) {
+	// With a persisted region Tailcat can start an entire network stack
+	// without checking ctx. Don't start the next listener during shutdown.
+	if ctx.Err() != nil || n.ctx.Err() != nil {
+		return nil, errIdentity
+	}
 	srv := &tailcat.Server{Key: k.Key, PresharedKey: k.PSK, Region: d.Region, AllowClient: allow, Logf: logger.Discard}
 	ln, err := srv.Listen(ctx, "tcp", fmt.Sprintf(":%d", port))
-	if err != nil {
+	if err != nil || ctx.Err() != nil || n.ctx.Err() != nil {
 		srv.Close()
 		return nil, errIdentity
 	}
@@ -213,10 +219,15 @@ func (n *TailcatNet) refreshInfoLocked() {
 	if n.cfg.OnInfo == nil || n.cfg.LocalInfo == nil {
 		return
 	}
-	base := n.cfg.LocalInfo()
-	base.Account = ""
-	n.cfg.OnInfo(nodeInfoWithServices(base, n.syncService, n.verifyService))
-	n.nextInfo = time.Now().Add(5 * time.Second)
+	// Shutdown still needs to clear tunnel addresses, but must not wait
+	// for another interface scan. Cache only the local, pre-tunnel data.
+	if n.ctx.Err() == nil {
+		base := n.cfg.LocalInfo()
+		base.Account = ""
+		n.localInfo = base.Clone()
+		n.nextInfo = time.Now().Add(5 * time.Second)
+	}
+	n.cfg.OnInfo(nodeInfoWithServices(n.localInfo, n.syncService, n.verifyService))
 }
 
 func (n *TailcatNet) ensureIssuer(ctx context.Context, d *diskState) error {
