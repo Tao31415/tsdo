@@ -300,7 +300,7 @@ Go 1.27、Cobra、`net/http`、现有 JSONL 操作日志、现有 Tailcat 同步
 - [ ] Add the S50 harness for old full in-place upgrade and old lite manual reinstall. Check node ID, creation time, op sequence, old account and addresses, lists, todos, deletion history and unsynced edits before and after. Verify no old login material is read and no old group is contacted automatically.
 - [x] Add the three-platform artifact check. Run `make release-local DIST=<isolated-dir>`, check the checksum file, inspect the four files, and record only local results. Do not create a tag, release or draft.
 - [ ] Update docs with the final behavior, the protected failure states, CLI/TUI/Web bilingual interaction and the limits of local versus real-network evidence. Remove obsolete T23 login and lite instructions while retaining historical verification scope.
-- [ ] Run the final serial gates with `GOPROXY=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local`.
+- [x] Run the final serial gates with `GOPROXY=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local`.
 
 ```bash
 make check
@@ -321,6 +321,12 @@ git diff --check
 
 - [ ] Re-run only the affected S30 isolated and S39 outage real-device branches if their network conditions change. Do not mark an item through because a loopback or synthetic relay test passed.
 - [ ] Write the final evidence and update S50 only from actual candidate results. Leave the plan and `HANDOFF.md` with an explicit list of remaining blocked or unmeasured branches.
+
+**rc.1 合并后门禁（2027-01-02）**　[本轮记录](23-release-candidate-evidence.md#s50-native-batch)绑定 `5361f5f` 和同批 rc.1。四套各通过 377 项顶层，无跳过。先前的 404 已解除。[公开预发布实测](23-release-candidate-evidence.md#s50-public-rc1)在 Mac 完成旧 full 原地升级和 lite 缺件后另装。[锁与替换验收包](23-release-candidate-evidence.md#s50-native-kits)已在 Mac 复验。[Windows 11 和 Ubuntu 24.04](23-release-candidate-evidence.md#s50-native-results)分别用留存包通过 `TestS50Native`，复核七项输入、进程和目录清理。[Windows 和 Ubuntu 的公开源双路径](23-release-candidate-evidence.md#s50-public-native)均已完成，rc.1 仍有 Windows 首次离线诊断误报、Ubuntu 重启后立即停服超时两项反例。[开发版回归](23-release-candidate-evidence.md#s50-development)与 rc.3 的实跑结果分开记录。仍缺完整三端双语正反例、访问审计、真实断电和独立审阅。上方历史缺口按各批次理解。S50 仍待验。
+
+**rc.3 正式升级复验（2027-01-02）**　[旧 full 公开下载和 lite 独立安装](23-release-candidate-evidence.md#s50-rc3)按 Windows 11、Ubuntu 24.04 的顺序完成。[验收包与命令](23-release-candidate-evidence.md#s50-rc3-replay)固定到 `70212b2`。`TestS50PublicRC3` 在两台分别运行，首次诊断 8/8、快速停服 24/24。两份 QA 包独立重建一致，安装和候选检查 13 项、定向竞态 24 项均通过。没有重建发布程序或重复发布。
+
+第 3 项的两条程序升级路径已完成本批实测。合成登录标记检查无法证明没有任何读取尝试或旧网连接，因此该项和最终验收仍保留未勾选。Mac 上的公开源升级仍是 rc.1 的结果。两台分别在各自回环上同步，未验证跨系统直连、S30 接入点隔离或 S39 双端断网重启。
 
 ## Commit and execution boundaries
 

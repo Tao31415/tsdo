@@ -1,4 +1,12 @@
-# T23 本地候选复核记录
+# T23 发布候选复核记录
+
+**[rc.3 实机验收](#s50-rc3)（2027-01-02）**　Windows 11、Ubuntu 24.04 均完成 v0.1.4 原版 full 公开下载原地升级、lite 缺件后另装。首次中英文诊断 8/8、立即停服 24/24 通过。每台重启后两副本双向新增，两个来源都连续至 8。Latest 仍为 v0.1.4。[复验包和命令](#s50-rc3-replay)单独绑定 `70212b2`。S50 仍待验。
+
+**rc.1 与开发版**　[macOS](#s50-public-rc1) 和 [Windows、Ubuntu](#s50-public-native) 均完成 rc.1 公开源双路径升级。Windows 首次离线诊断与 Ubuntu 立即停服存在反例。[两项修复的开发版](#s50-development)先在两台实机回归，后续以 rc.3 原程序单独验证。
+
+**此前进度**　[Windows 11 和 Ubuntu 24.04 实机](#s50-native-results)用留存包运行 `TestS50Native`，两台均通过，输入未变，测试目录及进程已复核清理。当时 rc.1 尚未公开，发布源返回 404。[同批程序在 macOS 上的实机复验](#s50-native-batch)包括旧 lite 独立程序位置、访问探针、三端交互和真实发布源检查。
+
+**rc.1 批次**　[合并后正式验收材料](#t23-materials)对应 `5361f5f`。下文各历史批次保留各自的提交、程序与测试结果。S50 仍待验。
 
 [受管理安装与清理](#s50-managed)和[逐场景映射](23-scenario-matrix.md#scenario-tests)对应交接时的实测批次。[内嵌网页空白修正后的单独复验](#s50-managed-recheck)列出变更后的文件绑定与实测范围。各节只对应当时的构建和环境。
 
@@ -40,7 +48,7 @@ cmp "$DIST.candidate.json" "$root/again.candidate.json"
 
 草稿前另需人工复核的 `acceptance.json`，包含 `Tag`、`Commit`、`CandidateSHA256` 和 `Scenarios`。后者以 S01 至 S53 为键，每条分别记录 `Result`、`Environment`、`Command` 和 `Evidence`。验收记录本身的 SHA-256 需独立确认。工具只核验文件绑定、结构与通过字段，现场证据仍须人工复核。不得预填未通过项。工作流只消费已审阅的 `reviewed-candidate` 包，内含 `dist/`、`dist.candidate.json` 和 `acceptance.json`。当前没有生成该审批包。脚本入口固定到源码提交，附件只有三个程序和校验清单。
 
-## 当前缺口
+## 本机开发阶段的缺口（历史）
 
 维护、离网只读、首次授权转换、封存、历史接纳和完整意图恢复已在隔离副本回归。更新后的四套全仓每套 958 项通过，候选测试另需指定产物。上文的候选记录早于本轮代码和能力变更，不能沿用为新候选证明。后续的异常材料授权换代、旧代次查询及运行期保护见下文。之后使用独立原件走旧 full 原地升级和旧 lite 手动重装，逐条核对原历史、离线修改、旧登录材料无读取及重新配对收敛。没有相应外部网络条件时保留 S30、S39 的原缺口。当前记录不改变任何场景结果。
 
@@ -704,8 +712,10 @@ go test -json -race -count=1 -timeout=360s -tags s50 -run '^TestS50(Browser|Inte
 
 六条 Go 命令均退出 0，无跳过和竞态报告。另有 Node 18 项通过。未重跑四套全仓、扩展测试组或两套完整脚本。此处复验只对应修正后的文件和列明的测试。原有实机与正式发布验收缺口不变，S50 仍待验。
 
-<a id="t23-materials"></a>
-## Task 7 正式验收材料清单与缺口（2027-01-02）
+<a id="t23-materials-before-merge"></a>
+## Task 7 合并前材料盘点（历史，2027-01-02）
+
+本节中的 HEAD 和工作树指合并前的 `f1159d9` 与当时的本地改动。当前进度见[合并后记录](#t23-materials)。
 
 **S50 待验。** 已核对旧版源码出处和两份安装脚本的实际字节。旧 full 和旧 lite 的发布原件均未提供，当前 HEAD 不符合受验源码要求。新版正式附件 **0/4 可核验**，缺同批外置候选记录。按[正式文件要求](#后续正式验收所需文件)停在材料核对，未执行升级、重建或重复前轮测试。
 
@@ -805,6 +815,771 @@ print(sum(types.values()), large, sorted(types.items()))
 PY
 ```
 
-**下一步**　先补两种旧版程序及其发布校验依据，再按完整受验提交核实脚本、四附件与同批候选记录。材料和实机条件齐备后按[复验矩阵](23-scenario-matrix.md#scenario-tests)在独立目录走两条路径，留存原副本身份、名单、逐条历史、未同步修改、重新配对和重启的对照。仍缺真实发布源、旧登录与旧网访问完整审计、真实断电、跨平台锁与替换、三端双语完整正反例和独立审阅。最终门禁须绑定实际受验程序。
+**合并前的下一步**　先补两种旧版程序及其发布校验依据，再按完整受验提交核实脚本、四附件与同批候选记录。材料和实机条件齐备后按[复验矩阵](23-scenario-matrix.md#scenario-tests)在独立目录走两条路径，留存原副本身份、名单、逐条历史、未同步修改、重新配对和重启的对照。仍缺真实发布源、旧登录与旧网访问完整审计、真实断电、跨平台锁与替换、三端双语完整正反例和独立审阅。最终门禁须绑定实际受验程序。
 
 [原验收表](../acceptance.md#record-s50)未改。48 条通过，S47、S48 仅合成与本机范围通过，S30、S39 部分通过，S50 待验。网络条件变化且另获授权后再续验 S30、S39。
+
+<a id="t23-materials"></a>
+## Task 7 合并后正式验收材料（2027-01-02）
+
+**S50 待验。** 本次按用户要求从干净的合并提交首次构建本批 rc.1，核验四附件、固定安装脚本和候选记录。材料放在本机独立目录 `$HOME/Downloads/tsdo-s50/5361f5f13c271d06c059d1c3b10f1856b55196a0/`，旧版与新版按版本分开。保留原仓库的 `dist/` 和日常安装。
+
+已从官方发布任务取得全部六份旧程序，完成[原版程序的 macOS 双路径复验](#s50-official-inputs)。本批总清单 `SHA256SUMS` 位于两版目录之外，2172 字节，SHA-256 为 `73f1c90c7f7997639eecaadd226ff8a62c075ee4e33effcd8a369934a1ba26e9`。在批次根目录运行 `shasum -a 256 -c SHA256SUMS`，22/22 通过。它只用于核对保存的材料，不能替代独立审阅的验收记录。
+
+### 受验源码
+
+- `main` 的提交为 `5361f5f13c271d06c059d1c3b10f1856b55196a0`，提交时间 `2027-01-02T13:32:36+08:00`。与 PR 提交 `eb49a2fdb3e215f308244cfc4739dc044f40940b` 共用文件树 `1488c78d326aaa959f7f09d2d5e1eef4249c040c`。两者的时间和提交号不同，[链接参数](../../../internal/releasecmd/main.go#L94)包含这两个值，必须按实际文件取证。
+- 与父提交 `f1159d92a1a966e49c6cc3466f90d121c75aa6b3` 相比，`git diff --find-renames --name-status HEAD^ HEAD` 为新增 115、修改 80、删除 2、重命名 1。不识别重命名时为新增 116、修改 80、删除 3，和[合并前盘点](#t23-materials-before-merge)一致。两份旧变体入口已删除，[构建工具](../../../internal/releasecmd/main.go)、[程序校验](../../../internal/candidate/candidate.go)和[候选测试](../../../test/release_candidate_test.go#L27)已纳入提交。脚本及[嵌入页面](../../../internal/api/api.go#L21)中的 `submission.js` 与[最后一轮本机记录](#s50-managed-recheck)相同。
+- 接手时主工作树的 316 个索引项与提交一致，只有 `HANDOFF.md` 存在未暂存改动。[工作树检查](../../../internal/releasecmd/main.go#L62)包含它。在临时目录用 `git clone --local --no-hardlinks --no-tags --single-branch --branch main` 从本地仓库独立检出，核对提交、树、全部 316 个文件的内容与执行位。构建前后 `git status --porcelain=v1 -uall` 均为空。无须改动原工作树或排除文档。
+
+### 新版四附件与候选记录
+
+macOS arm64、Go 1.27.5。目录 `v0.2.0-rc.1/dist/` 恰有以下前四项。安装脚本与记录在同级目录 `v0.2.0-rc.1/`。脚本与 `5361f5f:install.sh` 逐字节一致。候选记录的 `Commit` 为上述完整提交，`Tag=v0.2.0-rc.1`、`Repo=Tao31415/tsdo`、`Dirty=false`，`Date` 为提交时间。
+
+| 文件 | 实测字节 | SHA-256 |
+| --- | ---: | --- |
+| `tsdo-linux-x86_64` | 26079392 | `fce7f69e34fc2eead2508f53eb4758bd6f7ecd5b1efba76cd41648de5912080f` |
+| `tsdo-macos-arm64` | 24133058 | `163c6db26561ec498ffbb02827a90374bf77ddfa91076734e5bdf1fc80740a3c` |
+| `tsdo-windows-x86_64.exe` | 26213888 | `85352e3fa59c75c06642bd729f4c070fb9c55b68d7b7115d7ff2d30b0f7ac9ca` |
+| `checksums.txt` | 257 | `998acdf8666387119baf448f45e4de65453830e7a1ac8d3db68ef2cebf99063b` |
+| `install.sh` | 8516 | `ce47e7e9308b6b9f93d43d39a25207fbcad5b3bf421394dd278bad79dbcf6c20` |
+| `dist.candidate.json` | 2720 | `3402c8ea67fe5a2b600154c623c8c854dd398331d1437673287173b514fecae9` |
+
+首次仅向空位置运行一次 `make -s release-local`。复核使用下列命令，工作目录须为上述干净提交，位于材料目录之外。只有校验通过且记录为 `Dirty=false` 才使用该批文件。不要把根目录现有 `dist/` 传给测试。
+
+```sh
+set -eu
+pin=5361f5f13c271d06c059d1c3b10f1856b55196a0
+test "$(git rev-parse HEAD)" = "$pin"
+test -z "$(git status --porcelain=v1 -uall)"
+batch="$HOME/Downloads/tsdo-s50/$pin"
+export GOPROXY=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local GOWORK=off
+export VERSION=v0.2.0-rc.1 REPO=Tao31415/tsdo
+export DIST="$batch/$VERSION/dist"
+cmp install.sh "$batch/$VERSION/install.sh"
+make -s verify-local
+(cd "$DIST" && shasum -a 256 -c checksums.txt)
+shasum -a 256 "$DIST.candidate.json" install.sh
+```
+
+独立检查了清单原字节、各项长度和摘要、唯一程序描述符及 `go version -m`。三平台分别为 linux/amd64、darwin/arm64、windows/amd64，模块 tsdo，记录的 `CGO_ENABLED=0`、`GOAMD64=v1`、`GOARM64=v8.0`、`-trimpath`、`-buildvcs=false`、`-s -w`、标签、提交时间、仓库及能力与[构建参数](../../../internal/releasecmd/main.go#L95)相符。脚本通过 `sh -n` 与内嵌 Python 语法检查。
+
+隔离状态和提醒目录，指定 `TSDO_TEST_CANDIDATE="$DIST"`，运行 `go test -p 1 -race -count=1 -timeout=180s -json -run '^Test(ReleaseCandidate|Installer)' ./test`。4 个顶层用例、含子测试 13 项通过，无跳过。发布响应由测试驱动提供，仅安装并运行本机 macOS 版本。复核后四附件和记录仍匹配。未重跑四套全仓门禁。
+
+### 旧版发布来源
+
+[GitHub v0.1.4](https://github.com/Tao31415/tsdo/releases/tag/v0.1.4) 的[发布记录](https://api.github.com/repos/Tao31415/tsdo/releases/tags/v0.1.4)编号 `477539585`，于 `2026-12-11T01:19:55Z` 正式发布。[标签引用](https://api.github.com/repos/Tao31415/tsdo/git/ref/tags/v0.1.4)和[附注标签对象](https://api.github.com/repos/Tao31415/tsdo/git/tags/3f0d61c23ec8e4bdd3950de12d4fde4466ca8a2a)与本地一致，指向 `6cb6db9f6575f60bc426ed81ad1d11472bc357ec`。本地 `v0.1.4/source.json` 仅摘录公开来源、附件编号、文件名、大小与 SHA-256，文件共 3547 字节，SHA-256 为 `4dbfb10eb1bd2af3f01c812691bd57528d9fcdd08fed10c86ef9d835e08e9c43`。不能把元数据当作已下载的原件。
+
+本机直接取件和 `gh release download` 均在附件主机报 TLS 拒绝，浏览器报 `ERR_BLOCKED_BY_CLIENT`。用户另授权仅用 Fedora 44 从官方来源取件。首次取件超时，后续 SSH 在建连阶段超时（退出码 255），未从该机取得文件。未向对端上传代码或运行下载的程序。
+
+**已在本机取得官方构建原件。** [发布任务 48688851004](https://github.com/Tao31415/tsdo/actions/runs/48688851004)由上述提交触发，第一次运行成功。旧版 `.github/workflows/release.yml` 第 88–92、100–116 行将六份程序分别归档，发布时下载合并并生成校验清单。首次 `gh api` 限时 120 秒、`gh run download` 限时 50 秒，均超时。将最小归档写到临时文件，确认每 30 秒约收到 1.2 MB。随后用 `gh api --method GET "repos/Tao31415/tsdo/actions/artifacts/$id/zip"` 按下表编号串行下载，给每个剩余请求 720 秒。只保留已完成且摘要一致的文件。
+
+先核对每份 ZIP 的任务号、提交、归档长度和 GitHub Actions 摘要，再核对包内唯一的文件名、长度和 SHA-256。六份程序逐一符合 GitHub Release 的同名附件记录。另用 `go version -m` 核对六份均为 Go 1.27.4、模块 tsdo、旧标签提交，只有三份 lite 带 lite 标签。保留 `v0.1.4/archives/` 中的六份 ZIP、版本目录下的原程序和 `actions.json`（3021 字节，SHA-256 `21e0bf16dc748c5fd0535c03f826a3982f4cecb4b0d176d145bf23a533c7f717`）。
+
+| 旧发布文件 | Actions 归档 ID | 实测字节 | 程序 SHA-256 |
+| --- | ---: | ---: | --- |
+| `tsdo-macos-arm64` | 16475447484 | 22998866 | `892f1cb708a193c165e4dcf844eeb128c3a6554271bd8b6db9c14ca5a1969bdf` |
+| `tsdo-macos-arm64-lite` | 16475838653 | 10717346 | `4bcf575ed416ea8e295aab080d4e5c75876acac826312401e9c7612562ffd7aa` |
+| `tsdo-linux-x86_64` | 16475307768 | 24715424 | `beade4de61856495ab4d7264efb23121c1f7880c54ec107d052f939952a30441` |
+| `tsdo-linux-x86_64-lite` | 16476276301 | 11268256 | `a199177a33a5130e14e727f190951da44e6b2f4fa04b789596fce8ec613e1352` |
+| `tsdo-windows-x86_64.exe` | 16476215702 | 25038336 | `702a5287115e9d4a979cf032ea9473d6929ec95acfd40941ad7c908eff1abed4` |
+| `tsdo-windows-x86_64-lite.exe` | 16476321088 | 11726848 | `bc89a871da98c8f0b0644a953d152273d6613ef03a929d58497ba8975362499f` |
+
+**两项来源区别**　旧版 `checksums.txt` 和 `install.sh` 的直接下载仍因 TLS 被拒。按旧版工作流顺序对取得的六份程序逐一重算清单，另存为 `verified-checksums.txt`（529 字节，SHA-256 `08e121864fe721aad1d9761e9d368d2ce0ed80cd082ae10fba2af3edcfdd58ae`）。从本地旧标签提取的脚本另存为 `tag-install.sh`（2988 字节，SHA-256 `2ab7d46f8a882b3c471658c18bdd5cb90e109711ac95471ca69e5089258a1625`）。这两个文件的长度与 SHA-256 都分别匹配正式发布记录。不要写成从附件地址下载成功。旧版程序全部来自所列官方归档，未用本地重编译的程序替代。
+
+<a id="s50-official-inputs"></a>
+### 用原版程序与本批 rc.1 做本机双路径复验
+
+在本机仓库根目录取旧标签，`src` 指向上文核验过的独立干净新源码目录。沿用前一段的 `pin`、`batch`、`DIST` 与离线环境。使用本次专用的全新临时目录。下列步骤只编译隔离测试驱动，跳过 [s50.sh 的构建步骤](../../../test/testdata/s50.sh#L21)，以便使用原版正式程序。
+
+```sh
+set -eu
+test "$(git -C "$src" rev-parse HEAD)" = "$pin"
+test -z "$(git -C "$src" status --porcelain=v1 -uall)"
+rev=$(git rev-parse 'refs/tags/v0.1.4^{commit}')
+test "$rev" = 6cb6db9f6575f60bc426ed81ad1d11472bc357ec
+old="$batch/v0.1.4"
+test "$(shasum -a 256 "$old/verified-checksums.txt" | awk '{print $1}')" = 08e121864fe721aad1d9761e9d368d2ce0ed80cd082ae10fba2af3edcfdd58ae
+(cd "$old" && shasum -a 256 -c verified-checksums.txt)
+test "$(shasum -a 256 "$DIST.candidate.json" | awk '{print $1}')" = 3402c8ea67fe5a2b600154c623c8c854dd398331d1437673287173b514fecae9
+root=$(mktemp -d)
+export TSDO_S50_LEGACY="$root" TSDO_TEST_CANDIDATE="$DIST"
+export TSDO_STATE_DIR="$root/state" TSDO_REMINDER_DIR="$root/client"
+git archive -o "$root/tag.tar" "$rev"
+mkdir "$root/legacy"
+tar -xf "$root/tag.tar" -C "$root/legacy"
+cp -R "$src/test/testdata/s50legacy" "$root/legacy/"
+(
+  cd "$root/legacy"
+  export CGO_ENABLED=0
+  go mod verify
+  go build -trimpath -ldflags "-X tsdo/internal/buildinfo.Version=v0.1.4" -o "$root/driver" ./s50legacy
+  go build -tags lite -trimpath -ldflags "-X tsdo/internal/buildinfo.Version=v0.1.4" -o "$root/driver-lite" ./s50legacy
+)
+install -m 700 "$old/tsdo-macos-arm64" "$root/tsdo"
+install -m 700 "$old/tsdo-macos-arm64-lite" "$root/tsdo-lite"
+cmp "$old/tsdo-macos-arm64" "$root/tsdo"
+cmp "$old/tsdo-macos-arm64-lite" "$root/tsdo-lite"
+(
+  cd "$src"
+  make -s verify-local
+  go test -p 1 -race -count=1 -tags s50 -timeout=240s -json -run '^TestS50Legacy$' ./test
+  make -s verify-local
+)
+cmp "$old/tsdo-macos-arm64" "$root/tsdo"
+cmp "$old/tsdo-macos-arm64-lite" "$root/tsdo-lite"
+```
+
+[TestS50Legacy](../../../test/s50_darwin_test.go#L407) 通过，8.34 秒，测试包 9.83 秒，无跳过。本机实际执行旧 full、lite 的版本检查和后台，以及本批新版程序。旧 [Core 驱动](../../../test/testdata/s50legacy/main.go)生成共有历史，每份旧副本各有本机 5 条、对方 3 条操作，包含未同步编辑及删除。单独的更新驱动验证损坏下载拒绝、full 对临时程序原地替换、lite 无同名附件后手动替换。新服务首先离网只读，拒绝未授权写入与建组。确认转换后保留原节点、创建时间、日志前缀与模拟登录文件。旧版误开被拒，离线写入后终止进程并重开，未自动入组。明确配对并再次重启后，两端第 2 版名单、两个成员、两份清单、4 条可见和 2 条已删除待办一致，两个来源各 6 条连续操作。每端各 1 笔本机回执，未复制到对方。
+
+**证据边界**　原版后台和旧更新驱动分开运行，旧更新器的 HTTP 响应封闭提供，替换前两端已退出。用同名文件替换临时 lite 程序验证手动路径，仍需按[迁移说明](../../../docs/README.zh-CN.md#从-v014-迁移到-tailcat)在独立程序位置验证实机重装。沙箱信号检查仅覆盖合成目录和指定网络访问，进程终止只证明对应中断点。Linux 与 Windows 只核验文件，未运行程序。此轮未执行完整三端双语、独立访问审计或真实断电。
+
+### 后续边界
+
+本地无 `v0.2.0-rc.1` 标签，公开 Release 查询返回 404。离线候选核验无需创建标签。下一步需要能向未修改旧版更新器提供同批文件的真实发布源及对应授权，再按[矩阵](23-scenario-matrix.md#scenario-tests)补齐实机正反例与最终门禁。不得预填 `acceptance.json`、打标签、创建草稿或发布。[原验收表](../acceptance.md#record-s50)的 53 项结果不变。
+
+<a id="s50-native-batch"></a>
+## Task 7 · 合并后同批程序在 macOS 上的实机复验（2027-01-02）
+
+**S50 待验。** 本节沿用[原始材料目录和来源](#t23-materials)，以 `5361f5f13c271d06c059d1c3b10f1856b55196a0`、`v0.2.0-rc.1` 和记录摘要 `3402c8ea67fe5a2b600154c623c8c854dd398331d1437673287173b514fecae9` 标识本轮。所有测试使用隔离路径及合成历史。未重建、覆盖或向原件目录添加文件。未生成审批记录。
+
+### 先核实材料
+
+1. 主工作树接手时仅本文件和根交接文件有未暂存改动。按[交接步骤](../../../HANDOFF.md#next-t23)先核对 `SHA256SUMS` 自身摘要，再核验 22/22 项。目录内普通文件恰好是清单所列项和清单本身，未发现符号链接。对照本地留存的 `actions.json` 与 `source.json`，六个 ZIP 的长度、摘要、唯一条目与解压字节正确，六份旧程序与两份另行取得的文本均匹配发布记录。两份文本的取得方式仍以上节为准。
+2. 从本地仓库独立检出相同提交，文件树 `1488c78d326aaa959f7f09d2d5e1eef4249c040c`，316 个跟踪文件。脚本逐字节一致，三平台 `checksums.txt` 通过，`make -s verify-local` 报 `uncommitted source: false`。未对旧程序或 rc.1 调用构建步骤。
+3. 使用[旧版驱动准备步骤](#s50-official-inputs)编译两种测试驱动，将旧版 macOS 两个正式程序分别复制到专用目录并用 `cmp` 比对。原始 `TestS50Legacy` 单跑 1 项通过，安装器和候选 `^Test(ReleaseCandidate|Installer)` 4 项顶层、含子测试 13 项通过，零跳过。
+
+### 旧 lite 另装及旧 full 原路径替换
+
+[补充验收补丁](23-s50-macos.patch)只涉及两份 Go 测试和两个客户端驱动。将其应用到临时目录中的测试文件，使用 Go `-overlay` 编译测试，不改受验源码、旧程序或候选程序。首轮 16.97 秒通过，再以 `-count=2` 用全新临时副本连续两轮通过（共 31.39 秒）。本节用时均按测试命令的实际墙钟时间记录。
+
+| 步骤 | 观察及边界 |
+| --- | --- |
+| 升级前 | 两份 v0.1.4 正式程序在独立副本运行。旧 Core 驱动准备共同前缀，两个旧后台各自写入未同步编辑和删除，每端本机 5 行、另一来源 3 行。确认两个后台均退出且各自端口可重新绑定，再更换程序。 |
+| full | 由旧版本的独立测试驱动提供封闭 HTTP 响应。损坏下载不能改动旧程序，正确包在原路径替换，原路径的物理文件已变且新文件与本批候选逐字节一致。旧正式程序未直接从真实 GitHub Release 取得 rc.1。 |
+| lite | 封闭响应验证没有 `tsdo-macos-arm64-lite` 附件，实际使用 `/usr/bin/install -m 700` 将本批程序装入另一程序目录的 `tsdo`。新文件既未指向旧 lite 也未指向候选原件，没有 lite 别名。原 lite 文件身份、模式、修改时间和内容直到测试结束仍相同。 |
+| 原目录、端口和只读 | 新程序继续使用原物理副本目录、节点号、创建时间和端口。停服时中英文 `doctor` 通过。显式转换前，两端均经中英文 CLI、140×32 伪终端及 Chromium 验证离网只读。CLI 可读未同步修改、拒写和拒绝授权。TUI 查看本端真实删除项，尝试恢复后历史未改变。Web 英文 1120×800、中文 390×800 均可看同一删除详情，新增及恢复不可用，尝试快捷键无写请求。中断确认未发布转换。 |
+| 转换、离线及重新配对 | full 英文、lite 中文确认转换。误用旧程序打开新身份被拒。新程序先独立写入，强制终止后重开未入组，明确邀请后才合并。两端再重启，组 ID 相同、第 2 版名单各 2 人。两端各 2 份清单、4 条可见待办、2 条删除，保留旧字段、来源账号及地址。两个来源各 6 条操作，逐条核对原节点、连续序号和 ID。每端仅 1 笔本机成功回执，未复制给对方。 |
+
+### 登录目录与网络检查的反例
+
+扩展到所有 Unix 套接字路径后，full 英文确认时多次出现 `unexpected CLI result: upgrade-format`，子进程收到 SIGKILL，未到超时。仅按目录前缀调整规则与临时目录，触发条件跟随测试目录移动。单独创建合成普通文件后，用同一规则执行 `/bin/ln` 也会收到信号，两个文件名已指向同一文件。`mv` 与 `cp` 对照正常。首次转换[创建目标身份](../../../internal/core/conversion.go#L140)正会走到[普通文件硬链接](../../../internal/persist/file.go#L101)。这条宽泛规则的信号无法单独证明程序尝试连接旧设备。
+
+最终规则保留默认禁止网络、只放行本机回环的出站例外、对非回环 IP 和旧网套接字的终止检查。仅在附加的通用 Unix 套接字路径条件中排除普通文件。合成 `tsnet/` 的读写和元数据规则独立保留。分别确认以下对照。
+
+- 正常读取、查询和列目录可行，在候选沙箱内 `cat`、`stat`、`ls` 均收到预期信号。任意命名的隔离 Unix 套接字可在沙箱外接收连接，沙箱内连接被终止。普通文件的硬链接在沙箱内成功且物理文件相同。
+- 只对测试进程的本机监听做 TCP 对照。关闭回环例外时连接被终止，启用后成功。没有用外部主机做探针。两端原模拟登录目录和唯一标记的身份、内容或目录条目、模式及修改时间不变。
+
+这些观察仅覆盖受约束的候选进程和设定的路径。旧进程仍可能查询登录目录元数据。浏览器访问限制由测试驱动另行执行。没有独立的全系统文件访问、DNS 和流量审计，也没有真实断电。
+
+### 真实发布源和远端预检
+
+用户授权仅匿名只读访问 `Tao31415/tsdo` 并在四附件匹配后核验升级，禁止发布。已用匿名 GET 实测，指定 [rc.1 Release](https://api.github.com/repos/Tao31415/tsdo/releases/tags/v0.2.0-rc.1) 和 [rc.1 标签引用](https://api.github.com/repos/Tao31415/tsdo/git/ref/tags/v0.2.0-rc.1) 均为 HTTP 404。[v0.1.4 对照](https://api.github.com/repos/Tao31415/tsdo/releases/tags/v0.1.4) 返回 200，编号和标签与原记录相同。另在各自的空目录里用两份未修改的 macOS v0.1.4 正式程序副本、隔离的 HOME、状态及提醒目录，明确设置 `TSDO_UPDATE_REPO=Tao31415/tsdo`，执行 `update --check --version v0.2.0-rc.1`。两次均退出 1，`404 Not Found`，无状态目录产生，两个副本与原件仍逐字节一致。
+
+未进入附件选择、下载与替换，未向其他仓库取件。这个 404 不能证明旧 lite 在真实发布中找不到同名资产。必须先有旧程序匿名可见且与本批一致的四附件 Release，再用原程序重新验收。不会为补测自行创建标签、草稿或发布。
+
+已获准通过用户指定的两个 fish 函数在 Windows 11 和 Ubuntu 24 环境隔离测试。初次连接及按相同目标和端口复核均返回 `Connection refused`（SSH 255），未进入认证，未传输文件。没有使用其他主机或探测其他端口。
+
+### 本轮复跑方式
+
+在主工作树记录文档所在目录 `notes="$PWD/.scratch/tailcat/issues"`，先按[材料核对](#t23-materials)和[旧正式程序复验](#s50-official-inputs)准备 `src`、`root`、`batch`、`old`、`DIST` 及相同环境变量。只使用已存在的 22 项原件。以下命令均在同一 shell 内执行。所需 Playwright Core 1.66.1 和匹配的 Chromium 已在本机安装，`TSDO_PLAYWRIGHT_CORE` 和 `PLAYWRIGHT_BROWSERS_PATH` 使用其绝对路径。每次使用新建的专用临时目录，不接入日常浏览器用户配置。
+
+```sh
+set -eu
+export root src
+cd "$src"
+test "$(git rev-parse HEAD)" = "$pin"
+test -z "$(git status --porcelain=v1 -uall)"
+make -s verify-local
+test "$(shasum -a 256 "$notes/23-s50-macos.patch" | awk '{print $1}')" = 3d07d1755f64381cba3cc7ec2e0714565da5da2c4496751f0f0982f083d6016b
+mkdir -p "$root/replay/test/testdata" "$root/extra"
+cp test/s50_darwin_test.go test/s50_clients_darwin_test.go "$root/replay/test/"
+cp test/testdata/s50tty.py test/testdata/s50web.cjs "$root/replay/test/testdata/"
+(cd "$root/replay" && patch -p1 < "$notes/23-s50-macos.patch")
+cp "$root/replay/test/"*.go "$root/replay/test/testdata/"* "$root/extra/"
+python3 - <<'PY'
+from pathlib import Path
+import os, json
+r = Path(os.environ["root"])
+s = Path(os.environ["src"]) / "test"
+names = ["s50_darwin_test.go", "s50_clients_darwin_test.go"]
+paths = {str(s / f): str(r / "extra" / f) for f in names}
+(r / "overlay.json").write_text(json.dumps({"Replace": paths}))
+PY
+go test -overlay "$root/overlay.json" -p 1 -race -count=2 -tags s50 -timeout=240s -run '^TestS50Legacy$' ./test
+cmp "$old/tsdo-macos-arm64" "$root/tsdo"
+cmp "$old/tsdo-macos-arm64-lite" "$root/tsdo-lite"
+make -s verify-local
+```
+
+以下三个测试组直接使用干净源码，不带补充覆盖层。最后一组与 [s50clients.sh](../../../test/testdata/s50clients.sh) 的测试选择相同。旧路径只执行 [s50.sh](../../../test/testdata/s50.sh) 对应的测试选择，跳过它的旧程序构建。仅为兼容续办和受管理替换新建一次性 rc.2 夹具，放在独立的 `$root/successor`，不会被作为 rc.1 或旧版程序使用。本次夹具的外置记录摘要为 `4764e28c24819b9890f46896c531c383a33a2cb2b152aa0216745a4ba0e65000`，macOS 程序摘要为 `b9782957a19b55a4decd55508c7632aa1b4009bf792771e7f30765423cd126c7`。
+
+```sh
+test ! -e "$root/successor"
+make -s release-local verify-local VERSION=v0.2.0-rc.2 DIST="$root/successor"
+go test -p 1 -race -json -count=1 -tags s50 -timeout=240s -run '^TestS50LegacyWire$' ./internal/sync
+go test -p 1 -race -json -count=1 -tags s50 -timeout=420s -run '^TestS50(Legacy(Sync|SharedProgram|Conversion.*|CompatibleResume)?|Managed(Replacement|Original))$' ./test
+go test -p 1 -race -json -count=1 -tags s50 -timeout=480s -run '^TestS50(Shared|Browser|Interrupted|TerminalRecovery|StartReplacement|Limits|Uninstall|RequestLimits|Send|Progress|Retired|LocalShutdown)$' ./test
+make -s verify-local
+make -s verify-local VERSION=v0.2.0-rc.2 DIST="$root/successor"
+test -z "$(git status --porcelain=v1 -uall)"
+```
+
+### 绑定本批的串行门禁
+
+macOS arm64，Go 1.27.5，Node 26.15.0。沿用 `GOPROXY=off GOTOOLCHAIN=local GOWORK=off`。全仓及扩展使用 `GOFLAGS='-mod=readonly -p=1'`，所有套件均保留 `TSDO_TEST_CANDIDATE="$DIST"`。执行[计划所列门禁](23-release-candidate-plan.md#task-7--t23-scenario-matrix-documentation-and-final-gates)，四套全仓加 `-json` 计数。另执行以下三个本机扩展组。
+
+```sh
+go test -json -count=1 -race -timeout=600s -tags 's15 s30 s39 s49' -run '^Test(S15|S30|S39|S49)' ./cmd ./internal/netx
+go test -json -count=1 -timeout=600s -tags 'lite s15 s30 s39 s49' -run '^Test(S15|S30|S39|S49)' ./cmd ./internal/netx
+go test -json -count=1 -race -timeout=720s -tags s39switch -run '^TestS39Switch$' ./test
+```
+
+| 测试组 | 顶层通过 | 含子测试通过 | 跳过 | 秒 |
+| --- | ---: | ---: | ---: | ---: |
+| 默认 | 377 | 1,041 | 0 | 392.85 |
+| lite 兼容标签 | 377 | 1,041 | 0 | 396.00 |
+| 竞态 | 377 | 1,041 | 0 | 549.28 |
+| lite 兼容标签竞态 | 377 | 1,041 | 0 | 540.31 |
+| 本机扩展竞态 | 15 | 35 | 0 | 103.19 |
+| 本机扩展 lite | 15 | 35 | 0 | 85.45 |
+| 受控切换 | 1 | 1 | 0 | 49.77 |
+| 旧同步处理器 | 1 | 3 | 0 | 13.58 |
+| 两条旧路径、转换、共用程序和受管理安装 | 12 | 102 | 0 | 121.74 |
+| 双语客户端、发送、中断及停服 | 12 | 51 | 0 | 110.97 |
+| 指定候选及安装器单跑 | 4 | 13 | 0 | 10.00 |
+
+四套全仓均通过 19 个有测试的包。逐组核对 run 与 pass 的包和名称，未见遗漏、重复或跳过。四套顶层名单一致，包含 `tsdo/test TestReleaseCandidate`。按包名、一个空格、顶层测试名、LF 排序拼接后的 SHA-256 为 `25e75204347e0c4665ef736dca9e0e811a274b68f9d5ff90c0dd33b19a062741`。两套扩展组的顶层名单也相同。逐行核对[复验矩阵](23-scenario-matrix.md#scenario-tests)编号、标题和原结果，157 处测试链接对应 133 个名称，均能在本批结果及对应源码行中定位。S30、S39 只覆盖本机，S49 是十份隔离副本。没有据此更改任何场景结论。
+
+`make check` 通过，包括 18 项 Node 测试。普通、lite 和两套扩展标签的 vet、模块核验与整理差异、格式、网页脚本和 S50 驱动语法、`git diff --check` 通过。最后的附加检查首次在 ShellCheck 的 mise 入口报 `No version is set for shim: shellcheck`。改用本机已安装的 0.12.0 绝对路径检查 `install.sh`、`test/testdata/s50clients.sh` 和 `test/testdata/s50.sh` 通过。未更改全局配置。测试后再次核对干净提交、原件与候选记录。
+
+<a id="s50-native-kits"></a>
+### 跨平台锁与离线替换测试包
+
+[独立驱动](23-s50-native_test.go)使用测试覆盖层编入 `internal/update` 的测试程序。仅在用户指定的验收机、已验证的空临时目录中运行。两种 v0.1.4 程序只执行 `version`，可写安装均为独立副本。它不会启动旧登录后台或主动请求真实 Release。两个旧格式样本各有一行合成历史和一份合成登录标记。rc.1 在两端以离网只读模式启动，验证中英文列表、拒写、错端口和拒绝授权。先停 A，B 保持运行，更新驱动提供封闭的 rc.2 响应。运行锁必须明确阻止程序替换，B 仍可核实为原实例。再停 B，错误副本和同字节异文件均不可续办。放回测试保存的同一文件后，实际调用 rc.1 的 `update --resume`，核对替换字节、安装记录、保留的替代文件和重复续办拒绝。随后用兼容夹具显式转换并复查原节点、创建时间、历史及目录。
+
+驱动源 SHA-256 为 `071ab44daa5b66eaabf41079e08133cb7d6cd647aa9f9f20a4a5a57ea4050293`。在独立干净源码用 Go overlay 将 `internal/update/s50_native_test.go` 映射到这份文件。执行 `go vet -overlay "$root/native-overlay.json" -tags s50 ./internal/update` 通过。各平台独立设置 GOOS 和 GOARCH，使用 `CGO_ENABLED=0 go test -p 1 -trimpath -buildvcs=false -overlay "$root/native-overlay.json" -tags s50 -ldflags '-s -w' -c -o "$runner" ./internal/update`，只构建测试程序。
+
+验收包另存于 `$HOME/Downloads/tsdo-s50-qa/5361f5f13c271d06c059d1c3b10f1856b55196a0/`。上表 11 组实际通过的名称在同目录 `passed.tsv`，含重复运行的 4,404 行结果。目录总清单 `SHA256SUMS` 自身摘要为 `cf67f50d63d10db9d5d35a905b01d38a19602027ff96f877b28dba632f899e70`。三个包各含测试程序、旧 full/lite、本批候选、兼容夹具、对应两份清单及 `inputs.sha256`。已逐一核对原始文件、包内唯一条目及解压字节。所有包只用于验收，不可上传为 Release 附件。
+
+| 独立验收包 | SHA-256 | 已完成 |
+| --- | --- | --- |
+| `s50-darwin-arm64.tar.gz` | `2bfd4e2e48e85441acc08b52930ddaa84da9aa2b6f5b50ae421324bdfd8f487f` | macOS 原生运行 4.12 秒，另在空目录解包实跑 3.15 秒，均通过。前后包内清单一致 |
+| `s50-windows-amd64.tar.gz` | `73bbd90f6aaf3217772002ec15a87c3375231b5eecb17d19bce81fbe8bf3a226` | Windows 11 AMD64，42,845,959 字节，原生通过 3.71 秒 |
+| `s50-linux-amd64.tar.gz` | `0590114897d8ef744c73ee941ac88098d3a5b986b2dfb6899376b21151b19b6b` | Ubuntu 24.04 x86_64，42,732,287 字节，原生通过 2.15 秒 |
+
+**首次传输记录**　用户通知恢复后按原 fish 函数复试。Windows AMD64 与非 root Linux x86_64 的平台预检均成功。按顺序尝试标准输入传输、核对整包、解包、检查输入、执行与清理。Windows 超过 450 秒，Ubuntu 退出 127，均未取得有效阶段结果，无法确认是否完整传输、运行或清理。后续核实和复验见下。
+
+<a id="s50-native-results"></a>
+## Task 7 · Windows 11 和 Ubuntu 24.04 实机复验（2027-01-02）
+
+**两台的 `TestS50Native` 均通过。S50 仍待验。** 本次只使用[已保存的验收包](#s50-native-kits)。复核两份总清单的固定摘要，受验材料 22/22、独立 QA 文件 4/4 均通过。[独立检出](#t23-materials)的提交为 `5361f5f13c271d06c059d1c3b10f1856b55196a0`，文件树为 `1488c78d326aaa959f7f09d2d5e1eef4249c040c`，共 316 个跟踪文件。`make -s verify-local` 报 `uncommitted source: false`，三程序、安装脚本和同级候选记录均符合原批。未构建旧版、候选、夹具或驱动。
+
+### 传输故障定位
+
+- **Windows 旧目录**　超过 450 秒后，仍有一条当前用户的 PowerShell 接收进程。按上次脚本和包摘要还原的命令正文逐字相符，无子进程。唯一匹配目录在进程启动后约 0.2 秒创建，目录和文件属当前用户所在的管理员组。唯一文件 `qa.tgz` 被占用，两次检查长度从 0 变为 16,384 字节。复核进程启动时间、归属、命令和目录后只停止该接收进程。文件释放后 SHA-256 与原包前 16,384 字节一致。再次确认没有对应进程，只删除该残包和空目录，重连确认已消失。上次传输停在读取标准输入，未取得整包。
+- **Windows 参数**　独立传输后第一次调用退出 2，未出现 `=== RUN`。在 PowerShell 5.1 下用参数探针复现，未引用的 `-test.v` 等四项各拆成两个参数，原五个实参被解析成九个。给每项单独加引号后恢复五个。使用带引号的 `'-test.list=^TestS50Native$'` 可列出目标测试，执行时也将筛选项写成一个完整参数。退出 2 后七项输入未变，临时工作目录为空。
+- **Ubuntu 退出 127**　远端登录 shell 是 fish。只运行不接收文件的简化命令，`set -eu` 报选项不合法，带 POSIX 函数定义和 `trap` 的命令返回 127。显式调用 `/bin/sh -c` 后，同一对照的命令主体和退出清理标记均出现，退出 0。按前次脚本的用户、目录前缀和时间窗复查，没有匹配项，无须删除。
+
+### 受验输入与运行结果
+
+沿用用户指定的 fish 入口 `ssh-win11`、`ssh-ubuntu24` 及各自的 SSH 配置、目标和端口。保持主机密钥检查，禁止转发。每台单独创建空临时目录。通过 SFTP 先传 32,769 字节二进制小文件核对 SHA-256，再单独传该平台的整包为 `qa.tgz`。用独立 SSH 命令核对长度及上表摘要，通过后才解包到空的 `kit` 目录。测试临时文件和用户目录均指向同级新建的 `scratch`。不把归档送入命令的标准输入。
+
+两个归档各恰有 8 个独立普通文件。已核对七项散列，旧 full、旧 lite、rc.1 和 `checksums.txt` 分别与原件逐字节一致，rc.2 与专用清单一致。运行前后均独立检查整包、`inputs.sha256` 本身及其七项。表中 SFTP 耗时按本机计时，测试耗时取自每台唯一的 `--- PASS: TestS50Native` 行。两台均有 `=== RUN`、按序的五个检查点和最终 `PASS`，无跳过。
+
+| 环境 | SFTP 整包 | 测试耗时 | 测试及 SSH 退出码 | 前后核验 | 清理后重连 |
+| --- | ---: | ---: | --- | --- | --- |
+| Windows 11 AMD64，PowerShell 5.1 | 19.60 秒 | 3.71 秒 | 0 / 0 | 整包、清单和 7/7 输入一致 | 目录已不存在，未见该目录下的测试进程，前次接收进程和目录均无残留 |
+| Ubuntu 24.04 x86_64，非 root，`/bin/sh` | 19.48 秒 | 2.15 秒 | 0 / 0 | 整包、清单和 7/7 输入一致 | 目录已不存在，未见该目录下的测试进程 |
+
+两个平台均先核对专用目录内容和进程路径，确认 `scratch` 已空。只删除已经核实的八个文件、整包、小文件及空目录。没有手删安装记录或服务锁。清理命令返回 0，随后另开连接检查原路径和相关进程。
+
+### 两台均观察到的五个检查点
+
+| [驱动源码](23-s50-native_test.go#L123) | 核验内容（包含测试退出时的断言） |
+| --- | --- |
+| [原件](23-s50-native_test.go#L194) | 候选和夹具的描述与清单正确。v0.1.4 两个程序副本的摘要、版本和变体匹配。旧程序只执行 `version`。 |
+| [只读与授权](23-s50-native_test.go#L209) | 同一 rc.1 程序服务于两个合成副本。中英文列表可读，写入和错端口转换均被拒。拒绝授权后未发布升级目录，原服务仍可读。 |
+| [共用锁与副本选择](23-s50-native_test.go#L248) | A 停止后 B 仍在运行，阻止替换与续办，rc.1 字节保持不变。B 停止后仍不能用错误副本推进 A 的任务。 |
+| [离线替换与归属](23-s50-native_test.go#L263) | 同字节异文件即使提供 `--original` 仍被拒并保留。恢复同一专用文件后，由 rc.1 离线续办替换为 rc.2 夹具，安装记录的 `Pending`、`Cleanup` 和 `SavedID` 均已清空。替代文件保留，重复续办被拒。 |
+| [显式转换](23-s50-native_test.go#L273) | 两副本均通过诊断、授权转换至格式 2、续办与再诊断。[退出断言](23-s50-native_test.go#L174)核对原物理目录、节点号、创建时间、单行历史及合成登录标记，[旧程序副本](23-s50-native_test.go#L192)摘要未变。 |
+
+### 实机复跑命令
+
+先按[材料核验步骤](../../../HANDOFF.md#next-t23)从留存包核对原件与归档，按上文分开传输、核验和解包。以下只列执行及复核段，工作目录是已核实的 `kit`，同级 `scratch` 已新建且为空。把 POSIX 段作为一个完整参数交给 `/bin/sh -c`。PowerShell 段使用 `powershell.exe -NoLogo -NoProfile -NonInteractive`。测试、复核和清理可分别建立连接，任何连接中断都要另查进程、输入及临时路径。
+
+```sh
+set -eu
+umask 077
+verify_s50_linux() {
+    printf '%s  %s\n' \
+        0590114897d8ef744c73ee941ac88098d3a5b986b2dfb6899376b21151b19b6b ../qa.tgz \
+        3ba3912f343bcb26fdfb14bc36aa7c3d50a6ccd1e9248eb90763ac9731f70ef1 inputs.sha256 |
+        sha256sum --strict -c -
+    test "$(wc -l < inputs.sha256)" -eq 7
+    sha256sum --strict -c inputs.sha256
+}
+verify_s50_linux
+w="$(dirname "$PWD")/scratch"
+test -d "$w" && test ! -L "$w" || exit 1
+test -z "$(find "$w" -mindepth 1 -print -quit)"
+rc=0
+env -i HOME="$w" TMPDIR="$w" TMP="$w" TEMP="$w" TSDO_REMINDER_DIR="$w/reminders" \
+    TSDO_S50_INPUT="$PWD" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+    ./native.test -test.v -test.run '^TestS50Native$' -test.timeout=150s -test.count=1 || rc=$?
+verify_s50_linux
+exit "$rc"
+```
+
+```powershell
+$ErrorActionPreference = 'Stop'
+function Test-S50Inputs {
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath ..\qa.tgz).Hash -ne
+        '73bbd90f6aaf3217772002ec15a87c3375231b5eecb17d19bce81fbe8bf3a226') { throw 'Archive' }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath .\inputs.sha256).Hash -ne
+        'e73d37d93b6a1916fc47366201de16e5c92aa4d26179812b3c31e38eb0c23a18') { throw 'Manifest' }
+    $items = @(Get-Content -LiteralPath .\inputs.sha256)
+    if ($items.Count -ne 7) { throw 'Input count' }
+    foreach ($item in $items) {
+        if ($item -cnotmatch '^([0-9a-f]{64})  ([a-z.0-9]+)$') { throw 'Manifest row' }
+        $expected = $Matches[1]
+        $name = $Matches[2]
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath $name).Hash -ne $expected) { throw 'Input changed' }
+    }
+}
+Test-S50Inputs
+$env:TSDO_S50_INPUT = (Get-Location).Path
+$w = Join-Path (Split-Path -Parent $env:TSDO_S50_INPUT) 'scratch'
+if (@(Get-ChildItem -LiteralPath $w -Force).Count -ne 0) { throw 'Scratch not empty' }
+$env:TEMP = $env:TMP = $env:TMPDIR = $w
+$env:HOME = $env:USERPROFILE = $env:LOCALAPPDATA = $env:APPDATA = $w
+$env:TSDO_REMINDER_DIR = Join-Path $w 'reminders'
+& .\native.test.exe '-test.v' '-test.run=^TestS50Native$' '-test.timeout=150s' '-test.count=1'
+$code = $LASTEXITCODE
+Test-S50Inputs
+exit $code
+```
+
+### 正式验收边界
+
+本次匿名 GET 再查 [rc.1 Release](https://api.github.com/repos/Tao31415/tsdo/releases/tags/v0.2.0-rc.1) 和[标签引用](https://api.github.com/repos/Tao31415/tsdo/git/ref/tags/v0.2.0-rc.1) 均为 HTTP 404，[旧版对照](https://api.github.com/repos/Tao31415/tsdo/releases/tags/v0.1.4) 为 200 且标签一致。尚未进入真实附件选择，不能据此判断 lite 缺同名附件。没有下载新版、创建发布或更改标签。
+
+本次实机覆盖共用锁、离线替换和合成副本转换。[驱动的更新响应](23-s50-native_test.go#L217)来自封闭夹具。仍须使用同批四附件及未改旧更新器核验 full 原地升级、lite 缺件后另装，再核对双方历史、未同步操作、明确配对与重启。旧登录标记未变只能说明内容保留，完整访问审计、三端双语正反例、真实断电和独立审阅仍未完成。保留[原验收表](../acceptance.md#record-s50)全部结论。
+
+<a id="s50-public-rc1"></a>
+## Task 7 · rc.1 公开预发布与旧更新器实测（2027-01-02）
+
+**[v0.2.0-rc.1](https://github.com/Tao31415/tsdo/releases/tag/v0.2.0-rc.1) 已按用户单独授权公开，Latest 仍为 v0.1.4。** 前文 404 与封闭响应均保留各自当时的范围。此次授权只涉及这个预发布版、对应标签、四个原附件和隔离升级。没有创建稳定版、代填审批或重建受验程序。[S50](../acceptance.md#record-s50) 仍待完整验收。
+
+### 发布核验
+
+- 在独立干净检出复核 [5361f5f 受验材料](#t23-materials)，22/22 项原件、4/4 项 QA 文件、安装脚本、三程序清单、候选记录与 `make -s verify-local` 通过。指定远端 main 和受验树一致，原标签、同名发布与草稿均不存在。
+- 通过 `gh api` 指定 `target_commitish=5361f5f13c271d06c059d1c3b10f1856b55196a0` 创建本次预发布草稿，逐个上传原三程序和 `checksums.txt`，核对文件名、长度和 GitHub 返回的 SHA-256。只将该草稿设为 `draft=false`、`prerelease=true`、`make_latest=false`。发布说明含双语迁移指引和固定提交的安装脚本。
+- 匿名读取标签引用、Release 及 Latest 均返回 200。标签直指受验提交，非草稿、预发布、恰好四附件，稳定版 ID 未变。命令行直连曾报 curl 35、28，资产 API 重定向后 TLS 失败。Windows 和 Ubuntu 下载探针分别报 curl 7 和 28。macOS 使用系统网络配置的临时 URLSession，禁用 Cookie、凭据存储及缓存，保持证书校验。四条公开下载链接匿名取得全部文件，逐一与原件逐字节相同。长度及散列同[受验材料表](#t23-materials)。
+
+### macOS arm64 双路径
+
+最初 Go 覆盖层键未匹配检出的物理路径，原测试第 486 行读取未准备的模拟驱动时报 `fixture read`。改用物理路径后，旧版查询经代理曾返回 403，直连时原离网规则导致 `no such host`。只调整旧版 update 进程的测试配置，允许系统解析和 HTTPS，保留旧登录数据读写及旧网套接字限制。元数据直连，下载沿用已有系统 HTTPS 代理。未改主机网络、信任设置、候选沙箱或旧程序。
+
+沿用[合并后步骤](#s50-native-batch)准备两份原版程序副本、旧 Core 合成历史驱动和四份临时覆盖文件。旧驱动只执行 `seed`，不编译替代旧程序。先在临时 replay 目录应用 [Mac 覆盖层](23-s50-macos.patch)，再在同一临时目录用 `patch -p1` 应用[公开源测试差异](23-s50-public-macos.patch)（SHA-256 `2e0eeba5833baaa56f0f1d10dac2333d98145cbc07bfd7069fdef038268858a9`），随后复制到临时 extra 并生成覆盖映射。检出与映射用 `pwd -P` 确定物理路径。`TSDO_TEST_CANDIDATE` 指向经逐字核对的匿名下载目录，`TSDO_S50_LEGACY` 指向隔离测试根目录。`S50_OS_ROUTE` 仅在测试进程内传入原系统本机 HTTPS 代理配置，不记录连接值。不要对主工作树应用补丁。
+
+```sh
+go test -overlay "$work/overlay.json" -p 1 -race -count=1 -tags s50 -timeout=520s -run '^TestS50Legacy$' -v ./test
+```
+
+**TestS50Legacy 通过 21.63 秒，包耗时 24.000 秒。** 两份 v0.1.4 原程序副本分别在原端口启动，写入独有编辑和删除，两端停服后确认可重绑。旧版命令均显式传入原状态目录、端口、`TSDO_UPDATE_REPO=Tao31415/tsdo` 及 `--version v0.2.0-rc.1`。
+
+| 步骤 | 观察 |
+| --- | --- |
+| lite 执行 update | 退出 1，明确报告该 Release 缺 `tsdo-macos-arm64-lite`，旧程序未变。将已核验的公开程序另装到独立程序目录，无 lite 别名，保留原副本和端口。 |
+| full 执行 update --check 及 update | 检查退出 0，原件未变。实际升级退出 0，原路径物理文件已替换，内容与公开下载和留存原件逐字节相同。 |
+| 转换和重启 | 中英文诊断、CLI/TUI/Chromium 受保护交互、拒绝授权、显式转换、旧版误开拒绝、离线写入和强制退出重开均通过。明确配对后再重启，两个成员、两份清单、4 条可见和 2 条删除一致。原目录、端口、节点、创建时间、历史前缀、旧来源及合成登录标记均保留。两个来源各 6 条操作连续，含未同步编辑与删除，每端仅 1 笔本机回执。 |
+
+Windows 和 Ubuntu 的 [TestS50Native](#s50-native-results) 只覆盖版本检查、锁和夹具替换。两平台的[旧更新器实测及反例](#s50-public-native)单独记录。
+
+<a id="s50-public-native"></a>
+## Task 7 · Windows 与 Ubuntu 公开源双路径验收（2027-01-02）
+
+### 受验范围
+
+沿用[同一批完整原件](#t23-materials)，独立干净检出 `5361f5f13c271d06c059d1c3b10f1856b55196a0`，树 `1488c78d326aaa959f7f09d2d5e1eef4249c040c`，316 个跟踪文件。两份留存清单本身及 22/22、4/4 项均通过，六个 ZIP 解压内容分别与留存程序完全一致，安装脚本、外置记录、`make -s verify-local` 和三程序清单均通过。Mac 匿名读取预发布、标签和 Latest，核对标签所指提交、预发布标志、四附件名、长度和 SHA-256，四个公开下载均与留存原件逐字节相同。Latest 仍为 v0.1.4。没有发布、覆盖、替换受验材料或创建审批记录。
+
+每台实机各用两份全新合成副本。用[旧接口写入工具](23-s50-public/writer/main.go)调用 v0.1.4 的 Core 和 LocalMux，以回环提供本地读写，不传入旧登录或同步后端。为避免旧网络后台接触日常设备，旧 CLI 只连接上述本机写入工具。旧版的 `version`、`edit`、`done`、`rm`、`ls --all`、`update` 和转换后误开检查均运行对应平台的原发布程序。旧写入工具退出并确认原端口已释放后才运行更新器。新服务由 rc.1 原程序启动，使用本机 [testrelay](../../../internal/testrelay) 和独立提醒目录。邀请只在测试进程内存中传递。每台各有一次明确配对，本轮未测 Windows 与 Ubuntu 互相配对或真实断电。
+
+### 下载与选择
+
+| 位置 | 故障或对照 | 处理及结果 |
+| --- | --- | --- |
+| Windows 11 AMD64，系统版本 26300 | 发布 API 状态 200，附件 302 后 curl 7 | 获取已有系统回环 HTTPS 代理，仅在本次取件和测试进程中使用。清单返回 200，257 字节，与原件一致 |
+| Ubuntu 24.04 x86_64，非 root | API 状态 200，附件 302 后 curl 28。IPv4 重现，IPv6 返回 6。放宽原探针连接时间后，53.33 秒仍为 28 | 经用户授权临时用 SSH 在 Ubuntu 回环转送 GitHub 发布附件 HTTPS。只转送跳转目标时清单可取，但旧 full 在首跳报 EOF，用时 94.55 秒，Mac 受限入口计数为 0。将附件入口与跳转目标都纳入后，原程序校验成功 |
+| 两台原版 full | `update --version v0.2.0-rc.1 --check` 返回 0，选中平台原名，文件身份和内容未变 | 直接用旧程序执行同一命令去掉 `--check`。返回 0，必须有与原件摘要相符的 `checksum ok`，无跳过校验警告，文件身份改变、路径不变，字节与公开原件完全一致 |
+| 两台原版 lite | `update --version v0.2.0-rc.1` 返回 1，分别明确缺少 `tsdo-windows-x86_64-lite.exe`、`tsdo-linux-x86_64-lite` | 保留原文件和身份，把经核验的公开 full 写入另一程序目录。没有 lite 别名，没有共用文件身份。程序独立，状态目录和本地端口仍用原值 |
+
+[更新检查](23-s50-public/runner/public_test.go)显式指定原目录、端口、英文和 `TSDO_UPDATE_REPO=Tao31415/tsdo`。旧版 lite、full 检查和发布 API 均直接访问。临时代理只供旧 full 实际下载使用，Ubuntu 入口只接收 `github.com` 和 `release-assets.githubusercontent.com` 的 443 端口 CONNECT，Mac 只中转字节，不终止 TLS。每次核对仅监听回环，结束后独立确认监听消失。未改系统网络、证书、凭据、系统 Tailscale 或用户安装。SCP 包内的 rc.1 只供手动另装和升级后校对，不能充当 full 原地更新的下载结果。
+
+### 历史和副作用
+
+- 每个旧来源各创建清单、保留项和待删项，双方共享前 3 条。原版 CLI 单独改标题、标完成、删除一项，各自停在本机 6 条、另一来源 3 条。转换前保留两份逐字节前缀，核对原节点、创建时间、目录身份和端口。受保护时两份清单、3 条可见，只读列表和拒写提示覆盖中英文。禁止建组，分别拒绝和中断转换，均未生成升级记录。
+- 单独授权转换，检查服务已停、格式 2、完成后再次续办、原版误开拒绝。各自离线新增 1 项，再强制退出服务并重开。各端仍是独立副本，分别有 10 条操作。管理端建组发邀请，加入前两端都只看到 4 条待办。明确加入后才合并。
+- 名单第 2 版，逐一核对成员标识、原节点和角色，清单 2 份、可见 4 条、删除 2 条。检查标题、完成、优先级、换行、归属和删除目标。两来源各从 1 连续至 7，重启后同样成立。再次启动后各自新增 1 条，两个方向分别同步到 8，最终可见 6 条、删除 2 条。对比两边全部操作、序号、ID、向量及旧 6 条的原始字段，含旧账号和地址。每端成功回执从 1 增至 2，只存在于本地来源。
+- Windows 用[独占句柄](23-s50-public/runner/guard_windows_test.go)保护合成登录标记，两端前后第二次打开均遭共享冲突 32。Ubuntu 用[目录事件](23-s50-public/runner/guard_linux_test.go)先确认能看到正向读取，再检查观测期间的打开、访问和修改。两端登录目录及标记身份、目录时间和内容保持不变。Windows 不能从独占结果推断从未尝试读取，Linux 事件也不覆盖所有元数据查询。没有完成全系统访问审计。
+
+<a id="s50-first-doctor"></a>
+### Windows 首次停服诊断缺陷
+
+**两份原副本的中英文首次 `doctor` 均退出 1，明确判为未完成检查。** Windows 上还用一份只含旧格式身份的最小隔离副本复现，`doctor` 两次用时 83、41 毫秒，报告 `Inspection incomplete`，中间的 `info` 用时 47 毫秒、返回 0 并提示 `upgrade-format`。该结果与下载无关。
+
+[rc.1 的 Windows Identity](https://github.com/Tao31415/tsdo/blob/5361f5f13c271d06c059d1c3b10f1856b55196a0/internal/persist/identity_windows.go#L9) 将 Lstat 错误和链接一并返回为 ErrChanged。[停服检查](../../../internal/proc/maintenance.go#L350) 用 os.IsNotExist 区分没有 server.lock 和原锁异常，[doctor](../../../cmd/misc.go#L177) 因而不能完成检查。实测锁确实不存在，Core 检查返回 0 和 upgradeRequired，而 Identity 返回 ErrChanged、InspectStopped 报错。Ubuntu 同样条件下正常。用 rc.1 首次离网只读启动，在线诊断和正常停服后的离线诊断均退出 0，仍提示转换。由服务自然创建锁，未手工创建或删除锁。测试显式输出 DEFECT，驱动通过只表示捕获了该反例，不将首次诊断判为通过。[开发版修复](#s50-development)后已用 [rc.3 独立复验](#s50-rc3)。
+
+Windows 早期的测试工具还遇到两处问题。首次共享冲突对照未取得预期结果，PowerShell 独立对照返回 32，改用原生 CreateFile 前后验证。旧版 `ls --all` 还需 [GET /lists](https://github.com/Tao31415/tsdo/blob/6cb6db9f6575f60bc426ed81ad1d11472bc357ec/cmd/todo.go#L77)，补入合成工具的允许列表。只调整测试，未重编旧发布程序或 rc.1。
+
+<a id="s50-ubuntu-stop"></a>
+### Ubuntu 重启后立即停服超时
+
+同一批次旧 full 已自行验证下载且原路径字节正确，lite 已独立安装。首轮名单、历史、回执和停服均通过。重启读到既有名单和历史后立刻按原实例停服，连续两次在第二轮报 `stop bound instance`，用时分别为 57.89、57.37 秒。两次都未把失败当通过。工作目录为空，整包和六项输入未变，转发均已关闭。
+
+[独立对照 TestS50ReopenStop](23-s50-public/runner/stop_linux_test.go)额外使用全新合成副本和本批 Linux 原程序，直接从已验证文件另装，未调用更新器。两组均先完成旧历史转换、配对、首次同步和停服。对照测试总耗时 221.02 秒，退出 1。保留两个分支各自的结论。
+
+| 重启后的停服时点 | 实测 |
+| --- | --- |
+| `history` 只确认名单与已有历史 | 首轮 full 在 10,000 毫秒返回超时，追加探测报错，随后在额外 4 秒观察窗口内收到进程正常退出。整个分支 41.09 秒，失败。探测报错不能证明已停 |
+| `sync` 双方新进程均已同步 | 每轮核对双方唯一对端的成员、来源、Online 和非空 LastOK，再停服并离线复核。4/4 轮成功，179.93 秒 |
+
+[复核条件](23-s50-public/runner/public_test.go#L319)检查两个进程本次成功同步的状态。[停服](23-s50-public/runner/public_test.go#L154)仍用同一 `proc.Stop`、同一 10 秒预算，须等正常退出并重新绑定原端口，不补发请求。该超时是验收驱动调用的预算，产品 [stop 命令](../../../cmd/ops.go#L96)使用 5 秒。条件对照没有定位哪个退出阶段延迟，不能沿用早期 macOS 的 StateNew 结论。后续[定位与快速停服复验](#s50-development)在开发版上完成。原版正常路径能完成不消除此反例。
+
+### 完整升级的最终运行
+
+| 平台 | TestS50Public | 结论与限制 |
+| --- | --- | --- |
+| Windows 11 AMD64 | 58.64 秒，退出 0 | 旧 full 原地升级、lite 缺件后另装、转换、配对及重启后的双向写入均完成。首次离线诊断有 4 次预期外的退出 1，见[首次诊断反例](#s50-first-doctor)。此版本驱动没有新增的本次同步断言。 |
+| Ubuntu 24.04 x86_64 | 107.19 秒，退出 0 | 同一批公开程序，首次配对后和随后两次重启均核对双方当次同步成功。最后两端各有两条仅本机可见的回执。首次离线诊断正常。此前的立即停服失败仍单列。 |
+
+两个结果文件各含一次完整通过和重启后双向新增的断言。驱动退出时检查测试临时目录为空，解包的六项输入和归档在运行前后核对一致。按清单删除测试文件，再另开连接确认专用目录及相关进程均不存在，Ubuntu 的临时转发监听也已关闭。复查公开标签、Latest、四附件元数据和下载字节均与[发布核验](#s50-public-rc1)一致。
+
+只在本机保留独立的验收包和筛选后的结果。根目录为 `$HOME/Downloads/tsdo-s50-public-qa/5361f5f13c271d06c059d1c3b10f1856b55196a0/`，四项清单 `SHA256SUMS` 自身 SHA-256 为 `98ffe13f048988f00f94978b56ad4bdda6f9eea3caa82581a42db5ee2a913920`。与旧版原件、新版附件及离线锁测试包分开保存。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `windows-amd64.tgz` | 41505007 | `9281cfe6bee2ed1075fc2bc01b6b3c10e5ceeb24cffe52a3d33d71b54ed71cfd` |
+| `windows-amd64.txt` | 2081 | `a099d9c42bedc045808dddd0160c24dd7019a3d4c8d878d02a77176e7dfa6b2b` |
+| `linux-amd64.tgz` | 41312836 | `2f8307bda9c46c5feeb1f336c5bc4c176472e2857eca492b8cad898548f154d1` |
+| `linux-amd64.txt` | 1746 | `cf56af820ec958a4c811f6edcb86d8956a654bac2ccc2e395d62b17995e2e340` |
+
+对照的失败记录单存于 `$HOME/Downloads/tsdo-s50-diagnostics/5361f5f13c271d06c059d1c3b10f1856b55196a0/linux-reopen-stop.txt`，1408 字节，SHA-256 为 `6bb5e00738cdbd73b85c4530d3e153d1839972c727ca9f53703612ad06b61a6a`。它不计入通过清单。以上测试文件均不用于发布。
+
+### 留存与复验
+
+[测试入口](23-s50-public/runner/public_test.go#L602)使用 Go 1.27.5，测试代码只在临时旧标签目录或新源码的 Go overlay 中编译。旧写入工具与验收驱动的源码、Windows 实跑版差异均位于 `23-s50-public/`。Windows 实跑早于 Linux 追加的停服细分与同步确认，保留[对应源码差异](23-s50-public/windows-replay.patch)，只应用到临时副本。两平台都核验重启后新增内容已双向传递。
+
+复跑时 Mac 的逻辑路径 `/tmp` 与物理路径不一致，Go 曾成功生成未包含测试入口的程序。以下用物理路径检出并显式检查测试文件，再与实跑包比对。修正后两台的 writer 和 runner 全部逐字节相同。以下脚本只构建测试工具，不重建受验程序。
+
+```sh
+set -eu
+# repo 指向本仓库，src 指向受验提交的独立干净检出，tmp 是专用空目录。
+export GOPROXY=off GOTOOLCHAIN=local GOWORK=off GOFLAGS='-mod=readonly -p=1'
+repo=$(cd "$repo" && pwd -P)
+src=$(cd "$src" && pwd -P)
+tmp=$(cd "$tmp" && pwd -P)
+export repo src tmp
+archive="$HOME/Downloads/tsdo-s50-public-qa/5361f5f13c271d06c059d1c3b10f1856b55196a0"
+(cd "$archive" && test "$(shasum -a 256 SHA256SUMS | awk '{print $1}')" = 98ffe13f048988f00f94978b56ad4bdda6f9eea3caa82581a42db5ee2a913920 && shasum -a 256 -c SHA256SUMS)
+test "$(git -C "$src" rev-parse HEAD)" = 5361f5f13c271d06c059d1c3b10f1856b55196a0
+test -z "$(git -C "$src" status --porcelain=v1 -uall)"
+test "$(git -C "$repo" rev-parse 'v0.1.4^{commit}')" = 6cb6db9f6575f60bc426ed81ad1d11472bc357ec
+notes="$repo/.scratch/tailcat/issues/23-s50-public"
+git -C "$repo" archive -o "$tmp/legacy.tar" 'v0.1.4^{commit}'
+mkdir "$tmp/legacy"
+tar -xf "$tmp/legacy.tar" -C "$tmp/legacy"
+cp -R "$notes/writer" "$tmp/legacy/s50writer"
+(cd "$tmp/legacy" && go mod verify)
+for system in windows linux; do
+  (
+    export GOOS="$system" GOARCH=amd64 CGO_ENABLED=0
+    export job="$tmp/$system"
+    mkdir "$job"
+    cp -R "$notes/runner" "$job/runner-src"
+    suffix=
+    if test "$system" = windows; then
+      suffix=.exe
+      (cd "$job/runner-src" && patch -p1 < "$notes/windows-replay.patch")
+      test "$(shasum -a 256 "$job/runner-src/public_test.go" | awk '{print $1}')" = 742a739bf9423bc0eabe2ad996b0bf63d16f2dd9defcc099bd31dcde4073d88a
+    fi
+    cd "$tmp/legacy"
+    go vet ./s50writer
+    go build -trimpath -buildvcs=false -ldflags '-s -w' -o "$job/writer$suffix" ./s50writer
+    cd -P "$src"
+    python3 - <<'PY'
+from pathlib import Path
+import os, json
+job = Path(os.environ["job"]).resolve()
+files = {str(Path("test", p.name).resolve()): str(p)
+         for p in (job / "runner-src").glob("*.go")}
+assert not any(Path(p).exists() for p in files)
+(job / "overlay.json").write_text(json.dumps({"Replace": files}))
+PY
+    go list -overlay "$job/overlay.json" -tags s50public -f '{{.XTestGoFiles}}' ./test | grep -qw public_test.go
+    go vet -overlay "$job/overlay.json" -tags s50public ./test
+    go test -p 1 -trimpath -buildvcs=false -overlay "$job/overlay.json" -tags s50public -ldflags '-s -w' -c -o "$job/runner$suffix" ./test
+    for tool in writer runner; do
+      tar -xOzf "$archive/$system-amd64.tgz" "$tool$suffix" | cmp - "$job/$tool$suffix"
+    done
+  )
+done
+```
+
+如直接用留存验收包，无需编译。用本机复核清单，按平台 SCP 到独立空目录，先对长度和整包 SHA-256，再解到空的 `kit`，检查清单自身与其中六项。另建空的 `scratch`。测试进程用户、配置、临时及提醒目录全部指向该临时区，`TSDO_S50_INPUT` 指向 `kit` 的绝对路径。设置本次获准的回环 HTTPS 代理，原版更新器仅在实际 full 取件时使用，子进程单独限定环境。不要把旧登录目录或日常安装交给测试程序。
+
+```powershell
+& .\kit\runner.exe '-test.run=^TestS50Public$' '-test.v' '-test.count=1' '-test.timeout=700s'
+```
+
+```sh
+./kit/runner '-test.run=^TestS50Public$' -test.v -test.count=1 -test.timeout=700s
+# 以下为独立停服对照。history 的失败与 sync 的通过分别计证。
+./kit/runner '-test.run=^TestS50ReopenStop$' -test.v -test.count=1 -test.timeout=420s
+```
+
+<a id="s50-development"></a>
+## Task 7 · 发布前开发版的两项修复与实机复验（2027-01-02）
+
+用户授权在当前工作树修复，并用实机回归。下面的开发版均从含未提交修改的工作树编译，版本为 `dev`。未改变受验的 `5361f5f`、原发布文件、标签、审批或场景结论。不能用开发版的结果抹去 rc.1 的两个反例。
+
+### 首次只读检查
+
+Windows 上修复前，`go test -c ./cmd` 的测试程序实跑 `TestUpgradeFormatDoctor`，中英文都报 `doctor exit 1, want 0`。独立检查确认缺锁、`persist.ErrChanged`、`InspectStopped` 失败。修复 [Windows Identity](../../../internal/persist/identity_windows.go#L10) 后，第一次 Lstat 失败保留系统错误，调用者可区分缺失和权限等其他错误。已看到的路径在 Open 前消失仍判为变化，链接仍拒绝。[离线检查](../../../internal/proc/maintenance.go#L350)仍核对目录和锁的前后身份。
+
+[首次诊断与锁测试](../../../cmd/upgrade_test.go)核实首次检查不建锁、写入者在场时拒绝检查、正常退出后可查以及锁路径是目录时拒绝。Windows 11 独立测试程序选择 `TestUpgradeFormatDoctor`、`TestInspectStoppedLegacyLock`、`TestDoctorDoesNotInitializeReplica`、`TestMaintenanceDoctor` 及临时缺锁探针，连续三轮均通过。
+
+### 启动期间停服
+
+在 Ubuntu 单机回环中去掉旧版、下载和转换，两个正常副本配对、同步后同时处于停止状态。重新启动两端，核对第 2 版名单、两名成员及已有的一项待办，立即用原 10 秒预算停服。临时 `TestEarlyRestartStop` 第一次 9,952 毫秒成功，第二次 10,000 毫秒失败。Mac 同一测试两轮均为 51 毫秒。加入只提取函数名的阶段采样后，Ubuntu 再次于首轮超时。单成员对照也需 5,001 毫秒。
+
+停服第 1 秒和第 6 秒，`Engine.Stop` 都在等发现循环结束。采样依次出现 `TailcatNet.ensure` 和 `ensureIssuer` 启动监听，底层仍在创建网络监视器、枚举接口或绑定套接字。与[早期 Mac 的空 HTTP 连接](#s50-shutdown)不同，已有区域信息时 Tailcat 的同步启动并不保证在取消时立即返回，原实现还会继续启动下一个监听器。
+
+- [启动检查](../../../internal/netx/tailcat.go#L139)在每次监听前后检查请求和网络的存活状态。取消时关闭刚启动的服务，跳过后续启动，保留正常退出检查。首次修复后 Ubuntu 两轮分别为 3,102、3,552 毫秒，单成员 1,352 毫秒。独立进程六轮通过，full 仍需 4,589–4,708 毫秒。
+- [回归用例](../../../internal/netx/startup_test.go)通过写入保护和节点信息回调控制取消时点。修复前两个分支均报 `continued to pairing after cancellation`。另一个测试复现 `shutdown repeated local interface lookup`。[节点信息刷新](../../../internal/netx/tailcat.go#L218)在网络存活时保存去掉旧账号的本机信息，关闭时用它清空隧道信息，避免再次枚举接口。仅请求取消时，后续有效请求仍能成功启动。正在执行的底层初始化仍需自行返回，未承诺对任意慢系统调用都能在 5 秒内结束。
+- [停服确认](../../../internal/proc/replica.go#L180)仍须等实例退出并释放端口和写入锁。没有增加超时、重试停服或在快速停服前等待同步。未更改系统网络、外部服务或依赖。
+
+### 独立进程复跑方法
+
+[开发版回归](23-s50-public/development_test.go)沿用已验证的旧版写入工具和两份原始旧程序。只将公开程序用于第一次 `doctor` 的对照。另装开发版执行转换、配对、重启、停服和双向写入，不执行更新器。以下按平台分别设置 `GOOS` 为 `linux`、`windows`，从仓库根执行，`job` 是本次空目录的绝对路径。
+
+```sh
+set -eu
+cd -P .
+job=$(cd "$job" && pwd -P)
+export job GOOS GOARCH=amd64 CGO_ENABLED=0
+export GOPROXY=off GOFLAGS='-mod=readonly -p=1' GOTOOLCHAIN=local GOWORK=off
+suffix=
+if test "$GOOS" = windows; then suffix=.exe; fi
+go build -trimpath -buildvcs=false -ldflags='-s -w' -o "$job/dev$suffix" .
+python3 - <<'PY'
+import json, os
+from pathlib import Path
+base = Path('.scratch/tailcat/issues/23-s50-public').resolve()
+job = Path(os.environ['job']).resolve()
+src = (base/'runner/public_test.go').read_text()
+assert src.count('h.Version == s50Tag') == 1
+helper = job/'public_test.go'
+helper.write_text(src.replace('h.Version == s50Tag', 'h.Version == "dev"'))
+files = [helper, base/'development_test.go',
+         base/'runner'/('guard_'+os.environ['GOOS']+'_test.go')]
+overlay = {str(Path('test', f.name).resolve()): str(f) for f in files}
+assert not any(Path(p).exists() for p in overlay)
+(job/'dev.json').write_text(json.dumps({'Replace': overlay}))
+PY
+go list -overlay "$job/dev.json" -tags s50public -f '{{.XTestGoFiles}}' ./test | grep -qw development_test.go
+go vet -overlay "$job/dev.json" -tags s50public ./test
+go test -p 1 -overlay "$job/dev.json" -tags s50public -trimpath -buildvcs=false -ldflags='-s -w' -c -o "$job/runner$suffix" ./test
+```
+
+以每台的 `dev`、`runner` 和原验收包中的 `full`、`lite`、`writer`、平台原名 rc.1 共六个输入创建临时清单，Windows 程序带 `.exe`。传输与跑测分开，前后校验整包、清单与六项输入。沿用上方隔离环境，省去代理，只选择 `-test.run=^TestS50Development$`，单次执行、700 秒上限。两端首次配对并确认同步后先停服，再做六轮启动后立即停服。前三轮为原 10 秒驱动，后三轮为中英文产品命令的原 5 秒期限。耗时包括进程退出、重绑和离线检查。每轮核对 7/7 操作、删除、名单和回执。最后重启并确认本次同步，两端分别新增，核对 8/8、6 条可见、2 条删除、每端两笔本机回执。
+
+### 两台实机的开发版结果
+
+**两台实机各 6 轮，每轮各停两个副本，共 24 次立即停服全部通过。** 第 1–3 轮在历史核对后直接调用 `proc.Stop`，第 4–6 轮调用 `stop`，均未重试。下表每格为 full 来源副本、lite 来源副本的毫秒数，两者都运行开发版。计时从发起停服到退出、端口重绑及锁和身份检查完成。
+
+| 平台 | 第 1 轮 | 第 2 轮 | 第 3 轮 | 第 4 轮 en | 第 5 轮 zh | 第 6 轮 en | 总耗时 |
+| --- | --- | --- | --- | --- | --- | --- | ---: |
+| Ubuntu 24.04 x86_64 | 1732 / 2305 | 1670 / 555 | 1726 / 2305 | 1731 / 2307 | 1732 / 2858 | 1672 / 558 | 87.05 秒 |
+| Windows 11 AMD64 | 112 / 111 | 110 / 112 | 111 / 111 | 105 / 105 | 105 / 105 | 104 / 102 | 8.54 秒 |
+
+- 两台都对每份旧副本的两种语言先运行 rc.1，再运行开发版。Windows 原程序四次退出 1，开发版四次退出 0，Ubuntu 两版均退出 0。每次都核对 `upgrade-format` 和日志正常提示或指定的原版失败提示，检查后锁仍不存在，旧数据未变。
+- 两台完成独立转换、明确配对及首次同步。六轮均在读到历史后立即停服。最后又重启并确认双方当次同步成功，两端各新增一项，历史达到 8/8，旧来源字段、删除和回执均符合预期。没有依赖先前的同步成功时间替代重连。
+- Linux 目录事件无异常，Windows 两份合成标记在运行前后的独占对照均返回共享冲突 32。整包和六项输入前后相同，工作目录为空。逐项删除归档和解包文件，另开连接确认两次测试的专用目录及匹配进程均不存在。这次测试没有设置网络转发。
+- 驱动首版的 Linux 测试通过，用时 92.75 秒，12 次停服最大值 2,654 毫秒。Windows 首次在 0.03 秒报 `file identity`，原因是驱动持有独占句柄后又去读取标记的文件身份。改成先记录身份，再取得独占句柄，解锁后核验同一身份。上表为修正后同一源码驱动的结果。两平台的开发程序在该次驱动修正前后各自逐字节相同。
+
+| 本次独立构建 | 开发程序 SHA-256 | 测试驱动 SHA-256 |
+| --- | --- | --- |
+| Linux | `6d9d65d360b0f1750da7dc3e782fbc790cfd52b74629873c5e56d36edfd2222a` | `bc185f69809161ee2cf732207e20cf3bab9ff7c27edf66f118b1746eb47dd982` |
+| Windows | `ec261e2943abc7b2405668ab5e2a9cca7c0904de580278a3e3a0714c41c914f2` | `e17644e0ee0bb11c0b3f825ea5d7abcb729d0bac22c6053910055110dfb64d43` |
+
+`5361f5f` 加本轮未提交产品改动，Go 1.27.5。构建后的源码摘要分别为 `internal/netx/tailcat.go` 的 `5ca337dd32d7bedd58ca1d373b62e78b26616c752c633ed2d3c058d6adddbadb` 和 `internal/persist/identity_windows.go` 的 `7bb41849d9c18b1929596990de894a51a3fe6e84097c35ad26f8e7b01d0b6cba`。本轮没有制作任何新发布候选，没有在开发版测试中替代公开下载，未修改[原验收表](../acceptance.md#record-s50)。按上方命令重新编译后，两平台的开发程序和测试驱动均与各自实跑文件逐字节相同。
+
+<a id="s50-development-gates"></a>
+### 工作树串行回归与原件复核
+
+macOS arm64，Go 1.27.5。与[上批门禁](#s50-native-batch)使用相同的离线依赖和测试环境。所有全仓套件和 `make check` 均设置 `TSDO_TEST_CANDIDATE` 为已核验的原 rc.1 目录。该用例只证明原附件及安装器测试，修复的产品行为由源码测试和上表的独立开发版验证。
+
+```sh
+set -eu
+export GOPROXY=off GOFLAGS='-mod=readonly -p=1' GOTOOLCHAIN=local GOWORK=off
+export TSDO_TEST_CANDIDATE="$HOME/Downloads/tsdo-s50/5361f5f13c271d06c059d1c3b10f1856b55196a0/v0.2.0-rc.1/dist"
+go test -json -count=1 -race -timeout=240s -run '^Test(TailcatStartupCancellation|TailcatShutdownInfo|UpgradeFormatDoctor|InspectStoppedLegacyLock|DoctorDoesNotInitializeReplica|MaintenanceDoctor|StopRequiresConfirmedExit|LocalShutdown.*|TailcatSyncAndRestart|OriginInfoRefreshesAfterPersistentTailcatStarts)$' ./cmd ./internal/netx
+go test -json -count=1 -timeout=480s ./...
+go test -json -count=1 -tags lite -timeout=480s ./...
+go test -json -count=1 -race -timeout=600s ./...
+go test -json -count=1 -race -tags lite -timeout=600s ./...
+go test -json -count=1 -race -timeout=600s -tags 's15 s30 s39 s49' -run '^Test(S15|S30|S39|S49)' ./cmd ./internal/netx
+go test -json -count=1 -timeout=600s -tags 'lite s15 s30 s39 s49' -run '^Test(S15|S30|S39|S49)' ./cmd ./internal/netx
+go test -json -count=1 -race -timeout=720s -tags s39switch -run '^TestS39Switch$' ./test
+make check
+go vet -tags lite ./...
+go vet -tags 's50 s15 s30 s39 s49 s39switch' ./...
+go vet -tags 'lite s50 s15 s30 s39 s49 s39switch' ./...
+go mod verify
+go mod tidy -diff
+gofmt -l .
+git diff --check
+```
+
+仅统计测试事件，丢弃原始连接输出。下表各组已逐项比对启动与通过名单，未出现失败、跳过及重复。超时参数按测试包生效，表中用时为整组的实际耗时。
+
+| 组别 | 有测试的包 | 顶层 | 含子测试 | 秒 |
+| --- | ---: | ---: | ---: | ---: |
+| 定向竞态 | 2 | 11 | 24 | 30.60 |
+| 默认 | 19 | 380 | 1,046 | 392.80 |
+| lite | 19 | 380 | 1,046 | 386.52 |
+| 默认竞态 | 19 | 380 | 1,046 | 586.43 |
+| lite 竞态 | 19 | 380 | 1,046 | 574.56 |
+| 本机扩展竞态 | 2 | 15 | 35 | 116.00 |
+| 本机扩展 lite | 2 | 15 | 35 | 98.42 |
+| 受控切换 | 1 | 1 | 1 | 64.05 |
+
+四套按包名、空格、顶层测试名、LF 排序拼接的 SHA-256 均为 `6e6db54e874f557901d3e7791175438b9b3b73a3eb626c05703aa6abe55db700`。对照上批 `passed.tsv`，原 377 个全部在内，增加 `TestInspectStoppedLegacyLock`、`TestTailcatStartupCancellation` 和 `TestTailcatShutdownInfo`。两个扩展组的顶层名单也相同。受控切换不能作为跨网恢复实测。
+
+`make check` 通过，含 18 项 Node 测试，其他 vet、模块、格式和差异检查也通过。重新执行交接中的三份清单核对，22/22、4/4 和 4/4 全部通过。53 个场景的编号、标题与原状态一致。完整三端双语正反例、访问审计、专用设备真实断电、独立审阅及修复版本的正式升级验收在开发版测试结束时仍缺。
+
+<a id="s50-rc3"></a>
+## Task 7 · rc.3 在 Windows 11 和 Ubuntu 24.04 的正式升级验收（2027-01-02）
+
+**本轮两台均通过，S50 整体仍待验。** 先在 Windows 11 AMD64（构建 26300、PowerShell 5.1）执行，再在 Ubuntu 24.04 amd64（非 root）执行。每台使用两个独立合成副本，在该机回环上配对。没有让两台机器互相配对。[rc.1 的首次诊断](#s50-first-doctor)和[立即停服超时](#s50-ubuntu-stop)仍是该版的失败记录。[开发版结果](#s50-development)单独保留。
+
+| 平台 | TestS50PublicRC3 | 缺锁首次 doctor | 直接停服，10 秒 | CLI 停服，5 秒 | 重启后双向新增 |
+| --- | ---: | --- | --- | --- | --- |
+| Windows 11 | 115.75 秒 | 4/4 | 6/6，最长 112 ms | 6/6，最长 109 ms | 两端均为 8/8 |
+| Ubuntu 24.04 | 134.98 秒 | 4/4 | 6/6，最长 2,855 ms | 6/6，最长 2,310 ms | 两端均为 8/8 |
+
+### 受验原件
+
+[rc.3 预发布](https://github.com/Tao31415/tsdo/releases/tag/v0.2.0-rc.3) 已在本轮之前完成，Release ID `507553344`，`draft=false`，`prerelease=true`。标签指向 [70212b2a6ea8490502e4639c6fd5151841d7c4a5](https://github.com/Tao31415/tsdo/commit/70212b2a6ea8490502e4639c6fd5151841d7c4a5)，树 `486a1494e5bd97e9a4dc5b100d3a8201d5ab6d80`，包含 [Windows 缺锁修复](https://github.com/Tao31415/tsdo/commit/5eb4088caf48c6a39d64443fe3a28546a6e31339)和 [Tailcat 取消启动修复](https://github.com/Tao31415/tsdo/commit/70212b2a6ea8490502e4639c6fd5151841d7c4a5)。[该提交 CI](https://github.com/Tao31415/tsdo/actions/runs/53292239666) 为 success。Latest 保持 v0.1.4（ID `477539585`）。本轮未重建发布程序、移动标签、改附件或再发布。
+
+发布前在 macOS arm64 用 Go 1.27.5 独立构建两次，四附件和外置记录同版一致。`CGO_ENABLED=0`、`GOAMD64=v1`、`GOARM64=v8.0`、`-mod=readonly`、`-trimpath -buildvcs=false`、`-s -w`，内嵌描述、提交时间和仓库参数见外置记录。安装脚本来自[固定提交](https://github.com/Tao31415/tsdo/blob/70212b2a6ea8490502e4639c6fd5151841d7c4a5/install.sh)。发布后匿名下载过四个附件。本轮从干净检出运行 `make -s verify-local`，`Dirty=false`，核对 GitHub 返回的附件名、长度和摘要，将留存的四个匿名下载与原件逐字节比对。后两行只供核验，均不在附件内。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `checksums.txt` | 257 | `aced2793c1ca922b5202621e3e078306bb3d88fac17f4e36ef22261e00c9294c` |
+| `tsdo-linux-x86_64` | 26079392 | `94cfb0eff8ed1a74dbb5d94edcb2e62fbbfb4a26332e428546dfa1e55f07183f` |
+| `tsdo-macos-arm64` | 24133074 | `e72a565bc7b477cd463ff600683a764a9a818540c1175f2b748f665a86fd23f6` |
+| `tsdo-windows-x86_64.exe` | 26214912 | `35d4785479304349bfdd99dd7466a675fb9630e9d486bb2e5b16c54c185870eb` |
+| `install.sh` | 8516 | `ce47e7e9308b6b9f93d43d39a25207fbcad5b3bf421394dd278bad79dbcf6c20` |
+| `dist.candidate.json` | 2720 | `fdc99bceb6521274e2a018ae6c2a145ad932e7f6d865ea86d6addab7b2e75f8f` |
+
+<a id="s50-rc3-results"></a>
+### 两条升级路径与历史核对
+
+1. [旧版写入工具](23-s50-public/writer/main.go)只使用 v0.1.4 的 Core 和 LocalMux，无旧登录或同步后端。两个来源各生成清单和两条待办，共享各自前 3 条操作。v0.1.4 原版 full、lite CLI 分别改标题、标为完成、删除，停在 6/3 和 3/6。写入工具正常退出，原端口可重绑。保留原目录、原节点、创建时间和每个来源的旧字节。
+2. [原更新器调用](23-s50-public/runner/public_test.go)使用 `TSDO_UPDATE_REPO=Tao31415/tsdo`，明确给出 `--state-dir`、`--local-port`、`--lang en`。先以旧 lite 执行 `update --version v0.2.0-rc.3`，退出 1，分别明确缺少 `tsdo-windows-x86_64-lite.exe`、`tsdo-linux-x86_64-lite`。保留旧 lite 文件及身份。旧 full 用同一命令加 `--check`，退出 0，平台名正确，文件未变。去掉 `--check` 实际从公开源下载，退出 0，输出与原件相符的 `checksum ok`，无跳过校验警告。原路径的文件身份更新，内容与受验程序逐字节相同。lite 在独立程序目录安装核验过的 full，无别名，未覆盖旧程序。包内候选只用于核验及另装。
+3. 两个旧副本各在首次启动前执行 `--lang en doctor` 和 `--lang zh doctor`。每次均退出 0，报告日志正常并提示 `upgrade-format`。每次前后都没有 `server.lock`，原身份和历史文件未变。服务离网只读时及正常停服后再次双语诊断均成功。未手工创建或移除锁。
+4. 旧格式下查看两份清单、3 条可见待办，核对未同步项，拒绝写入和建组。分别拒绝转换并在确认提示处中断，未发布转换记录。明确同意后服务保持停止，格式为 2。核对原节点与创建时间、完成后的重复续办、旧版误开拒绝。各自离线新增 1 项，再强制结束这两个合成服务并重开。每端各有 10 条操作，仍独立且无成员。发邀请后、接受前两端各只有 4 条可见待办。
+5. 明确加入后才合并。核对同一组第 2 版名单、两个成员的标识、原节点、角色和确认状态。第一次合并及正常重启后均见 7/7、可见 4 条、删除 2 条、每端 1 条本机回执。正常路径还要求双方进程各自仅有一个对端，`Online` 为真、`LastOK` 非空，节点和成员与对方原身份一致。
+6. 完成下方六轮后重新启动。先确认双方本次同步，再各新增 1 条，重新验证双向同步和名单。停服后逐条比对两边全部 16 条操作、ID、向量与连续序号。各来源前 6 条保持旧字段，含合成账号、地址、标题、完成状态、优先级、换行、清单归属和删除。第 7、8 条均为新增，无旧账号。最终每端两份清单、可见 6 条、删除 2 条，只有本机来源含两条回执。两份安装程序字节、旧 lite、原目录身份和端口检查通过。
+
+### 六轮重启后立即停服
+
+两端重启读到原名单和 7/7 历史后，依次停 full、lite 来源的服务。此处不等待本次同步、不补发停服请求。前 3 轮调用 [proc.Stop](../../../internal/proc/replica.go#L180) 的驱动预算为 10 秒，后 3 轮用 [CLI stop](../../../cmd/ops.go#L96) 的 5 秒期限。每格为 full / lite 毫秒数，计时包含进程退出、端口重绑、停服锁与身份核对。每轮两份磁盘历史与回执均复验。测得的最大值只适用于这两台机器和本批样本。
+
+| 平台 | 1 | 2 | 3 | 4 en | 5 zh | 6 en |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows 11 | 112 / 111 | 111 / 111 | 111 / 112 | 109 / 105 | 106 / 107 | 104 / 104 |
+| Ubuntu 24.04 | 1725 / 2305 | 1726 / 2855 | 1729 / 2310 | 1732 / 2310 | 1672 / 559 | 1730 / 2310 |
+
+### 隔离、网络和清理
+
+- 使用 fish 的 `ssh-win11`、`ssh-ubuntu24` 所指定的主机和端口，保留 SSH 主机校验。仅新建私有测试目录。发布 API 直连，旧 full 实际下载才使用回环 HTTPS 代理。Windows 使用系统已有回环入口。Ubuntu 通过临时 SSH 回环转发，仅允许 `github.com:443` 与 `release-assets.githubusercontent.com:443`，两类 CONNECT 各 1 次。转发未解密 TLS，未改网络、证书或系统服务。
+- [Windows 独占句柄](23-s50-public/runner/guard_windows_test.go)保护两个合成登录标记，前后共 4 次对照均为共享冲突 32。[Linux 目录监控](23-s50-public/runner/guard_linux_test.go)先验证能观察到正向读取，随后两份目录均未报告受监控事件。目录与标记身份、目录时间、模式及内容检查通过。独占不能排除读取尝试，目录事件不能覆盖全部元数据访问。未使用真实登录材料。
+- 整包在解包前核验长度及 SHA-256，运行前后核验归档、`inputs.sha256` 和全部六项输入，工作区为空。测试进程退出后再次核验，逐项清理本轮文件。另开连接复核两台专用目录和匹配进程均已消失，Ubuntu 与 Mac 的临时监听均关闭。
+- 尚缺完整 CLI、TUI、Web 双语正反例、旧登录材料与旧网访问审计、专用设备真实断电和独立审阅。强制结束仅验证进程中断。Mac 的旧版公开源升级实测仍对应 [rc.1](#s50-public-rc1)。不更改 S30、S39 或 [S50 的验收状态](../acceptance.md#record-s50)，不生成 `acceptance.json`。
+
+<a id="s50-rc3-replay"></a>
+### 留存与复验
+
+实跑包和脱敏结果单存于 `$HOME/Downloads/tsdo-s50-public-qa/70212b2a6ea8490502e4639c6fd5151841d7c4a5/`。清单 `SHA256SUMS` 自身 SHA-256 为 `ca99181a4817153620de64dfa3ea305ecfbe0b243341ed96796f527e4c9337c5`。包内为两个旧原件、平台 rc.3 原件、`checksums.txt`、写入工具、验收驱动和这六项的清单。以下均为验收文件。
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `windows-amd64.tgz` | 40836491 | `0ac76c18bfe535845febe6cb66d89d0b0fba17c29b4d11a7637d8e73ffd9227f` |
+| `windows-amd64.txt` | 3259 | `2945dd25ee946477f51b9d19ca0f14e16315271ef05e316b2b8a9a6649396bb2` |
+| `linux-amd64.tgz` | 40632558 | `8d39787d240775d3d3d068d4cca8d79884c482cbf24e7fc9cedf3371868f62bd` |
+| `linux-amd64.txt` | 3030 | `24dd11647514a90df44deb26f47831cd164e08444bccfa952aa1f9a3b1c92814` |
+
+| 平台 | 包内 inputs.sha256 的 SHA-256 | runner 的 SHA-256 |
+| --- | --- | --- |
+| Windows 11 | `5d1152909c4ab4ad5f065d922fc05618c669d059e1fb42ea368ff640118fc54d` | `7d24528591a8f914349aef0e571a1276ac72a11599b20146661916d268595726` |
+| Ubuntu 24.04 | `899e72b832f060fded04fbd439f83220d003d89ddd43c27ada1290e387cc1bcf` | `673f8e868713dd320a72808390822ac3617348ceba3f17f314c1c48bfa28d614` |
+
+[构建脚本](23-s50-public/build-rc3.sh)只编译测试工具。它在临时副本对 [rc.1 驱动](23-s50-public/runner/public_test.go) 应用 [rc.3 补丁](23-s50-public/rc3.patch)，同时更换标签、提交、清单和平台摘要，移除对 Windows 失败的预期，加入[六轮立即停服](23-s50-public/development_test.go)及写入后的双端同步断言。两台都使用同一份补丁后源码，SHA-256 为 `47821f548c37eac65fc2abf59190ac6e6cfd6ab9023cc60916ccd9bee5ae176b`。只叠加对应平台的登录标记检查，不叠加旧 Windows 差异或开发版。`go list` 确认覆盖生效，两端 `go vet` 均通过。旧写入工具、full 和 lite 均与旧公开源验收包中对应文件逐字节一致。
+
+从包含验收脚本的仓库根执行，`src` 为受验提交的独立干净检出。要求本机已有旧版 22 项材料、旧公开源 QA 四项、rc.3 六项及各自的留存清单。脚本先核对这三份清单本身及其所有条目。以下按本机 Go 1.27.5、Python 3 和相同压缩环境复跑，两份 tgz 分别与实跑包逐字节相同。换压缩环境须另核包内各项。
+
+```sh
+set -eu
+rev=70212b2a6ea8490502e4639c6fd5151841d7c4a5
+src=$(cd "$src" && pwd -P)
+test "$(git -C "$src" rev-parse HEAD)" = "$rev"
+test -z "$(git -C "$src" status --porcelain=v1 -uall)"
+export GOPROXY=off GOFLAGS='-mod=readonly -p=1' GOTOOLCHAIN=local GOWORK=off
+batch="$HOME/Downloads/tsdo-s50/$rev/v0.2.0-rc.3"
+qa="$HOME/Downloads/tsdo-s50-public-qa/$rev"
+(cd "$qa" && test "$(shasum -a 256 SHA256SUMS | cut -d' ' -f1)" = ca99181a4817153620de64dfa3ea305ecfbe0b243341ed96796f527e4c9337c5 && shasum -a 256 -c SHA256SUMS)
+(cd "$src" && make -s verify-local DIST="$batch/dist" VERSION=v0.2.0-rc.3 REPO=Tao31415/tsdo)
+out=$(mktemp -d)
+sh .scratch/tailcat/issues/23-s50-public/build-rc3.sh "$src" "$out"
+for system in windows linux; do
+  cmp "$out/$system-amd64.tgz" "$qa/$system-amd64.tgz"
+done
+```
+
+按[实机隔离步骤](#s50-public-native)上传对应包，先核验整包，再解至空的 `kit` 目录并核验清单和各项文件。`TSDO_S50_INPUT` 指向该目录的绝对路径，用户、配置、临时、状态与提醒目录指向另一空目录 `scratch`。在测试进程环境设置本次获准的回环 `HTTPS_PROXY`，`NO_PROXY` 包含回环与 `api.github.com`。旧更新器仅对 full 实际取件继承该路由。按 Windows、Ubuntu 的顺序各运行一次，避免将未匹配测试的退出 0 当作通过。核对测试名、PASS、首次诊断、12 条停服计时、双方同步以及最终历史断言。
+
+```powershell
+& .\kit\runner.exe '-test.run=^TestS50PublicRC3$' '-test.v' '-test.count=1' '-test.timeout=700s'
+```
+
+```sh
+./kit/runner '-test.run=^TestS50PublicRC3$' -test.v -test.count=1 -test.timeout=700s
+```
+
+### 本批 macOS 补核
+
+在 `src` 下临时覆盖 `test/release_candidate_test.go`，只将两处固定的 `v0.2.0-rc.1` 改为 `v0.2.0-rc.3`。安装器和候选检查通过 4 个顶层、含子测试 13 项。使用封闭下载响应。另在无覆盖层时执行定向竞态，11 个顶层、含子测试 24 项通过。两组均无跳过。以下 `work` 为另建的专用空目录。
+
+```sh
+set -eu
+cd -P "$src"
+work=$(cd "$work" && pwd -P)
+export TSDO_TEST_CANDIDATE="$batch/dist" TSDO_STATE_DIR="$work/state" TSDO_REMINDER_DIR="$work/reminders"
+python3 - "$work" <<'PY'
+import json, sys
+from pathlib import Path
+work = Path(sys.argv[1])
+src = Path("test/release_candidate_test.go").resolve()
+data = src.read_text()
+assert data.count("v0.2.0-rc.1") == 2
+dst = work / src.name
+dst.write_text(data.replace("v0.2.0-rc.1", "v0.2.0-rc.3"))
+(work / "candidate.json").write_text(json.dumps({"Replace": {str(src): str(dst)}}))
+PY
+go test -overlay "$work/candidate.json" -json -count=1 -race -timeout=240s -run '^Test(ReleaseCandidate|Installer)' ./test
+go test -json -count=1 -race -timeout=240s -run '^Test(TailcatStartupCancellation|TailcatShutdownInfo|UpgradeFormatDoctor|InspectStoppedLegacyLock|DoctorDoesNotInitializeReplica|MaintenanceDoctor|StopRequiresConfirmedExit|LocalShutdown.*|TailcatSyncAndRestart|OriginInfoRefreshesAfterPersistentTailcatStarts)$' ./cmd ./internal/netx
+```

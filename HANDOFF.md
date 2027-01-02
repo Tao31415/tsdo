@@ -1,48 +1,51 @@
-# tsdo · T23 Task 7 交接（2027-01-02）
+# tsdo · T23 / S50 交接（2027-01-02，rc.3 实机升级复验完成）
 
-## 1. 任务目标与验收口径
+## 1. 当前总目标与验收标准
 
-**Task 7 本地材料盘点已完成，S50 仍待验。** [逐件清单与缺口](.scratch/tailcat/issues/23-release-candidate-evidence.md#t23-materials)列出了可核验的本地依据。本次未提供两种旧版发布原件、同批正式四附件或外置记录。当前 HEAD 未包含受验实现和对应脚本，未进入实机升级。
+**本轮指定的 Windows 11、Ubuntu 24.04 双路径均通过。S50 整体仍待验。** [rc.3 正式升级验收](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-rc3)以 v0.1.4 原版 full 从公开源下载并原地替换，旧 lite 明确缺件后另装。沿用原副本与端口，保留身份、历史、删除、未同步修改与旧来源字段。授权前离网只读，授权转换后须另行配对。每台两个合成副本均完成重启后的双向新增和逐条复核。两台之间没有互相配对。
 
-后续目标是用同一批正式文件验证旧 full 原地升级与旧 lite 手动重装，保留原副本身份、名单、逐条历史和未同步修改。新材料到位后按[第 4 节](#next-t23)继续。
+[原验收表](.scratch/tailcat/acceptance.md#record-s50)的 53 条结论不变。通过 48 条，S47、S48 仅合成和本机范围通过，S30、S39 部分通过，S50 待验。剩余取证见[第 4 节](#next-t23)。
 
-**[原验收结论](.scratch/tailcat/acceptance.md)不变。** 48 条通过，S47、S48 仅合成与本机范围通过，S30、S39 部分通过，S50 待验。本机关联用例不代替正式验收。
+## 2. 已完成改动清单
 
-## 2. 已完成改动
+- [5eb4088](https://github.com/Tao31415/tsdo/commit/5eb4088caf48c6a39d64443fe3a28546a6e31339) 修改 [Windows Identity](internal/persist/identity_windows.go)，区分首次缺锁与已见文件后消失。[cmd/upgrade_test.go](cmd/upgrade_test.go) 增补 `TestUpgradeFormatDoctor`、`TestInspectStoppedLegacyLock`。
+- [70212b2](https://github.com/Tao31415/tsdo/commit/70212b2a6ea8490502e4639c6fd5151841d7c4a5) 修改 [TailcatNet.listen 和 refreshInfoLocked](internal/netx/tailcat.go)，取消后停止启动监听，退出时复用本机信息。[internal/netx/startup_test.go](internal/netx/startup_test.go) 新增 `TestTailcatStartupCancellation`、`TestTailcatShutdownInfo`。
+- [rc.3 预发布](https://github.com/Tao31415/tsdo/releases/tag/v0.2.0-rc.3) 在本轮前已公开。Release ID `507553344`，标签固定到 `70212b2a6ea8490502e4639c6fd5151841d7c4a5`，树 `486a1494e5bd97e9a4dc5b100d3a8201d5ab6d80`。Latest 仍是 v0.1.4，ID `477539585`。受验文件只认该批，后续文档提交与标签分开。
+- 本轮新增 [.scratch/tailcat/issues/23-s50-public/rc3.patch](.scratch/tailcat/issues/23-s50-public/rc3.patch) 和 [build-rc3.sh](.scratch/tailcat/issues/23-s50-public/build-rc3.sh)。只在临时副本改 `checkDoctor`、受验绑定、`checkMergedDisk` 和 `TestS50PublicRC3`，保留旧版 writer、平台 guard、rc.1 的原失败对照及开发版驱动。旧批的 [Mac 补丁](.scratch/tailcat/issues/23-s50-macos.patch)、[Mac 公开源补丁](.scratch/tailcat/issues/23-s50-public-macos.patch)、[锁和离线替换驱动](.scratch/tailcat/issues/23-s50-native_test.go) 均按原批次保留。
+- 同步 [T23 证据](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-rc3)、[计划](.scratch/tailcat/issues/23-release-candidate-plan.md#task-7--t23-scenario-matrix-documentation-and-final-gates)、[任务](.scratch/tailcat/issues/23-release-candidate.md)、[矩阵](.scratch/tailcat/issues/23-scenario-matrix.md)、[任务总表](.scratch/tailcat/README.md)、[S50 证据栏](.scratch/tailcat/acceptance.md#record-s50)、[英文](README.md)、[中文指南](docs/README.zh-CN.md)及本文件。未改产品代码、工作流、安装脚本、原件或审批。
 
-分支 `test/t03-group-boundaries`，HEAD 为 `f1159d92a1a966e49c6cc3466f90d121c75aa6b3`。接手时已有 199 项变更（80 修改、3 删除、116 未跟踪），暂存区为空。本轮仅在 `.scratch/tailcat/issues/23-release-candidate-evidence.md` 末尾追加 `t23-materials`，更新本文件前五节。未改代码、场景原文、验收表、矩阵或历史附录。
+## 3. 已运行验证与真实结果
 
-以下为前轮成果，设计决定见[Q1–Q346 原记录](#t23-decisions)。
-
-- [.scratch/tailcat/issues/23-release-candidate-evidence.md](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-managed) 记录 Q341–344 的正反例、两版程序绑定、四种原件状态与四处中断，入口为 `TestS50ManagedOriginal` 和 `TestS50ManagedReplacement`。
-- [.scratch/tailcat/issues/23-scenario-matrix.md](.scratch/tailcat/issues/23-scenario-matrix.md#scenario-tests) 逐行映射 53 条场景。同步更新了 [23-release-candidate.md](.scratch/tailcat/issues/23-release-candidate.md) 和 [23-release-candidate-plan.md](.scratch/tailcat/issues/23-release-candidate-plan.md#task-7--t23-scenario-matrix-documentation-and-final-gates) 的本机进度与缺口。
-- [README.md](README.md#resume-an-interrupted-installation) 和 [docs/README.zh-CN.md](docs/README.zh-CN.md#续办中断的安装) 对齐换源、续办和清理，恢复中文历史版本旧锚点。`internal/api/web/submission.js` 仅删除文件末尾多余的一个 LF。场景原文与验收表均未改。
-
-## 3. 已验证状态
-
-**本轮只查已提供的本地材料。** 旧标签 `v0.1.4` 解引用为 `6cb6db9f6575f60bc426ed81ad1d11472bc357ec`，只能核对源码。目标 `v0.2.0-rc.1` 来自工作树配置，本地无同名标签。按 `releasecmd` 的排除规则仍有未提交改动。HEAD 的 `install.sh` 与旧标签相同（2,988 字节），工作树脚本为 8,516 字节。两份完整 SHA-256、搜索范围与复核命令见[清单](.scratch/tailcat/issues/23-release-candidate-evidence.md#t23-materials)。未重建、运行候选或重跑既有门禁。
-
-清单中的只读命令已实跑，`git status --porcelain=v1 -uall` 仍为 199 项。对照接手时的状态、模式与文件摘要，仅上述两份文档有变化。原证据正文和交接历史附录逐字节保留。前五节与新增清单的 40 处本地链接、表格、空白及 `git diff --check -- HANDOFF.md` 通过。两次临时统计命令的 awk 语法错误已纠正，材料缺口见第 4 节。
-
-**前轮验证记录**　macOS arm64、Go 1.27.5，`GOPROXY=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local GOWORK=off`。当时本机验证无遗留失败，临时构建已清理。
-
-- [交接前原批次](#t23-managed-run)的四套全仓各有 376 项顶层通过，唯一跳过的 `TestReleaseCandidate` 指定候选后另跑通过。扩展两套各 15 项、受控切换 1 项，两套 S50 脚本通过。[分包清单与摘要](#t23-passed-tests)已复核。
-- [内嵌脚本修正后](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-managed-recheck)两版各独立重建两次，同版四附件及外置记录逐字节一致，均与原批次不同。Go 定向竞态通过安装与候选 13 项、受管理安装 12 项、更新器与能力等 53 项、旧标签双路径 1 项、API 135 项、网页联测 19 项。另有 Node 18 项通过。未重跑四套全仓、扩展组或两套完整脚本。
-- [详细验证](#t23-local-checks)包含 `go vet -tags 's50 s15 s30 s39 s49 s39switch' ./...` 和同标签加 `lite`、默认及 lite 的 vet、模块、格式、脚本及工作流检查。53 条编号、标题、状态和顺序一致，157 处关联对应 133 个不同测试。44 份 Markdown 本地链接、`git diff --check` 和 116 个未跟踪文件的空白检查通过。
+- 发布前 macOS arm64、Go 1.27.5 独立干净检出两次 `make -s release-local verify-local`。同版三程序、清单及外置记录逐字节一致，Dirty=false。首次匿名合并元数据请求曾报 403，公开 API 随后返回 200。匿名下载四附件与留存文件逐字节一致。本轮重验标签、公开元数据、已下载的字节、安装脚本、外置记录和 `make -s verify-local`。安装与候选 13 项及定向竞态 24 项均通过，无跳过。[修复提交 CI](https://github.com/Tao31415/tsdo/actions/runs/53292239666) 成功。
+- [Windows 实机](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-rc3-results)经 `ssh-win11` 验证，构建 26300、PowerShell 5.1，115.75 秒。缺锁首次中英文诊断 4/4，六轮立即停服 12/12，最多 112 毫秒。随后经 `ssh-ubuntu24` 验证 Ubuntu 24.04 amd64，非 root，134.98 秒。首次诊断 4/4，立即停服 12/12，最多 2,855 毫秒。两台均保持原驱动 10 秒和 CLI 5 秒期限，快速停服前不等重连，没有重试停服。
+- 两台均核对当次同步、成员、节点和第 2 版名单。每台两个来源从 6/3 和 3/6，经离线新增和配对达到 7/7，重启后再次双向新增达到 8/8。每端最终两份清单、6 条可见、2 条删除和 2 条本机回执。合成标记检查通过，所有输入和整包前后不变，远端临时文件、进程与转发已清理并另行复核。两份测试包独立重建逐字节相同。
+- [实跑命令、逐轮毫秒数及四项 QA 文件](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-rc3-replay)单列。`$HOME/Downloads/tsdo-s50-public-qa/70212b2a6ea8490502e4639c6fd5151841d7c4a5/` 的清单自身 SHA-256 为 `ca99181a4817153620de64dfa3ea305ecfbe0b243341ed96796f527e4c9337c5`。仅作验收留存。先前 [rc.1 的两处反例](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-public-native)、[开发版实跑](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-development)和 [Mac 的 rc.1 升级](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-public-rc1)不转计到 rc.3。
 
 <a id="next-t23"></a>
-## 4. 下一步立刻执行
+## 4. 未完成事项与下一步第一条指令
 
-1. [材料盘点](.scratch/tailcat/issues/23-release-candidate-evidence.md#t23-materials)已完成。仅在收到新增本地材料或受验提交变化后，先运行 `git status --porcelain=v1 -uall`，再对照清单核对新增或变化项及其关联文件。旧 full、旧 lite 分别核验发布来源和原始校验依据。新版逐件核对完整提交、标签、固定脚本、三平台程序、清单及同级候选记录的长度和 SHA-256。缺件或不符时停在此步，保留 S50 待验，不重建替代。
-2. 正式材料和实机条件具备后，按[复验矩阵](.scratch/tailcat/issues/23-scenario-matrix.md#scenario-tests)在独立目录验证两条升级路径。仍缺真实发布源、旧登录和旧网访问完整审计、真实断电、跨平台锁与替换、完整三端双语正反例及独立审阅。最终门禁须绑定实际受验程序。
-3. 只有网络条件变化且另获授权时，续验 [S30](.scratch/tailcat/acceptance.md#record-s30) 的 Wi-Fi 接入点隔离与 [S39](.scratch/tailcat/acceptance.md#record-s39) 的组播可达、DERP 不可达时双端重启及恢复前零接触。
+1. 先按下面的只读命令确认交付批次，参阅[复验矩阵](.scratch/tailcat/issues/23-scenario-matrix.md#s50-设计与复验入口)。不要重新发布、构建受验程序或重复两台已完成的升级。旧版 22 项及旧 QA 4 项的核验入口在[实跑包构建脚本](.scratch/tailcat/issues/23-s50-public/build-rc3.sh)。
 
-## 5. 关键约束与已排雷事项
+   ```sh
+   set -eu
+   git status --porcelain=v1 -uall
+   rev=70212b2a6ea8490502e4639c6fd5151841d7c4a5
+   test "$(git ls-remote origin refs/tags/v0.2.0-rc.3 | cut -f1)" = "$rev"
+   batch="$HOME/Downloads/tsdo-s50/$rev/v0.2.0-rc.3"
+   qa="$HOME/Downloads/tsdo-s50-public-qa/$rev"
+   (cd "$batch" && test "$(shasum -a 256 SHA256SUMS | cut -d' ' -f1)" = f7558a7da1bc06fdd66381e27a92ca0b60484fc369b68800956a1cc5a6ef2c93 && shasum -a 256 -c SHA256SUMS)
+   (cd "$qa" && test "$(shasum -a 256 SHA256SUMS | cut -d' ' -f1)" = ca99181a4817153620de64dfa3ea305ecfbe0b243341ed96796f527e4c9337c5 && shasum -a 256 -c SHA256SUMS)
+   ```
 
-- 仅当前单会话串行，禁止子代理。按用户最新 85% 交接规则执行。未经另行授权不得访问远端、暂存、提交、推送、打标签、创建 PR、审批、发布或修改场景结论。仅使用隔离目录与合成数据，勿碰日常安装、现有 dist、真实凭据或宿主网络。
-- 本地标签不能证明旧版发布字节。旧 full 与新版程序同名，分目录保管。脚本固定到完整受验提交，候选记录独立于四附件。草稿前另需真实的 53 条验收记录及其独立确认的摘要，不能预填，也不能用原验收表或本轮清单代替。
-- rc.2 是同源码兼容夹具。两批均有未提交标记，发布响应由驱动提供。程序摘要改变后必须分批取证。进程中断不能当作真实断电。
-- 专用副本即使同字节也不能换文件，`--original` 或 `--refetch` 不得绕过归属冲突。安装完成后，损坏件可保留供检查。若仅余清理标记，续办只清理，不重装。不可手删安装记录或锁。
+2. 对照已确认的 Q1–Q346，在同一受验批次补齐 CLI、TUI、Web 中英文正反例，标明已测、未测及实际副作用。补旧登录材料和旧网访问审计。Windows 独占句柄、Linux 目录事件仅覆盖已说明范围。
+3. 专用设备真实断电与独立审阅仍未完成。只能在另获授权、条件满足后执行相应测试。保留 S50 待验，不预填 `acceptance.json`。S30 接入点隔离、S39 双端断网重启及恢复前零接触另计。
+
+## 5. 关键约束与已排雷结论
+
+- 单会话串行，禁止子代理。用户授权本轮实机验收、文档提交、推送与 CI 检查。没有新发布、稳定版、替换附件、移标签、真实断电、系统网络改动、使用真实登录材料或修改日常安装的授权。
+- 仅操作新建的隔离合成副本，不重访或再次清理旧测试路径。不记录真实身份、地址、邀请、凭据、转发参数或原始连接输出。程序锁和服务锁不能手工删除。不要把进程中断写作断电。
+- 正常重启必须检查双方当次 Online、LastOK、节点及成员，再以双向新写入核实。快速停服只等原名单和历史可读，不能靠等同步、补发停服或延长时限绕开失败。底层操作仍须自行返回。
+- 仅旧 full 实际取件时使用获准的回环 HTTPS 路由，发布 API 直连，保留 TLS 校验。PowerShell 5.1 的测试参数逐项引用。Mac Go overlay 用物理路径并由 `go list` 检查测试文件。
 
 ---
 
@@ -51,6 +54,59 @@
 <a id="t23-history"></a>
 <details>
 <summary>早期进度与各轮改动记录</summary>
+
+**上一轮归档（rc.1 与开发版，已由顶部五节替代）**
+
+### 1. 当前总目标与验收标准
+
+**S50 仍待验。** 旧 full 原地升级，旧 lite 确认缺件后另装，沿用原副本和端口，保留节点、创建时间、历史来源、操作、删除与未同步修改。未授权不读取旧登录材料或联系旧设备。明确授权后才转换和配对，重启后核对当次同步、名单及连续历史。
+
+[受验提交](.scratch/tailcat/issues/23-release-candidate-evidence.md#t23-materials)为 `main` 上的 `5361f5f13c271d06c059d1c3b10f1856b55196a0`。[rc.1 的四个原附件](https://github.com/Tao31415/tsdo/releases/tag/v0.2.0-rc.1)已经公开预发布，Latest 复核时仍为 v0.1.4。[Mac](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-public-rc1) 和 [Windows、Ubuntu](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-public-native) 均已完成原版双路径。rc.1 仍有两个实测反例。本次经用户明确授权在当前工作树修复并实机回归，**未提交、未发布**。[原验收表](.scratch/tailcat/acceptance.md#record-s50)未改，48 条通过，S47、S48 仅合成和本机范围通过，S30、S39 部分通过，S50 待验。
+
+### 2. 已完成改动清单
+
+- [internal/netx/tailcat.go](internal/netx/tailcat.go) 的 `TailcatNet.listen` 在每次启动监听前后检查取消，关闭取消期间启动的服务。`refreshInfoLocked` 复用最近采集的本机信息，在退出时清空隧道地址，不再重复枚举网卡。保留原有停服确认、超时和目录锁。[internal/netx/startup_test.go](internal/netx/startup_test.go) 新增 `TestTailcatStartupCancellation` 和 `TestTailcatShutdownInfo`。
+- [internal/persist/identity_windows.go](internal/persist/identity_windows.go) 的 `Identity` 区分初始缺失和 Lstat 成功后文件消失，继续拒绝链接。[cmd/upgrade_test.go](cmd/upgrade_test.go) 的 `TestUpgradeFormatDoctor` 和 `TestInspectStoppedLegacyLock` 覆盖首次检查不建锁、写入者占锁、正常释放与错误文件类型。
+- [.scratch/tailcat/issues/23-s50-public/](.scratch/tailcat/issues/23-s50-public/) 中的 `writer/main.go`、`runner/public_test.go`、`runner/guard_linux_test.go`、`runner/guard_windows_test.go`、`runner/stop_linux_test.go` 和 `windows-replay.patch` 保存本批旧 Core 写入工具、双路径驱动、标记检查、停服对照和 Windows 原驱动差异。`development_test.go` 单独验证开发版。只在隔离目录用 Go overlay 运行。
+- [.scratch/tailcat/issues/23-release-candidate-evidence.md](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-public-native) 记录公开源、失败、复现、清理及[本轮工作树复验](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-development)。同目录 [23-scenario-matrix.md](.scratch/tailcat/issues/23-scenario-matrix.md#scenario-tests)、[23-release-candidate.md](.scratch/tailcat/issues/23-release-candidate.md) 和 [23-release-candidate-plan.md](.scratch/tailcat/issues/23-release-candidate-plan.md#task-7--t23-scenario-matrix-documentation-and-final-gates) 同步边界。保留本文件附录 Q1–Q346 和历史验证。接手时已有的 `23-s50-macos.patch`、`23-s50-public-macos.patch`、`23-s50-native_test.go` 未改。
+
+### 3. 已运行验证与真实结果
+
+- 本轮独立干净检出核对提交和树，`make -s verify-local`、候选记录、固定安装脚本、六份旧 ZIP 和两版 22 项原件均通过。原锁测试包等 4 项通过。匿名复核预发布、标签、Latest 和四附件实际字节一致。上轮 [TestS50Native](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-native-results) 只验锁与离线替换。
+- **原版升级。** 前轮留下的 `TestS50Public` 最终结果已核对并留存，Windows 11 为 58.64 秒，Ubuntu 24.04 为 107.19 秒。本次接手时 Ubuntu 成功文件已经写出，无须重复下载升级。两平台的旧 full 实际下载、校验并原地替换，旧 lite 明确缺件后独立安装。转换、配对、重启、再次双向写入达到 8/8。旧 CLI 在无旧网络后端的 v0.1.4 写入工具上操作合成历史。Mac 的原版测试和两台的合成回环范围不同。
+- **失败反例。** Windows 旧副本首次 `doctor` 在缺锁时中英文都退出 1，源码测试报 `doctor exit 1, want 0`。Ubuntu 首跳曾报 `EOF`，使用获准的临时 HTTPS 转发后下载成功。两次重启读到既有历史后立即停服报 `stop bound instance`。独立 `TestS50ReopenStop/history` 中 full 10,000 毫秒超时，后续正常退出。等待双方本次同步的 `sync` 分支 4 轮通过。精简测试已定位到取消后仍继续启动 Tailcat 监听，另查出停服时重复查询本机接口。
+- **修复后的开发版。** Windows 缺锁和诊断专项三轮通过。两平台各自的 `TestS50Development` 对两份旧副本对照 rc.1 和开发版的首次中英文诊断，开发版均成功。每台六轮立即停服，前 3 轮使用驱动原 10 秒，后 3 轮直接使用 CLI 原 5 秒。Ubuntu 总耗时 87.05 秒，单次最多 2,858 毫秒。Windows 总耗时 8.54 秒，最多 112 毫秒。两台最后均重连、双向新增并复验 8/8 和每端两条本机回执。整包及六个输入前后无变化，专用目录与进程、临时转发均已清理。
+- **本机回归。** [命令、名单与结果](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-development-gates)含定向竞态 24 项，四套全仓各 19 个包、380 个顶层、含子测试 1,046 项，无跳过。相比上批只有 3 个新增顶层测试。扩展各 35 项、受控切换 1 项、`make check`、18 项 Node 测试、vet、模块和格式检查均通过。用物理路径复跑独立 QA 编译，避免 Mac 的 `/tmp` 别名导致覆盖层失效，两平台旧版写入工具、公开源驱动、开发程序和开发版驱动共 8 个文件均与各自实跑文件逐字节相同。
+- **留存位置。** 下方三份清单均已重验。失败对照另存 `$HOME/Downloads/tsdo-s50-diagnostics/$pin/linux-reopen-stop.txt`，见[停服记录](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-ubuntu-stop)。不混入通过清单或发布附件。
+
+
+### 4. 未完成事项与下一步第一条指令
+
+1. 接手先读[工作树修复及结果](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-development)，核对工作树、HEAD 和三个互相独立的留存目录。下列命令只复核本批原件。不要用工作树重新生成 rc.1。
+
+   ```sh
+   set -eu
+   git status --porcelain=v1 -uall
+   pin=5361f5f13c271d06c059d1c3b10f1856b55196a0
+   test "$(git rev-parse HEAD)" = "$pin"
+   batch="$HOME/Downloads/tsdo-s50/$pin"
+   qa="$HOME/Downloads/tsdo-s50-qa/$pin"
+   (cd "$batch" && test "$(shasum -a 256 SHA256SUMS | awk '{print $1}')" = 73f1c90c7f7997639eecaadd226ff8a62c075ee4e33effcd8a369934a1ba26e9 && shasum -a 256 -c SHA256SUMS)
+   publicqa="$HOME/Downloads/tsdo-s50-public-qa/$pin"
+   (cd "$qa" && test "$(shasum -a 256 SHA256SUMS | awk '{print $1}')" = cf67f50d63d10db9d5d35a905b01d38a19602027ff96f877b28dba632f899e70 && shasum -a 256 -c SHA256SUMS)
+   (cd "$publicqa" && test "$(shasum -a 256 SHA256SUMS | awk '{print $1}')" = 98ffe13f048988f00f94978b56ad4bdda6f9eea3caa82581a42db5ee2a913920 && shasum -a 256 -c SHA256SUMS)
+   ```
+
+2. 两项修复仍在本地，后续如获授权，按新的提交和新批次重新绑定受验文件，再复验正式升级和两个反例。原版的 `TestS50Public` 固定断言 Windows rc.1 的缺陷，只能用于该批。开发版测试不运行更新器。真实发布验收要按新批次调整校验和预期，不能把开发版结果计入已发布版本。
+3. 三端完整双语正反例、旧登录材料及旧网访问审计、专用设备真实断电与独立审阅仍缺。仅在另获授权且外部条件满足时做 S30 接入点隔离、S39 双端断网重启及恢复前零接触。不要用回环、进程中断或重跑已完成的本机测试替代实机条件。
+
+### 5. 关键约束与已排雷结论
+
+- 禁止子代理，全程单会话串行。按最新 85% 规则交接。此次用户明确选择“直接修复当前工作树并做实机回归，不提交、不发布”。未授权暂存、提交、推送、PR、打标签、其他发布、审批或更改验收状态。不得预填 `acceptance.json`。
+- 仅使用获准的 fish `ssh-win11`、`ssh-ubuntu24` 对隔离合成副本做实机验证。所有本次远端临时文件及监听均已清理。不要再次清理旧路径。不得改变系统网络、关闭 TLS 校验、改凭据、联系其他主机或断电。不记录用户身份、真实地址、邀请或连接原文。
+- 读到历史不能证明本次进程已重新同步。正常升级核对双方当前成员、节点、Online 及 LastOK，快速停服单独测，两者都不能放宽超时或自动重试。运行中的底层系统调用仍须等它返回。服务锁和安装记录不能手删。只在独立临时检出和复制件上验证公开程序。公开附件、外置记录与测试包分开保存。
+
+---
 
 **上轮交接（2027-01-02）**　T23 Task 7 目标是保留原副本身份、名单、逐条历史和未同步修改，按 53 条场景核对旧 full 原地升级与旧 lite 手动重装。两版独立重建、四套全仓实际用例比对、扩展回归、新增 Q344 断点及两套 S50 脚本均已完成。当时安排的证据与矩阵整理已在本轮完成。本批文件绑定和通过用例在第 3 节，勿套用旧批次。用户主动要求交接。仅本机复验，S50 待验。原记录仍为通过 48 条、仅合成与本机范围通过 2 条、部分通过 2 条、待验 1 条。
 
@@ -972,7 +1028,7 @@ go test -json -count=1 -timeout=600s -race -tags lite ./...
 
 **跨端输入和请求字节数**
 
-- 上次中断前 `TestR25Budget` 三轮均有一项子测试失败，原汇总未显示子项。本次按原构造复查，[服务端](internal/api/api.go#L251)会把全是 U+2028 的标题裁成空串。未转义的请求虽仅 540,012 字节，仍返回 400 和 `title required`，原临时断言误期望 201。修正临时预期，另在两端各加一个普通字符隔离空白和大小影响。
+- 上次中断前 `TestR25Budget` 三轮均有一项子测试失败，原汇总未显示子项。本次按原构造复查，[服务端](https://github.com/Tao31415/tsdo/blob/f1159d92a1a966e49c6cc3466f90d121c75aa6b3/internal/api/api.go#L321)会把全是 U+2028 的标题裁成空串。未转义的请求虽仅 540,012 字节，仍返回 400 和 `title required`，原临时断言误期望 201。修正临时预期，另在两端各加一个普通字符隔离空白和大小影响。
 - `go test -race -count=3 -p 1 -timeout=130s -json -overlay=<临时配置> -run '^TestR25' ./internal/api`，Budget、Dates、Notes 三项及 6 个子测试各三轮通过。每轮用 LocalMux 处理 6 组各 3 种编码，另用 Node 核对 JSON.stringify 字节数。单字段标题请求恰好 1,048,576 字节时 201，多一字节时 400。18 万个 `&` 直接编码 180,012 字节，[Go 默认编码](internal/apiclient/client.go#L81) 1,080,012 字节。夹在普通字符间的 18 万个 U+2028 分别为 540,014 和 1,080,014 字节，两组均为前者 201、后者 400。禁用 HTML 转义只解决前一组。拒绝时均未建清单或待办。实验未附带尚未实现的提交条件。
 - 7 组备注含不同换行、制表、U+2028 或 NUL，经 JSON 后在合成副本中逐字保留。现有 [normalizeDue](internal/api/request.go#L26) 接受 `.0000000001` 等非零小数并存为整秒。Q314 已要求拒绝此类输入，须直接检查原输入的全部小数位。此处只验证当前 API。
 
@@ -1026,7 +1082,7 @@ GOPROXY=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local go test -race -count=1 -p 1 
 **三端输入与卸载**
 
 - Node 取 [Web 新增表单](internal/api/web/app.js#L1935)和 JSON 函数，以模拟输入框和请求收集 4 组数据。Go 临时测试用内存传输收集 [TUI](internal/tui/app.go#L395) 和 [CLI 共用客户端](internal/apiclient/client.go#L274)的 7 个请求，并用 [LocalMux](internal/api/api.go#L83) 在合成副本创建 8 条待办。`go test -race -count=3 -json -p 1 -timeout=90s -overlay=<临时配置> -run '^TestRound24(Input|Normalize)$' ./internal/tui ./internal/api`，两项各三次通过。首次临时测试漏传 New 的第四个参数，报 `not enough arguments in call to New`，补 nil 后重跑。未启用真实浏览器。
-- Web 省略优先级，TUI 默认传 2。[服务端](internal/api/api.go#L251)接收省略、显式默认及空可选字段时可得到相同字段。共用客户端创建时省略空备注和空截止时间，编辑时可显式清空。首尾普通空格和 U+00A0 的两端结果一致，U+0085 的发送内容不同，服务端裁剪后相同。U+FEFF 在 Web 被裁掉，在 TUI 和服务端保留。[日期转换](internal/api/request.go#L26)把带时差的 .901 秒和 UTC 的 .111 秒都转为同一 UTC 整秒。不能凭最终字段推导原请求的输入条件。
+- Web 省略优先级，TUI 默认传 2。[服务端](https://github.com/Tao31415/tsdo/blob/f1159d92a1a966e49c6cc3466f90d121c75aa6b3/internal/api/api.go#L321)接收省略、显式默认及空可选字段时可得到相同字段。共用客户端创建时省略空备注和空截止时间，编辑时可显式清空。首尾普通空格和 U+00A0 的两端结果一致，U+0085 的发送内容不同，服务端裁剪后相同。U+FEFF 在 Web 被裁掉，在 TUI 和服务端保留。[日期转换](internal/api/request.go#L26)把带时差的 .901 秒和 UTC 的 .111 秒都转为同一 UTC 整秒。不能凭最终字段推导原请求的输入条件。
 - 临时 `go test -overlay=<临时配置> -json -p 1 -race -count=3 -run '^TestQ298Paths$' -timeout=90s ./internal/proc`，5 个子项各三次通过。[配置](internal/config/config.go#L29)定位失败回退相对路径。[卸载预检](internal/proc/remove.go#L53)对合成记录目录嵌套、别名指入和确认后新增子目录均放行。[目录删除](internal/proc/remove.go#L145)会递归处理整个选定目录。原目录同卷改名保留目录身份，同内容的新目录不继承原确认，两目录可各自取得[租约](internal/proc/replica.go#L56)。本实验仅做预检和租约验证。普通[连接入口](cmd/client.go#L15)可能[创建目录并启动后台](internal/proc/proc.go#L21)，不适合作为纯本端查阅入口。
 
 **时钟与来源补齐**
@@ -1075,7 +1131,7 @@ GOPROXY=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local go test -race -count=1 -json
 - **现状。** [CLI 与 TUI 共用的客户端](internal/apiclient/client.go#L80) 只发送本次请求，[Web](internal/api/web/app.js#L17) 用 localStorage 存偏好和当前清单，普通清单和待办尚无可跨端找回的提交记录。[实例锁](internal/proc/replica.go#L56) 每次启动重新生成实例标识。[默认副本](internal/config/config.go#L30) 在用户配置目录下，[彻底卸载](internal/proc/remove.go#L145) 会移走整个选定目录。组内申请和迁移的专用恢复流程不覆盖普通写入。
 - **Web 实测。** Playwright CLI、Chromium 161.0.8219.4，隔离浏览器加载当前 index.html、app.js，拦截全部网络请求。两轮各 12 个断言通过。模拟 POST 断连后输入暂时恢复，刷新即丢失。模拟存储写入抛错仍能发 POST，请求只有标题与清单 ID。另用合成键验证同一浏览器同源换实例路径仍可读，换端口后 localStorage 与 IndexedDB 均读不到旧键。两个页面按旧值分别写 localStorage 可丢更新，IndexedDB 同一对象存储的写事务可串行递增，主动中止后保留旧值。未验证浏览器强制退出或真实断电。
 - **本机独立模型。** Python 每轮用两个子进程同时读同一旧值再写不同项。仅同步文件并原子替换时 12/12 丢一项，锁内重读、合并再替换时 0/12 丢失。另对拒绝、成功、结束各枚举 3 种旧查询与清理顺序。仅比较版本且允许重新创建已清理项时，分别有 2、1、1 种把已处理事项重新显示为待核对。仅更新仍匹配的待核对项并检查可信结果时均为 0。未测试正式跨平台锁。
-- **版本选择。** 对 [更新器](internal/update/update.go#L56) 和安装脚本做离线模拟。临时 Go 覆盖层用 `go test -overlay=<临时配置> -v -count=1` 分别测 `./internal/update`、`./test/release_test.go`，4 项已有测试及 17 个合成场景通过。另用模拟 curl 在下载前截停 5 条安装路径。未传版本时更新器查 latest，显式 `--version latest` 则查名为 latest 的标签。[安装脚本](install.sh#L62) 将二者都视为默认，命令行覆盖 TSDO_VERSION。模拟 latest 错指较新的 RC 时更新器会接受。同版本 RC 可升正式版，正式版退回同版本 RC 需强制。`rc.2 → rc.10` 判为升序，`rc2 → rc10` 判为降序。
+- **版本选择。** 对 [更新器](https://github.com/Tao31415/tsdo/blob/f1159d92a1a966e49c6cc3466f90d121c75aa6b3/internal/update/update.go#L56) 和安装脚本做离线模拟。临时 Go 覆盖层用 `go test -overlay=<临时配置> -v -count=1` 分别测 `./internal/update`、`./test/release_test.go`，4 项已有测试及 17 个合成场景通过。另用模拟 curl 在下载前截停 5 条安装路径。未传版本时更新器查 latest，显式 `--version latest` 则查名为 latest 的标签。[安装脚本](install.sh#L62) 将二者都视为默认，命令行覆盖 TSDO_VERSION。模拟 latest 错指较新的 RC 时更新器会接受。同版本 RC 可升正式版，正式版退回同版本 RC 需强制。`rc.2 → rc.10` 判为升序，`rc2 → rc10` 判为降序。
 - **旧版对照。** 从本地 `v0.1.4` 标签提取更新器包的两个非 Windows 源文件，另对当前包仅叠加测试。`go test -race -json -count=3 -run '^TestR23Pinned$'` 分别在旧包和当前包执行，7 组与 6 组各三次通过。内存替代 HTTP 传输，仅执行 CheckOnly。只提供 full 资产时，旧 full 找到 `v0.2.0-rc.1`，旧 lite 报缺少资产。指定标签与返回标签不符、草稿、预发布标记与版本不符均未被两版拦下。[工作流](https://github.com/Tao31415/tsdo/blob/f1159d92a1a966e49c6cc3466f90d121c75aa6b3/.github/workflows/release.yml#L111-L112) 目前标签推送产生草稿，预发布标志仅取手动输入。[Makefile](Makefile#L3) 默认内嵌版本不带 v。没有运行完整旧程序升级，Q46 仍待验。
 - **本次现有回归。** 下列命令在无覆盖层的工作树执行两次，第二次直接提取本节命令复跑。每次均通过 9 包、27 项及 2 个子测试，无跳过。另通过 `node --check internal/api/web/app.js`、`git diff --check`。已核对五节结构、决定原文、题号及 48 处本地链接。临时实验已清理。未做全仓、真机网络、跨平台升级或正式候选验收。
 

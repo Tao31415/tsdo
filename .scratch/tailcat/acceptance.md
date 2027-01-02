@@ -79,7 +79,7 @@
 
 | 编号 | 场景 | 负责项 | 结果 | 证据或受阻原因 |
 | --- | --- | --- | --- | --- |
-| <a id="record-s50"></a>[S50](spec.md#story-s50) | [full 原地升级、lite 手动重装，各自沿用原目录](../../docs/tailcat.md#s50) | [T23](issues/23-release-candidate.md) | 待验 | [T02 实测](issues/02-create-group.md#本次验证结果) 旧 Core 合成样本和两种标签已验证离线编辑与历史连续。待正式产物和端到端升级。 |
+| <a id="record-s50"></a>[S50](spec.md#story-s50) | [full 原地升级、lite 手动重装，各自沿用原目录](../../docs/tailcat.md#s50) | [T23](issues/23-release-candidate.md) | 待验 | [T02 实测](issues/02-create-group.md#本次验证结果) 旧 Core 合成样本和两种标签已验证离线编辑与历史连续。[rc.3 实机记录](issues/23-release-candidate-evidence.md#s50-rc3)覆盖 Windows、Ubuntu 两条升级路径、首次诊断、快速停服及各自机内双向同步。完整三端双语正反例、访问审计、真实断电与独立审阅待补。 |
 | <a id="record-s51"></a>[S51](spec.md#story-s51) | [多人组管理设备、唯一成员和交接中设备分别尝试删除目录（Q60）](../../docs/tailcat.md#s51) | [T22](issues/22-safe-uninstall.md) | 通过 | [T22 角色与交接](issues/22-safe-uninstall.md#s51-角色与交接)。全员离线也须转交。仅剩本机先确认结束。缺回执、错组和错申请均保留进度，正确代转可解除限制。 |
 | <a id="record-s52"></a>[S52](spec.md#story-s52) | [普通成员删除目录，管理设备保留数据卸载后重装（Q60）](../../docs/tailcat.md#s52) | [T22](issues/22-safe-uninstall.md) | 通过 | [T22 本机退组与重装](issues/22-safe-uninstall.md#s52-本机退组与重装)。普通成员删除不改远端名单。保留目录可恢复管理与交接，已移除成员不能获取新待办。 |
 | <a id="record-s53"></a>[S53](spec.md#story-s53) | [本地端口属于另一目录、停服无法确认、组状态不可读（Q63）](../../docs/tailcat.md#s53) | [T01](issues/01-local-replica.md) | 通过 | [T01 实测](issues/01-local-replica.md#本次验证结果) · [T02 实测](issues/02-create-group.md#本次验证结果) 补测真实组记录及证明丢失、损坏时保留目录。[T22 复验](issues/22-safe-uninstall.md#s53-服务归属和停服)覆盖错端口、停服超时、记录损坏、服务重启与目录替换。 |

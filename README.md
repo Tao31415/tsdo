@@ -31,11 +31,11 @@ second="$HOME/.tsdo-second"
 
 ### Install or check a candidate
 
-Use the installer from the reviewed source revision. The example below assumes that the specified release exists. The local T23 build has not been published. A first installation needs Python 3 and curl or wget. The shell script accepts an absolute `TSDO_INSTALL_DIR` and installs one full program for the platform.
+[v0.2.0-rc.3](https://github.com/Tao31415/tsdo/releases/tag/v0.2.0-rc.3) is a public prerelease. S50 acceptance is still open. GitHub Latest remains v0.1.4. To try the candidate, pin its tag and use the [installer from the same commit](https://github.com/Tao31415/tsdo/blob/70212b2a6ea8490502e4639c6fd5151841d7c4a5/install.sh). First installation needs Python 3 and curl or wget. Set `TSDO_INSTALL_DIR` to an absolute path to choose the installation directory. For existing v0.1.4 replicas, follow the [migration steps](#move-a-v014-replica-to-tailcat).
 
 ```sh
-sh install.sh --version v0.2.0-rc.1
-tsdo update --check --version v0.2.0-rc.1
+sh install.sh --version v0.2.0-rc.3
+tsdo update --check --version v0.2.0-rc.3
 ```
 
 An omitted version or `latest` selects an eligible stable release. Pin each RC explicitly. Only the installer reads `TSDO_VERSION`, with command-line options taking precedence. Metadata checks show the source, version direction and local installation status. They do not download or validate the candidate. A same-version reinstall or downgrade within this release family requires an exact tag and `--force`.
@@ -60,10 +60,12 @@ Stop all services sharing the program. Run `tsdo update --resume --state-dir DIR
 
 Keep a backup of the old program and data. Disable automatic restarts and stop every old instance. Check each replica's original directory and port. Keep the legacy `tsnet/` directory in place.
 
-- **Old full** uses the same platform filename. Once a verified release exists, explicitly select its full tag in the old updater. Verify the release and checksum independently. The old updater can skip a missing checksum and its stop request is best effort.
+- **Old full** uses the same platform filename. Use the old program to run `tsdo --state-dir DIR --local-port PORT update --version v0.2.0-rc.3 --check` with the original directory and port. Verify the target, then omit `--check` to update in place. The old updater may continue after a failed stop or a missing checksum. Confirm shutdown yourself, verify the source and binary digest independently, and stop the migration if verification was skipped.
 - **Old lite** has no matching new asset. Install the verified full executable manually in a separate program location. Point it at the original data directory and port. Do not create a lite alias.
 
-Changing the program leaves the data format unchanged. The new server opens the old directory offline and read-only. Only verified history is shown and the roster may be stale. CLI `ls --all`, the TUI **B** panel and Web **History** let you inspect data before deciding. In protection mode the panel shows deleted items without restore controls. The [local rehearsal](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-local) used tag builds and simulated release responses. Original release binaries still need separate verification.
+Changing the program leaves the data format unchanged. The new server opens the old directory offline and read-only. Only verified history is shown and the roster may be stale. CLI `ls --all`, the TUI **B** panel and Web **History** let you inspect data before deciding. In protection mode the panel shows deleted items without restore controls. On a healthy legacy replica, the first offline `doctor` should exit 0, report a healthy log and suggest `upgrade-format` even when `server.lock` is absent. Leave the lock file to the service.
+
+The [rc.3 upgrade tests](.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-rc3) exercised both paths on Windows 11 and Ubuntu 24.04. Each machine paired two disposable replicas locally. The tests preserved unsynced edits and deletions and verified new writes in both directions after restart.
 
 Use the original directory and port explicitly once per command. Replace the sample values before running commands. For a complete offline inspection, run `doctor` with the service stopped.
 

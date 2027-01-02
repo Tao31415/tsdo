@@ -2,7 +2,7 @@
 
 [首版规格](spec.md) · [53 条验收记录](acceptance.md) · [已确认设计与验收原文](../../docs/tailcat.md) · [术语表](../../GLOSSARY.md)
 
-基线为 tsdo v0.1.4（6cb6db9）。仅在本地跟踪。T01–T22 已交付当前实现。T10 的受控断网和十副本分批恢复通过，S39 已通过 Mac 与 Fedora 跨网直连、仅中继和切换，组播互通时双端断网重启待验。T23 已完成本机实现与发布候选检查，S50 仍待正式原件和实机升级复验。T07 的 S30 已通过双机同名、进程级隔离与异网回退，仍须 Wi-Fi 接入点隔离实测。T08 已通过本机及合成地址验证。T09 的 S45 已通过真实回环验收。T11 已通过 S40、S41 真实回环验收。T12 的 S42–S44、T13 的 S23、S26 和 T14 的 S24、S25、S46 已通过本机验收。T15 的 S03–S05、S35 已通过本机回环验收。T16 的 S06、S08–S10 已通过本机回环验收。T17 的 S07、S12 已验证显式重建、新旧组隔离和离线恢复。T18 的 S13、S14、S22 已通过前组迁移和跨代拒绝验收。T19 的 S15、S16、S20 已通过，含三轮异网双机迁移和双向合并。T20 的 S17、S18、S21 已验证断开后续办、离线取消与到期后指定替换。T21 的 S19 已通过接任后重新核验与原结果交付。T22 的 S51、S52 及 T01 的 S53 已通过隔离卸载复验。T10、T14、T15 的直接前置均含 T07，仍需补齐 S30 真机证据。选择一项时只看其直接前置，不必等所有较小编号完成。每项都交付可演示的行为、相应的三端双语交互和测试。
+基线为 tsdo v0.1.4（6cb6db9）。仅在本地跟踪。T01–T22 已交付当前实现。T10 的受控断网和十副本分批恢复通过，S39 已通过 Mac 与 Fedora 跨网直连、仅中继和切换，组播互通时双端断网重启待验。T23 已完成 [rc.3 在 Windows 和 Ubuntu 的升级实测](issues/23-release-candidate-evidence.md#s50-rc3)，S50 整体待验。T07 的 S30 已通过双机同名、进程级隔离与异网回退，仍须 Wi-Fi 接入点隔离实测。T08 已通过本机及合成地址验证。T09 的 S45 已通过真实回环验收。T11 已通过 S40、S41 真实回环验收。T12 的 S42–S44、T13 的 S23、S26 和 T14 的 S24、S25、S46 已通过本机验收。T15 的 S03–S05、S35 已通过本机回环验收。T16 的 S06、S08–S10 已通过本机回环验收。T17 的 S07、S12 已验证显式重建、新旧组隔离和离线恢复。T18 的 S13、S14、S22 已通过前组迁移和跨代拒绝验收。T19 的 S15、S16、S20 已通过，含三轮异网双机迁移和双向合并。T20 的 S17、S18、S21 已验证断开后续办、离线取消与到期后指定替换。T21 的 S19 已通过接任后重新核验与原结果交付。T22 的 S51、S52 及 T01 的 S53 已通过隔离卸载复验。T10、T14、T15 的直接前置均含 T07，仍需补齐 S30 真机证据。选择一项时只看其直接前置，不必等所有较小编号完成。每项都交付可演示的行为、相应的三端双语交互和测试。
 
 ## 任务与直接依赖
 
@@ -30,7 +30,7 @@
 | [T20](issues/20-migration-recovery.md) | **已完成（真实隧道回环）**。[续办或取消中断的迁移](issues/20-migration-recovery.md#本次验证结果)。允许离线取消，结果过期后重新核验并替换残留登记。 | [T14](issues/14-replace-member.md)、[T19](issues/19-remote-migration.md) | [S17](../../docs/tailcat.md#s17)、[S18](../../docs/tailcat.md#s18)、[S21](../../docs/tailcat.md#s21) |
 | [T21](issues/21-migration-transfer.md) | **已完成（真实隧道回环）**。[重建后再次转交管理权](issues/21-migration-transfer.md#本次验证结果)。接任者能重新核验迁移，不能连接旧组。 | [T19](issues/19-remote-migration.md) | [S19](../../docs/tailcat.md#s19) |
 | [T22](issues/22-safe-uninstall.md) | **已完成（隔离目录）**。[按角色安全卸载](issues/22-safe-uninstall.md#本次验证结果)。保留目录可重装，删除前核对接任记录、组状态和停服结果。 | [T16](issues/16-succession.md) | [S51](../../docs/tailcat.md#s51)、[S52](../../docs/tailcat.md#s52) |
-| [T23](issues/23-release-candidate.md) | **已完成本机范围（S50 待验）**。单版本升级、首次转换、受管理安装、旧标签升级与三平台候选已在本机验证，仍缺正式旧版原件和实机升级复验。 | [T08](issues/08-origin-info.md)、[T10](issues/10-reconnect.md)、[T20](issues/20-migration-recovery.md)、[T21](issues/21-migration-transfer.md)、[T22](issues/22-safe-uninstall.md) | [S50](../../docs/tailcat.md#s50)，汇总全量结果 |
+| [T23](issues/23-release-candidate.md) | **S50 待验**。rc.3 已在 Windows 和 Ubuntu 通过旧 full 原地升级、lite 另装、首次诊断、立即停服和重启后双向同步。仍缺完整三端双语正反例、访问审计、真实断电和独立审阅。 | [T08](issues/08-origin-info.md)、[T10](issues/10-reconnect.md)、[T20](issues/20-migration-recovery.md)、[T21](issues/21-migration-transfer.md)、[T22](issues/22-safe-uninstall.md) | [S50](../../docs/tailcat.md#s50)，汇总全量结果 |
 
 ## 如何安排实施
 

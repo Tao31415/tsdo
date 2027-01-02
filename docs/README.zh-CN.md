@@ -23,11 +23,11 @@ second="$HOME/.tsdo-second"
 
 ### 安装和检查候选版
 
-使用与验收源码提交对应的安装脚本。以下示例要求目标版本已经发布。本地 T23 构建尚未发布。首次安装需要 Python 3 和 curl 或 wget，`TSDO_INSTALL_DIR` 可指定绝对安装目录。每个平台提供一个 full 程序。
+[v0.2.0-rc.3](https://github.com/Tao31415/tsdo/releases/tag/v0.2.0-rc.3) 已公开预发布，S50 仍待验。GitHub 的 Latest 仍是 v0.1.4。试用时请明确指定候选标签，并使用[对应提交的安装脚本](https://github.com/Tao31415/tsdo/blob/70212b2a6ea8490502e4639c6fd5151841d7c4a5/install.sh)。首次安装需要 Python 3 和 curl 或 wget。`TSDO_INSTALL_DIR` 可指定绝对安装目录。以下示例用于首次安装及检查，迁移旧副本请看[下方步骤](#从-v014-迁移到-tailcat)。
 
 ```sh
-sh install.sh --version v0.2.0-rc.1
-tsdo update --check --version v0.2.0-rc.1
+sh install.sh --version v0.2.0-rc.3
+tsdo update --check --version v0.2.0-rc.3
 ```
 
 省略版本或指定 `latest` 时只选合格正式版。每个 RC 须显式指定完整标签。只有安装器读取 `TSDO_VERSION`，命令行优先。`--check` 只查询元数据、版本方向和本机安装状态，程序及能力仍待校验。同版重装或同代回退需要完整标签与 `--force`。
@@ -52,10 +52,12 @@ CLI 在启动后台服务前会再次核对程序文件。若原路径已经换�
 
 备份原程序和数据，停用外部自动启动并退出全部旧实例。逐个核对原状态目录与本机端口，保留原目录中的 `tsnet/`。
 
-- **旧 full** 沿用原平台文件名。等目标版本正式可用并经过核验后，用旧更新器明确指定完整标签。独立核实来源和校验和。旧更新器可能跳过缺失的清单，也可能在无法确认停服时继续执行。
+- **旧 full** 沿用原平台文件名。用旧程序执行 `tsdo --state-dir 原目录 --local-port 原端口 update --version v0.2.0-rc.3 --check`，核对目标后去掉 `--check` 原地升级。旧更新器在无法确认停服或缺少校验和时仍可能继续。请自行确认停服，独立核实来源及程序摘要。遇到跳过校验的警告请停止迁移。
 - **旧 lite** 找不到同名新版。将核验过的 full 程序手动安装到单独的程序位置，仍使用原状态目录和端口。不要创建 lite 别名。
 
-更换程序后，数据格式仍保持原样。新版先离网只读展示可核验的历史，名单可能过期。可用 CLI 的 `ls --all` 查看，或在终端按 **B**、在网页打开**历史**检查已删除待办。保护期间没有恢复操作。[本地演练](../.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-local)用标签构建和模拟发布响应验证了两条路径，原始发布程序仍需独立复验。
+更换程序后，数据格式仍保持原样。新版先离网只读展示可核验的历史，名单可能过期。可用 CLI 的 `ls --all` 查看，或在终端按 **B**、在网页打开**历史**检查已删除待办。保护期间没有恢复操作。首次离线运行 `doctor` 时，即使还没有 `server.lock`，健康旧副本也应提示日志正常和 `upgrade-format`，退出码为 0。无须手工创建锁。
+
+[rc.3 实机验收](../.scratch/tailcat/issues/23-release-candidate-evidence.md#s50-rc3)在 Windows 11 和 Ubuntu 24.04 上分别验证了两条路径。每台机器上两个隔离副本配对后，未同步修改和删除记录都保留下来。重启后，两边新增的待办均同步到对方。
 
 每条命令明确指定一次原目录和本机端口。下例中的值须替换为实际选择。完整离线检查需要先停服再运行 `doctor`。
 

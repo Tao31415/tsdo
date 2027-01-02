@@ -5,7 +5,11 @@
 
 点编号查看[既有验收记录](../acceptance.md)，点场景查看原始步骤，点测试名查看源码断言。第三、四列是要核对的行为和反例。第五列列出与该行相关的本机通过用例，同一用例可涉及多行。最后一列逐字沿用原记录，合计通过 48 条、已通过（合成与本机范围）2 条、部分通过 2 条、待验 1 条。
 
-**取证范围**　按[分包通过清单](../../../HANDOFF.md#t23-passed-tests)与[本批命令和结果](23-release-candidate-evidence.md#s50-managed)区分以下入口。表中只选与观察点直接相关的用例。一个顶层用例通过，不能据此认定该场景的所有分支、三端中英文或实际设备都完成了本批复验。
+**最新实机批次**　[rc.3 实机验收](23-release-candidate-evidence.md#s50-rc3)绑定 `70212b2`。仅在 Windows 11、Ubuntu 24.04 分别对旧 full 和 lite 两条路径取证，下表其他用例仍归各自原批次。
+
+**合并后复核**　[同批 rc.1 实机结果](23-release-candidate-evidence.md#s50-native-batch)已核对下表 53 行、157 处测试链接及 133 个测试名称。四套各通过 377 项顶层，包含指定候选，无跳过。扩展组及 s50 专项另计。以下 376 项及单独补跑的数字仅描述合并前批次。
+
+**合并前取证范围**　按[分包通过清单](../../../HANDOFF.md#t23-passed-tests)与[本批命令和结果](23-release-candidate-evidence.md#s50-managed)区分以下入口。表中只选与观察点直接相关的用例。一个顶层用例通过，不能据此认定该场景的所有分支、三端中英文或实际设备都完成了本批复验。
 
 - 无前缀的用例均在默认、lite、竞态、lite 竞态四套的 376 项共同通过清单内。
 - **扩展**表示 `s15 s30 s39 s49` 竞态与加 `lite` 的普通测试共同通过。**切换**单独使用 `s39switch`。S15、S30、S39 本批只跑本机，S49 使用十份隔离副本。
@@ -66,7 +70,7 @@
 | [S47](../acceptance.md#record-s47) | [带旧账号和 IP 的副本升级，随后在线、离线各写一条操作](../../../docs/tailcat.md#s47) | 旧账号和地址原样转交，离线与地址刷新后的操作逐条保留来源 | 合成地址与本机回环，不能证明真实跨网地址变化 | [TestOriginMetadataKeepsLegacyFieldsAndSeparatesTunnelAddresses](../../../internal/core/core_test.go#L54)<br>[TestTailcatUpgradeAndRelay](../../../cmd/offline_member_test.go#L204)<br>[TestTailcatNearbyOriginRefresh](../../../cmd/nearby_test.go#L202)<br>[TestPublicCandidatesOnlyUseLocalGlobalIPs](../../../internal/netx/origin_test.go#L34) | 已通过（合成与本机范围） |
 | [S48](../acceptance.md#record-s48) | [两个常驻实例均有地址、仅一个可用或均不可用（Q46）](../../../docs/tailcat.md#s48) | 分别记录同步和核验地址，四种可用组合缺哪项留空哪项 | 临时地址不可写入常驻字段，四种组合限合成数据 | [TestNodeInfoWithAddressesKeepsFourAvailabilityStates](../../../internal/netx/origin_test.go#L52)<br>[TestOriginInfoRefreshesAfterPersistentTailcatStarts](../../../internal/netx/origin_integration_test.go#L12) | 已通过（合成与本机范围） |
 | [S49](../acceptance.md#record-s49) | [10 台设备各自产生修改，部分离线后陆续重连](../../../docs/tailcat.md#s49) | 十副本分批重连，逐台核对名单、向量、待办和历史 | 本机检查连接复用、并发上限和离线退避，未用十台实机 | [TestBoundedFanout](../../../test/schedule_test.go#L104)<br>[TestOfflineBackoff](../../../test/schedule_test.go#L45)<br>**扩展** [TestS49](../../../cmd/scale_test.go#L124)<br>**扩展** [TestS49RetryTraffic](../../../internal/netx/scale_test.go#L70) | 通过 |
-| [S50](../acceptance.md#record-s50) | [full 原地升级、lite 手动重装，各自沿用原目录](../../../docs/tailcat.md#s50) | 旧 full 原地升级，旧 lite 手动重装，沿用原目录和历史 | [旧标签](23-release-candidate-evidence.md#s50-local)与[受管理安装](23-release-candidate-evidence.md#s50-managed)均为本机演练，独立发布原件、受验包和完整审计仍缺 | [TestInstallerRejectsLegacyLite](../../../test/release_test.go#L40)<br>[TestUpdateManaged](../../../internal/update/installation_test.go#L51)<br>**指定候选** [TestReleaseCandidate](../../../test/release_candidate_test.go#L27)<br>**s50** [TestS50Legacy](../../../test/s50_darwin_test.go#L407)<br>**s50** [TestS50ManagedReplacement](../../../test/s50_update_darwin_test.go#L144)<br>**s50** [TestS50ManagedOriginal](../../../test/s50_update_darwin_test.go#L266) | 待验 |
+| [S50](../acceptance.md#record-s50) | [full 原地升级、lite 手动重装，各自沿用原目录](../../../docs/tailcat.md#s50) | 旧 full 原地升级，旧 lite 手动重装，沿用原目录和历史 | rc.1 在 [Mac](23-release-candidate-evidence.md#s50-public-rc1) 和 [Windows、Ubuntu](23-release-candidate-evidence.md#s50-public-native) 完成双路径，后两台各有反例。[rc.3 实机验收](23-release-candidate-evidence.md#s50-rc3)已通过两台双路径、首次诊断与快速停服。断电和完整审计未验 | [TestInstallerRejectsLegacyLite](../../../test/release_test.go#L40)<br>[TestUpdateManaged](../../../internal/update/installation_test.go#L51)<br>**指定候选** [TestReleaseCandidate](../../../test/release_candidate_test.go#L27)<br>**s50** [TestS50Legacy](../../../test/s50_darwin_test.go#L407)<br>**s50** [TestS50ManagedReplacement](../../../test/s50_update_darwin_test.go#L144)<br>**s50** [TestS50ManagedOriginal](../../../test/s50_update_darwin_test.go#L266) | 待验 |
 | [S51](../acceptance.md#record-s51) | [多人组管理设备、唯一成员和交接中设备分别尝试删除目录（Q60）](../../../docs/tailcat.md#s51) | 多人组先转交，单人先确认结束，交接中保留数据 | `--yes`、错误接任回执均不能绕过限制 | [TestUninstallAdmin](../../../cmd/uninstall_test.go#L96)<br>[TestUninstallKeepData](../../../cmd/uninstall_test.go#L139)<br>[TestUninstallKeepTransfer](../../../cmd/uninstall_test.go#L348)<br>[TestTailcatUninstallHandoff](../../../internal/netx/uninstall_test.go#L96) | 通过 |
 | [S52](../acceptance.md#record-s52) | [普通成员删除目录，管理设备保留数据卸载后重装（Q60）](../../../docs/tailcat.md#s52) | 普通成员删除不改远端名单，保留目录重开后复核原资格 | 不恢复已移除权限，不删除外部提醒或其他副本 | [TestUninstallMember](../../../cmd/uninstall_test.go#L40)<br>[TestUninstallKeepData](../../../cmd/uninstall_test.go#L139)<br>**s50** [TestS50Uninstall](../../../test/s50_clients_darwin_test.go#L507) | 通过 |
 | [S53](../acceptance.md#record-s53) | [本地端口属于另一目录、停服无法确认、组状态不可读（Q63）](../../../docs/tailcat.md#s53) | 错端口、无法确认停服、组记录不可读均保留目录 | `--yes` 不能绕过限制，过期确认不能停止替换后的服务 | [TestUninstallSafety](../../../cmd/uninstall_test.go#L208)<br>[TestUninstallReplacedDirectory](../../../cmd/uninstall_test.go#L293)<br>[TestUninstallReplacedService](../../../cmd/uninstall_test.go#L323)<br>[TestStopRequiresConfirmedExit](../../../cmd/replica_test.go#L193) | 通过 |
@@ -80,31 +84,33 @@
 
 ## S50 设计与复验入口
 
-下表按已确认题号归类，方便定位每一组正反例。具体选择与边界保留在 [交接记录](../../../HANDOFF.md) 中，正式验收仍需逐项保留受验程序、命令、环境、观察与反例。表中的测试名是源码回归入口。尚未取得正式候选与旧程序的逐项结果。
+[rc.3 两台实机结果](23-release-candidate-evidence.md#s50-rc3)覆盖旧 full 和 lite 的选择、安装、离网只读、明确转换与配对。首次缺锁诊断 8/8、立即停服 24/24，重启后两端均为 8/8。[驱动与命令](23-release-candidate-evidence.md#s50-rc3-replay)对应 `TestS50PublicRC3`。[开发版回归](23-release-candidate-evidence.md#s50-development)与 rc.3 的实跑结果分开记录。
+
+下表按已确认题号归类，方便定位每一组正反例。具体选择与边界保留在 [交接记录](../../../HANDOFF.md) 中，正式验收仍需逐项保留受验程序、命令、环境、观察与反例。表中的测试名是源码回归入口。已取得[合并后原件](23-release-candidate-evidence.md#t23-materials)与[实机专项结果](23-release-candidate-evidence.md#s50-native-results)。`TestS50Native` 为独立验收包的测试，不计入四套全仓名单。
 
 | 已确认题号 | 重点复验 | 本机入口与仍缺的证据 |
 | --- | --- | --- |
-| Q1–24 | 单版本、两种旧版升级、严格启动与离网保护 | TestOfflineProtection、TestS50Legacy。两种标签构建分别停服、转换和重启。缺原始发布版 |
-| Q25–49 | 旧字段、连续前缀、登录材料隔离、附件与升级副作用 | TestConversionHistory、TestReleaseCandidate、TestS50Legacy。沙箱禁止读取合成登录文件。新增信号检查覆盖合成目录、非回环 IP 和指定套接字，缺原始双机及完整访问审计 |
-| Q50–79 | 绑定实例、程序锁、维护、诊断返回码、异常停写 | TestMaintenanceDoctor、TestOfflineProtectionRuntime。TestS50StartReplacement 已测启动等待期间相同字节替换，缺跨系统实机锁与断电 |
+| Q1–24 | 单版本、两种旧版升级、严格启动与离网保护 | TestOfflineProtection、TestS50Legacy。旧正式程序均已核验。三平台已实测公开 rc.1 升级、转换、配对和重启。[Ubuntu 立即停服超时](23-release-candidate-evidence.md#s50-ubuntu-stop)在 rc.3 六轮均未复现 |
+| Q25–49 | 旧字段、连续前缀、登录材料隔离、附件与升级副作用 | TestConversionHistory、TestReleaseCandidate、TestS50Legacy。沙箱禁止读取合成登录文件。新增信号检查覆盖合成目录、非回环 IP 和指定套接字，Windows 用独占句柄保护合成标记，Ubuntu 用目录事件观察。仍缺完整访问审计 |
+| Q50–79 | 绑定实例、程序锁、维护、诊断返回码、异常停写 | TestMaintenanceDoctor、TestOfflineProtectionRuntime。TestS50StartReplacement 已测启动等待期间相同字节替换，三平台实机已核对 rc.1 共用程序锁。rc.1 的 [Windows 首次离线检查](23-release-candidate-evidence.md#s50-first-doctor)误报，rc.3 缺锁时 4/4 成功且不建锁。缺真实断电 |
 | Q80–109 | 受管理安装、维护身份、部分成功和未收到响应 | TestUpdateManaged、TestMaintenanceLifecycle、TestSubmissionLostResponseAndConflict。[转换进程中断](23-release-candidate-evidence.md#s50-conversion)已测准备目录发布失败、封存前替换失败及身份替换前 SIGKILL。缺实际断电 |
 | Q110–139 | 三端发送前留证、回执隔离、结束和显式重试 | TestSubmissionCLI、TestSubmissionPanel、Web submission.test.js。缺正式三端互操作 |
 | Q140–169 | 首次授权、阶段、原历史、维护换代和节点身份 | TestConversionMatrix、TestResetRejects、TestResetChain。[原件异常与复位](23-release-candidate-evidence.md#s50-conversion)已测九类本机夹具。缺真实用户原件的独立人工恢复记录 |
 | Q170–192 | 意图、未知结果、旧代次只读、结束与未执行的区别 | TestRecoveryControl、TestMaintenanceBusinessRecovery、TestResetInterruptions。已测日志追加受阻后终止真实后台及维护中控制行已追加、核验头替换失败。缺刷盘中断与真实断电 |
-| Q193–214 | 选择副本、续办、版本连续、跨实例资格失效 | TestUpgradeFormatCommand、TestSubmissionTwoWindows。[TestS50LegacySharedProgram](23-release-candidate-evidence.md#s50-shutdown) 在 macOS 同一受管理程序下验证错端口、旧确认失效、单副本转换与另一实例继续写入。未实测跨系统替换 |
+| Q193–214 | 选择副本、续办、版本连续、跨实例资格失效 | TestUpgradeFormatCommand、TestSubmissionTwoWindows。[TestS50LegacySharedProgram](23-release-candidate-evidence.md#s50-shutdown) 在 macOS 同一受管理程序下验证错端口、旧确认失效、单副本转换与另一实例继续写入。[另两台实机](23-release-candidate-evidence.md#s50-native-results)已测错误副本拒绝续办及离线替换 |
 | Q215–245 | 来源扩展与替换、封存、计划、重排和输入 | TestConversionHistory、TestConversionSealed、Web input.test.js。已测[接纳与封存后变化](23-release-candidate-evidence.md#s50-conversion)。缺正式受验包三端复测 |
 | Q246–261 | 六种阶段组合、删除依据、旧计划缺失、未归属 | TestConversionMatrix、TestResetChain。[真实候选进程](23-release-candidate-evidence.md#s50-conversion)已测六种合法组合，另以原文件构造十种冲突。缺断电和正式受验包跨端复核 |
 | Q262–284 | 受理前拒绝、持久绑定、跨来源恢复和旧拒绝 | TestRecoveryControl、TestResetSubmissionsCommand。TestS50Interrupted 复验业务成功回执的中断。TestS50TerminalRecovery 复验版本 0 拒绝与先到结束的两处中断，缺真实断电 |
 | Q285–304 | 分页重排、进度与初始条件、客户端记录、时钟 | TestSubmissionPanelNavigation、TestClockGuardGapRecheck。已测本机共享与独立存储交错，仍缺外部用户与实机 |
-| Q305–318 | 选版、输入原文、历史游标、目录及损失确认 | TestUpdateMetadata、TestUninstallClientLoss、TestUninstallServerLoss。已用旧标签与候选复验选包，缺原始程序与真实发布源 |
-| Q319–328 | 回拨、跨来源推进、版本能力、换源、候选原件 | TestClockGuardDurableRefusal、TestProgressDuplex、TestUpdateManaged。原来源重取和冲突见[受管理安装](23-release-candidate-evidence.md#s50-managed)，缺真实来源、跨系统锁和受验原件 |
+| Q305–318 | 选版、输入原文、历史游标、目录及损失确认 | TestUpdateMetadata、TestUninstallClientLoss、TestUninstallServerLoss。已用旧标签与候选复验选包。三平台原版已实测公开 rc.1 选包，Windows、Ubuntu 另测 rc.3 |
+| Q319–328 | 回拨、跨来源推进、版本能力、换源、候选原件 | TestClockGuardDurableRefusal、TestProgressDuplex、TestUpdateManaged。原来源重取和冲突见[受管理安装](23-release-candidate-evidence.md#s50-managed)，已核验[受验原件](23-release-candidate-evidence.md#t23-materials)和三平台共用锁。三平台均已验 rc.1 公开源 |
 | Q329–335 | 未决结束、发送和清理、逐字输入、字节边界、目录嵌套及未知旧结果 | Web history.test.js、TestUninstallScope、TestResetSubmissionsCommand。已测 Chromium 重启、同源双页及独立配置，缺外部用户与 Windows 目录实测 |
 | Q336–340 | 时钟拒绝、缓存、双向同步、完整消息字节数 | TestClockGuardGapRecheck、TestProgressExactEncoding、TestProgressDuplex。[旧标签实际大响应与候选双向实测](23-release-candidate-evidence.md#s50-wire)已做。[停服修复后](23-release-candidate-evidence.md#s50-shutdown) TestS50LegacySync 连续 24 轮通过。未测跨版网络互联，旧版无新版组授权协议 |
 | Q341 | 只检查元数据，安装时重新验包 | TestUpdateMetadata、TestUpdateCommand、TestS50ManagedReplacement。仅检查不下载、不停服。安装时拒绝错误内嵌版本 |
 | Q342 | 已确认来源、单次查询授权与安装换源 | TestUpdateManaged、TestS50ManagedReplacement。拒绝时零请求，`--force` 不代答。中断后只认原任务 |
-| Q343 | 共用程序运行锁与兼容能力 | TestCapabilityFloor、TestUpdateManaged 用合成能力验证缩减拒绝。TestS50ManagedReplacement 实测 B 运行时不能替换，实际两版能力相同 |
-| Q344 | 离线核对、原件、重取与清理 | TestS50ManagedOriginal、TestS50ManagedReplacement、TestUpdateManagedSavedOwnership。[四类原件与四处中断](23-release-candidate-evidence.md#s50-managed)含同内容异文件拒绝及只清标记不重装 |
-| Q345–346 | 文件绑定、正反例与验收边界 | TestReleaseCandidate 指定 rc.1 后单独通过。[本批文件](23-release-candidate-evidence.md#s50-managed)仅供本机复核，缺干净受验提交、正式四附件、实机补验与独立审阅 |
+| Q343 | 共用程序运行锁与兼容能力 | TestCapabilityFloor、TestUpdateManaged 用合成能力验证缩减拒绝。TestS50ManagedReplacement 和 [TestS50Native](23-release-candidate-evidence.md#s50-native-results) 已测 B 运行时不能替换，实际两版能力相同 |
+| Q344 | 离线核对、原件、重取与清理 | TestS50ManagedOriginal、TestS50ManagedReplacement、TestUpdateManagedSavedOwnership。[四类原件与四处中断](23-release-candidate-evidence.md#s50-managed)含同内容异文件拒绝及只清标记不重装。Windows 和 Ubuntu 已实测异文件保留与原文件复位后离线续办 |
+| Q345–346 | 文件绑定、正反例与验收边界 | TestReleaseCandidate 指定 rc.1 后单独通过。[干净受验提交与四附件](23-release-candidate-evidence.md#t23-materials)已绑定，三平台锁与离线替换实测通过。三平台均已验 rc.1 公开源。[rc.3 原件及两台实测](23-release-candidate-evidence.md#s50-rc3)单列，仍缺完整验收与独立审阅 |
 
 ## 本机复验入口
 
@@ -112,11 +118,11 @@
 
 ### 受管理安装
 
-[Q341–344 本批命令与中英文观察](23-release-candidate-evidence.md#s50-managed)区分封闭响应下的更新器、真实回环停服和候选 CLI 离线续办。专用副本归属冲突不能以另给原件或重取绕过。已完成安装而仅余清理标记时，续办只清理，不重新安装。未测真实发布源和跨平台文件替换。
+[Q341–344 本批命令与中英文观察](23-release-candidate-evidence.md#s50-managed)区分封闭响应下的更新器、真实回环停服和候选 CLI 离线续办。专用副本归属冲突不能以另给原件或重取绕过。已完成安装而仅余清理标记时，续办只清理，不重新安装。该批仅做本机替换。合并后补测了[三平台离线替换](23-release-candidate-evidence.md#s50-native-results)，后续公开源实测见上表。
 
 ### 首次转换和恢复
 
-[中英文复验步骤、程序绑定与观察结果](23-release-candidate-evidence.md#s50-conversion)使用同一批本地程序。原发布附件、完整访问审计、真实断电和其他平台运行仍待验。
+[中英文复验步骤、程序绑定与观察结果](23-release-candidate-evidence.md#s50-conversion)使用同一批本地程序。该批未测原发布附件、完整访问审计、真实断电和其他平台运行。合并后两台实机均已完成合成历史的显式转换。
 
 | 题号 | 候选进程实测 | 拒绝条件与未测分支 |
 | --- | --- | --- |
@@ -127,7 +133,7 @@
 
 ### 三端交错补验
 
-[发送、容量、分页与恢复边界](23-release-candidate-evidence.md#s50-boundaries)为后续补验，记录同一批本地候选与单独编译的暂停测试进程各自覆盖的范围。测试仍缺正式受验原件与外平台实机。
+[发送、容量、分页与恢复边界](23-release-candidate-evidence.md#s50-boundaries)为后续补验，记录同一批本地候选与单独编译的暂停测试进程各自覆盖的范围。该批测试未使用正式受验原件或外平台实机。
 
 [本机复现及候选绑定](23-release-candidate-evidence.md#s50-clients)使用同批 macOS 程序，两种语言分别执行。以下列出本批实际核对的分支。未列出的范围继续按上表补验。
 
@@ -147,6 +153,8 @@
 | Q334、Q335 | TestS50Uninstall 核对静音损失确认、子副本拒绝、保留数据停服、并列副本不受影响 | 未知旧结果和确认期间变化另有卸载回归，缺 Windows 实机 |
 
 ## 后续取证顺序
+
+[Mac](23-release-candidate-evidence.md#s50-public-rc1) 和 [Windows、Ubuntu](23-release-candidate-evidence.md#s50-public-native) 已完成 rc.1 两条升级路径。Windows、Ubuntu 另已完成[rc.3 实机验收](23-release-candidate-evidence.md#s50-rc3)。保留下面的步骤供后续批次复验。每次须独立核对原件、登录访问和停服时点。
 
 1. 在两个全新的隔离目录中分别准备旧 full 与旧 lite。分别保留共有历史和未同步的修改，记录历史节点、创建时间、来源、删除与序号。只使用合成资料，不接触日常安装和真实登录数据。
 2. full 路径保留旧程序原地更新行为，lite 路径先验证无法选择同名新版，再手动重装。停旧进程并禁用外部重启后沿用原目录。核对旧登录目录无读取、无自动旧网连接、离线可查与明确授权后可写。重新配对后在双方分别重启复验连续历史。
